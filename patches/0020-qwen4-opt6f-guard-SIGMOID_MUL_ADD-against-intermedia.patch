@@ -1,0 +1,26 @@
+From 60735ffd9ca1e2eb23f20f3ca6b1d2eaa08c9bca Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 16:12:25 -0500
+Subject: [PATCH 20/20] qwen4-opt6f: guard SIGMOID_MUL_ADD against intermediate
+ sig/mul reuse in ADD (fixes 25721/25721 full Vulkan1 parity)
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index e9f6b5890..08b8eb2b1 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -18130,7 +18130,7 @@ static bool ggml_vk_can_fuse_sigmoid_mul_add(const ggml_backend_vk_context * ctx
+     const ggml_tensor * g = sig->src[0];
+     const ggml_tensor * x = (mul->src[0] == sig) ? mul->src[1] : mul->src[0];
+     const ggml_tensor * b = (add->src[0] == mul) ? add->src[1] : add->src[0];
+-    if (!g || !x || !b ||
++    if (!g || !x || !b || x == sig || b == sig || b == mul ||
+         g->type != GGML_TYPE_F32 || x->type != GGML_TYPE_F32 || b->type != GGML_TYPE_F32 || add->type != GGML_TYPE_F32) {
+         return false;
+     }
+-- 
+2.43.0
+

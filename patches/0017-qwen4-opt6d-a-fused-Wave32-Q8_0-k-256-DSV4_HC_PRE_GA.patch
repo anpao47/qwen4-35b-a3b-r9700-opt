@@ -1,0 +1,396 @@
+From ed04db5f6abc958a72c007106d24e0fd562c2ff1 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 15:25:33 -0500
+Subject: [PATCH 17/20] qwen4-opt6d-a: fused Wave32 Q8_0 (k=256) +
+ DSV4_HC_PRE_GATED (-80 dispatches, -798 us/step)
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |  15 ++
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   2 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 166 +++++++++++++++++-
+ .../vulkan-shaders/q8_0_hc_pre_gated.comp     |  95 ++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   1 +
+ 5 files changed, 278 insertions(+), 1 deletion(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 41593a050..f1defd3ee 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -950,6 +950,21 @@ struct vk_op_gated_delta_net_push_constants {
+     uint32_t state_dst_s3;     // fused direct state store: stride per seq in floats (0 = disabled)
+ };
+ 
++struct vk_op_q8_0_hc_pre_gated_push_constants {
++    uint32_t n_embd;
++    uint32_t n_tokens;
++    uint32_t nbb1;
++    uint32_t nbx0;
++    uint32_t nbx1;
++    uint32_t nbx2;
++    uint32_t nbd0;
++    uint32_t nbd1;
++    uint32_t b_off;
++    uint32_t x_off;
++    uint32_t d_off;
++    float    scale;
++};
++
+ struct vk_op_gdn_conv_replay_silu_push_constants {
+     uint32_t C;
+     uint32_t T;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 9ea297998..4bf4c0a72 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1050,6 +1050,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_mmv_bf16_v4_small[8];
+     vk_pipeline pipeline_gdn_replay_gather3_f32;
+     vk_pipeline pipeline_gdn_conv_replay_silu_f32;
++    vk_pipeline pipeline_q8_0_hc_pre_gated_f32[4];
+     vk_pipeline pipeline_gdn_store_pend4_f32;
+     vk_pipeline pipeline_sigmoid_mul_add_f32;
+     vk_pipeline pipeline_add_softplus_mul_f32;
+@@ -1449,6 +1450,7 @@ struct ggml_backend_vk_context {
+     // QSA indexer gather+add+top_k fused into one radix-select
+     bool fused_topk_qsa {};
+     bool fused_hc_post_gate {};
++    bool fused_q8_0_hc_pre_gated {};
+     bool fused_scale_silu {};
+     bool fused_sigmoid_mul_add {};
+     bool fused_add_softplus_mul {};
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index fbf49671a..eee2b8aaf 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4337,6 +4337,16 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     ggml_vk_create_pipeline(device, device->pipeline_inkling2_short_conv_f32,      "inkling2_short_conv_f32",      inkling2_short_conv_f32_len,      inkling2_short_conv_f32_data,      "main", 7, sizeof(vk_op_inkling2_short_conv_push_constants),      {128, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_gdn_replay_gather3_f32,       "gdn_replay_gather3_f32",       gdn_replay_gather3_f32_len,       gdn_replay_gather3_f32_data,       "main", 7, sizeof(vk_op_gdn_replay_gather3_push_constants),       {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_gdn_conv_replay_silu_f32,     "gdn_conv_replay_silu_f32",     gdn_conv_replay_silu_f32_len,     gdn_conv_replay_silu_f32_data,     "main", 6, sizeof(vk_op_gdn_conv_replay_silu_push_constants),     {256, 1, 1}, {}, 1);
++    if (device->subgroup_arithmetic && device->subgroup_require_full_support &&
++        ((device->subgroup_size_control && device->subgroup_min_size <= 32 && device->subgroup_max_size >= 32) || device->subgroup_size == 32)) {
++        for (uint32_t c = 0; c < 4; ++c) {
++            ggml_vk_create_pipeline(device, device->pipeline_q8_0_hc_pre_gated_f32[c],
++                ("q8_0_hc_pre_gated_f32_n" + std::to_string(c + 1)).c_str(),
++                q8_0_hc_pre_gated_f32_len, q8_0_hc_pre_gated_f32_data,
++                "main", 4, sizeof(vk_op_q8_0_hc_pre_gated_push_constants),
++                {4, 1, 1}, {c + 1}, 1, true, true, 32);
++        }
++    }
+     ggml_vk_create_pipeline(device, device->pipeline_gdn_store_pend4_f32,          "gdn_store_pend4_f32",          gdn_store_pend4_f32_len,          gdn_store_pend4_f32_data,          "main", 8, sizeof(vk_op_gdn_store_pend4_push_constants),          {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_sigmoid_mul_add_f32,          "sigmoid_mul_add_f32",          sigmoid_mul_add_f32_len,          sigmoid_mul_add_f32_data,          "main", 4, sizeof(vk_sigmoid_mul_add_push_constants),           {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_add_softplus_mul_f32,         "add_softplus_mul_f32",         add_softplus_mul_f32_len,         add_softplus_mul_f32_data,         "main", 4, sizeof(vk_add_softplus_mul_push_constants),          {256, 1, 1}, {}, 1);
+@@ -13282,6 +13292,145 @@ static bool ggml_vk_tensor_aligned_for_fusion(const ggml_backend_vk_context * ct
+ }
+ 
+ 
++
++struct vk_q8_0_hc_pre_gated_info {
++    const ggml_tensor * a;
++    const ggml_tensor * b;
++    const ggml_tensor * x;
++    const ggml_tensor * dst;
++    uint32_t n_embd;
++    uint32_t n_tokens;
++    float    scale;
++    int      n_extra;
++};
++
++static bool ggml_vk_parse_q8_0_hc_pre_gated(const ggml_backend_vk_context * ctx, const ggml_cgraph * cgraph, int i, bool check_alloc, vk_q8_0_hc_pre_gated_info & info) {
++    const ggml_tensor * mm = cgraph->nodes[i];
++    if (mm->op != GGML_OP_MUL_MAT || mm->type != GGML_TYPE_F32 || !mm->src[0] || !mm->src[1]) {
++        return false;
++    }
++    const ggml_tensor * a = mm->src[0];
++    const ggml_tensor * b = mm->src[1];
++    if (a->type != GGML_TYPE_Q8_0 || b->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (a->ne[0] != 256 || a->ne[2] != 1 || a->ne[3] != 1 || b->ne[0] != 256 || b->ne[2] != 1 || b->ne[3] != 1) {
++        return false;
++    }
++    if ((a->ne[1] % 4) != 0 || b->ne[1] < 1 || b->ne[1] > 4) {
++        return false;
++    }
++    if (!ctx->device->pipeline_q8_0_hc_pre_gated_f32[b->ne[1] - 1]) {
++        return false;
++    }
++    if (!ggml_is_contiguous(a) || b->nb[0] != sizeof(float) || (b->nb[1] % sizeof(float)) != 0) {
++        return false;
++    }
++    if (ggml_node_get_use_count(cgraph, i) != 1) {
++        return false;
++    }
++
++    auto is_meta = [](const ggml_tensor * t) -> bool {
++        return ggml_is_empty(t) || t->op == GGML_OP_VIEW || t->op == GGML_OP_RESHAPE || t->op == GGML_OP_NONE;
++    };
++    const int max_k = std::min(cgraph->n_nodes, i + 6);
++    int k = i + 1;
++    while (k < max_k && is_meta(cgraph->nodes[k])) {
++        k++;
++    }
++    if (k >= max_k || cgraph->nodes[k]->op != GGML_OP_DSV4_HC_PRE) {
++        return false;
++    }
++    const ggml_tensor * hc = cgraph->nodes[k];
++    const bool gated = ggml_get_op_params_i32(hc, 1) != 0;
++    if (!gated || hc->type != GGML_TYPE_F32 || !hc->src[0] || !hc->src[1]) {
++        return false;
++    }
++    const ggml_tensor * x = hc->src[0];
++    const ggml_tensor * g = hc->src[1];
++    if (x->type != GGML_TYPE_F32 || g->type != GGML_TYPE_F32) {
++        return false;
++    }
++    const int64_t n_embd = a->ne[1] / 4;
++    const int64_t n_tokens = b->ne[1];
++    if (x->ne[0] != n_embd || x->ne[1] != 4 || x->ne[2] != n_tokens || x->ne[3] != 1) {
++        return false;
++    }
++    if (g->ne[0] != n_embd || g->ne[1] != 4 || g->ne[2] != n_tokens || g->ne[3] != 1 || !ggml_is_contiguous(g)) {
++        return false;
++    }
++    if ((g != mm) && !(g->op == GGML_OP_RESHAPE && g->src[0] == mm)) {
++        return false;
++    }
++    for (int j = i + 1; j < k; ++j) {
++        if (cgraph->nodes[j] == g && ggml_node_get_use_count(cgraph, j) != 1) {
++            return false;
++        }
++    }
++    if (hc->ne[0] != n_embd || hc->ne[1] != n_tokens || hc->ne[2] != 1 || hc->ne[3] != 1) {
++        return false;
++    }
++    if (x->nb[0] != sizeof(float) || (x->nb[1] % sizeof(float)) != 0 || (x->nb[2] % sizeof(float)) != 0) {
++        return false;
++    }
++    if (hc->nb[0] != sizeof(float) || (hc->nb[1] % sizeof(float)) != 0) {
++        return false;
++    }
++    if (check_alloc) {
++        if (!a->buffer || !b->buffer || !x->buffer || !hc->buffer) return false;
++        if (get_misalign_bytes(ctx, a) != 0) return false;
++        if ((get_misalign_bytes(ctx, b) % sizeof(float)) != 0 ||
++            (get_misalign_bytes(ctx, x) % sizeof(float)) != 0 ||
++            (get_misalign_bytes(ctx, hc) % sizeof(float)) != 0) {
++            return false;
++        }
++        if (ggml_vk_tensors_overlap(hc, a, false) || ggml_vk_tensors_overlap(hc, b, false) ||
++            ggml_vk_tensors_overlap(hc, x, false)) {
++            return false;
++        }
++    }
++    info.a = a;
++    info.b = b;
++    info.x = x;
++    info.dst = hc;
++    info.n_embd = (uint32_t)n_embd;
++    info.n_tokens = (uint32_t)n_tokens;
++    info.scale = ggml_get_op_params_f32(hc, 0);
++    info.n_extra = k - i;
++    return true;
++}
++
++static void ggml_vk_q8_0_hc_pre_gated(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
++    vk_q8_0_hc_pre_gated_info info {};
++    const bool ok = ggml_vk_parse_q8_0_hc_pre_gated(ctx, cgraph, node_idx, false, info);
++    GGML_ASSERT(ok);
++
++    vk_pipeline pipeline = ctx->device->pipeline_q8_0_hc_pre_gated_f32[info.n_tokens - 1];
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    const vk_subbuffer a_buf = ggml_vk_tensor_subbuffer(ctx, info.a);
++    const vk_subbuffer b_buf = ggml_vk_tensor_subbuffer(ctx, info.b, true);
++    const vk_subbuffer x_buf = ggml_vk_tensor_subbuffer(ctx, info.x, true);
++    const vk_subbuffer d_buf = ggml_vk_tensor_subbuffer(ctx, info.dst, true);
++
++    const vk_op_q8_0_hc_pre_gated_push_constants pc = {
++        info.n_embd,
++        info.n_tokens,
++        (uint32_t)(info.b->nb[1] / sizeof(float)),
++        (uint32_t)(info.x->nb[0] / sizeof(float)),
++        (uint32_t)(info.x->nb[1] / sizeof(float)),
++        (uint32_t)(info.x->nb[2] / sizeof(float)),
++        (uint32_t)(info.dst->nb[0] / sizeof(float)),
++        (uint32_t)(info.dst->nb[1] / sizeof(float)),
++        (uint32_t)(get_misalign_bytes(ctx, info.b) / sizeof(float)),
++        (uint32_t)(get_misalign_bytes(ctx, info.x) / sizeof(float)),
++        (uint32_t)(get_misalign_bytes(ctx, info.dst) / sizeof(float)),
++        info.scale,
++    };
++
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, x_buf, d_buf }, pc, { info.n_embd, 1u, 1u });
++}
++
+ struct vk_gdn_conv_replay_silu_info {
+     uint32_t mode; // 0 = rs_replay, 1 = direct
+     const ggml_tensor * hist;
+@@ -16670,7 +16819,11 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+ 
+         break;
+     case GGML_OP_MUL_MAT:
+-        ggml_vk_mul_mat(ctx, compute_ctx, cgraph, node_idx);
++        if (ctx->fused_q8_0_hc_pre_gated) {
++            ggml_vk_q8_0_hc_pre_gated(ctx, compute_ctx, cgraph, node_idx);
++        } else {
++            ggml_vk_mul_mat(ctx, compute_ctx, cgraph, node_idx);
++        }
+ 
+         break;
+     case GGML_OP_MUL_MAT_ID:
+@@ -18820,6 +18973,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->fused_topk_moe_scale = false;
+         ctx->fused_topk_qsa = false;
+         ctx->fused_hc_post_gate = false;
++        ctx->fused_q8_0_hc_pre_gated = false;
+         ctx->fused_scale_silu = false;
+         ctx->fused_sigmoid_mul_add = false;
+         ctx->fused_add_softplus_mul = false;
+@@ -18917,6 +19071,11 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_inkling2_mode = ggml_backend_vk_context::INKLING2_LOOP_CTRL;
+                 fusion_string = "INKLING2_LOOP_CTRL";
+                 std::fill_n(op_srcs_fused_elementwise, n_extra + 1, false);
++            } else if (vk_q8_0_hc_pre_gated_info qhc_info {}; ggml_vk_parse_q8_0_hc_pre_gated(ctx, cgraph, i, true, qhc_info)) {
++                ctx->num_additional_fused_ops = qhc_info.n_extra;
++                ctx->fused_q8_0_hc_pre_gated = true;
++                fusion_string = "Q8_0_HC_PRE_GATED";
++                std::fill_n(op_srcs_fused_elementwise, qhc_info.n_extra + 1, false);
+             } else if (vk_gdn_conv_replay_silu_info gc_info {}; ggml_vk_parse_gdn_conv_replay_silu(ctx, cgraph, i, true, gc_info)) {
+                 ctx->num_additional_fused_ops = gc_info.n_extra;
+                 ctx->fused_ops_write_mask |= gc_info.write_mask;
+@@ -19166,6 +19325,8 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_topk_moe_scale = false;
+                 ctx->fused_topk_qsa = false;
+                 ctx->fused_hc_post_gate = false;
++                ctx->fused_q8_0_hc_pre_gated = false;
++        ctx->fused_q8_0_hc_pre_gated = false;
+         ctx->fused_scale_silu = false;
+         ctx->fused_sigmoid_mul_add = false;
+         ctx->fused_add_softplus_mul = false;
+@@ -19344,6 +19505,9 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+             n_ik = e + 1;
+         } else if (int e = ggml_vk_match_inkling2_l2_clip(graph, gi)) {
+             n_ik = e + 1;
++        } else if (vk_q8_0_hc_pre_gated_info qhc_tmp {}; ggml_vk_parse_q8_0_hc_pre_gated(ctx, graph, gi, false, qhc_tmp)) {
++            n_ik = qhc_tmp.n_extra + 1;
++            need_alloc_dep = true;
+         } else if (vk_gdn_conv_replay_silu_info gc_tmp {}; ggml_vk_parse_gdn_conv_replay_silu(ctx, graph, gi, false, gc_tmp)) {
+             n_ik = gc_tmp.n_extra + 1;
+             need_alloc_dep = false;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp
+new file mode 100644
+index 000000000..9adda1eeb
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp
+@@ -0,0 +1,95 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_arithmetic : require
++
++#include "types.glsl"
++
++layout(constant_id = 0) const uint NUM_COLS = 1;
++
++// 4 Wave32 subgroups per workgroup -> 4 channels i0 per workgroup; each Wave32 covers k=256 (8 Q8_0 blocks x 4 lanes/block)
++layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0, std430) readonly  buffer A { block_q8_0_packed16 data_a[]; };
++layout(binding = 1, std430) readonly  buffer B { float data_b[]; };
++layout(binding = 2, std430) readonly  buffer X { float data_x[]; };
++layout(binding = 3, std430) writeonly buffer D { float data_d[]; };
++
++layout(push_constant) uniform parameter {
++    uint n_embd;
++    uint n_tokens;
++    uint nbb1;
++    uint nbx0;
++    uint nbx1;
++    uint nbx2;
++    uint nbd0;
++    uint nbd1;
++    uint b_off;
++    uint x_off;
++    uint d_off;
++    float scale;
++} p;
++
++void main() {
++    const uint sg   = gl_SubgroupID;
++    const uint lane = gl_SubgroupInvocationID;
++    const uint i0   = gl_WorkGroupID.x * 4u + sg;
++    if (i0 >= p.n_embd) {
++        return;
++    }
++
++    const uint blk    = lane >> 2u;       // 0..7
++    const uint sub    = lane & 3u;        // 0..3
++    const uint k_base = blk * 32u + sub * 8u;
++    const uint q_idx  = sub * 4u;
++
++    vec4 b0[NUM_COLS];
++    vec4 b1[NUM_COLS];
++    [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++        const uint bb = p.b_off + c * p.nbb1 + k_base;
++        b0[c] = vec4(data_b[bb + 0u], data_b[bb + 1u], data_b[bb + 2u], data_b[bb + 3u]);
++        b1[c] = vec4(data_b[bb + 4u], data_b[bb + 5u], data_b[bb + 6u], data_b[bb + 7u]);
++    }
++
++    float mixed[NUM_COLS];
++    [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++        mixed[c] = 0.0f;
++    }
++
++    [[unroll]] for (uint ih = 0u; ih < 4u; ++ih) {
++        const uint row  = ih * p.n_embd + i0;
++        const uint bidx = row * 8u + blk;
++        const float da  = float(data_a[bidx].d);
++        const int q0 = int(data_a[bidx].qs[q_idx + 0u]);
++        const int q1 = int(data_a[bidx].qs[q_idx + 1u]);
++        const int q2 = int(data_a[bidx].qs[q_idx + 2u]);
++        const int q3 = int(data_a[bidx].qs[q_idx + 3u]);
++
++        const vec4 a0 = vec4(
++            float(bitfieldExtract(q0, 0, 8)), float(bitfieldExtract(q0, 8, 8)),
++            float(bitfieldExtract(q1, 0, 8)), float(bitfieldExtract(q1, 8, 8))
++        );
++        const vec4 a1 = vec4(
++            float(bitfieldExtract(q2, 0, 8)), float(bitfieldExtract(q2, 8, 8)),
++            float(bitfieldExtract(q3, 0, 8)), float(bitfieldExtract(q3, 8, 8))
++        );
++
++        [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++            const float partial = da * (dot(a0, b0[c]) + dot(a1, b1[c]));
++            const float g = subgroupAdd(partial);
++            if (lane == 0u) {
++                const float xv = data_x[p.x_off + i0 * p.nbx0 + ih * p.nbx1 + c * p.nbx2];
++                mixed[c] = fma(xv, 1.0f / (1.0f + exp(-g)), mixed[c]);
++            }
++        }
++    }
++
++    if (lane == 0u) {
++        [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++            data_d[p.d_off + i0 * p.nbd0 + c * p.nbd1] = p.scale * mixed[c];
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 40e45f604..593eb7668 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1137,6 +1137,7 @@ void process_shaders() {
+     string_to_spv("mul_mat_vec_bf16_v4",         "mul_mat_vec_bf16_v4.comp", {});
+     string_to_spv("gdn_replay_gather3_f32",      "gdn_replay_gather3.comp", {});
+     string_to_spv("gdn_conv_replay_silu_f32",    "gdn_conv_replay_silu.comp", {});
++    string_to_spv("q8_0_hc_pre_gated_f32",       "q8_0_hc_pre_gated.comp", {});
+     string_to_spv("gdn_store_pend4_f32",         "gdn_store_pend4.comp", {});
+     string_to_spv("sigmoid_mul_add_f32",         "sigmoid_mul_add.comp", {});
+     string_to_spv("add_softplus_mul_f32",        "add_softplus_mul.comp", {});
+-- 
+2.43.0
+

@@ -1,0 +1,238 @@
+From c1c51de2f64378c3b041a5be147ee1c7f5f43a1e Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 15:04:17 -0500
+Subject: [PATCH 15/20] qwen4-opt6c-a: RMS_NORM_SCALE (60x GDN),
+ RMS_NORM_MUL_IMROPE (40x QSA), and strided gate SIGMOID_MUL
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |  4 +--
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |  1 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 26 +++++++++++++++----
+ .../ggml-vulkan/vulkan-shaders/rms_norm.comp  |  5 +++-
+ .../vulkan-shaders/rms_norm_partials.comp     |  2 +-
+ src/models/qwen4exp.cpp                       | 24 +++++++----------
+ 6 files changed, 39 insertions(+), 23 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index b828afcbd..0b8c442de 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -1408,7 +1408,7 @@ template <> inline void init_pushconst_tensor_offsets(ggml_backend_vk_context *
+ 
+ static vk_op_binary_push_constants ggml_vk_rms_norm_push_constants(
+         const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst,
+-        float eps, uint32_t num_partials) {
++        float eps, uint32_t num_partials, float out_scale = 1.0f) {
+     const uint32_t src0_type_size = ggml_type_size(src0->type);
+     const uint32_t src1_type_size = ggml_type_size(src1->type);
+     const uint32_t dst_type_size = ggml_type_size(dst->type);
+@@ -1419,6 +1419,6 @@ static vk_op_binary_push_constants ggml_vk_rms_norm_push_constants(
+         (uint32_t)src1->ne[0], (uint32_t)src1->ne[1], (uint32_t)src1->ne[2],(uint32_t)src1->ne[3], (uint32_t)src1->nb[0] / src1_type_size, (uint32_t)src1->nb[1] / src1_type_size, (uint32_t)src1->nb[2] / src1_type_size, (uint32_t)src1->nb[3] / src1_type_size,
+         (uint32_t) dst->ne[0], (uint32_t) dst->ne[1], (uint32_t) dst->ne[2],(uint32_t) dst->ne[3], (uint32_t) dst->nb[0] /  dst_type_size, (uint32_t) dst->nb[1] /  dst_type_size, (uint32_t) dst->nb[2] /  dst_type_size, (uint32_t) dst->nb[3] /  dst_type_size,
+         0,
+-        eps, 0.0f, (int32_t)num_partials,
++        eps, out_scale, (int32_t)num_partials,
+     };
+ }
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index a23718952..416d304b1 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -694,6 +694,7 @@ enum topk_moe_mode {
+ 
+ enum rms_norm_mode {
+     RMS_NORM_MUL,
++    RMS_NORM_SCALE,
+     RMS_NORM_MUL_ADD,
+     RMS_NORM_MUL_ADD_MUL,
+     RMS_NORM_MUL_ROPE,
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 426c8e0f5..d61bddd5f 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -14400,7 +14400,12 @@ void ggml_vk_rms_norm(ggml_backend_vk_context * ctx, vk_context& subctx, const s
+     ggml_tensor * dst;
+     const ggml_tensor * src1;
+ 
+-    if (ctx->fused_rms_norm_mode != RMS_NORM_COUNT) {
++    float out_scale = 1.0f;
++    if (ctx->fused_rms_norm_mode == RMS_NORM_SCALE) {
++        dst = cgraph->nodes[node_idx + 1];
++        src1 = src0;
++        out_scale = ggml_get_op_params_f32(dst, 0);
++    } else if (ctx->fused_rms_norm_mode != RMS_NORM_COUNT) {
+         ggml_tensor * mul = cgraph->nodes[node_idx + 1];
+         dst = mul;
+         src1 = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+@@ -14410,7 +14415,7 @@ void ggml_vk_rms_norm(ggml_backend_vk_context * ctx, vk_context& subctx, const s
+     }
+ 
+     const uint32_t num_partials = ctx->do_add_rms_partials ? ggml_vk_rms_num_partials(ctx, dst) : 0;
+-    vk_op_binary_push_constants bin = ggml_vk_rms_norm_push_constants(src0, src1, dst, op_params[0], num_partials);
++    vk_op_binary_push_constants bin = ggml_vk_rms_norm_push_constants(src0, src1, dst, op_params[0], num_partials, out_scale);
+ 
+     if (ctx->fused_rms_norm_mode == RMS_NORM_MUL_ROPE ||
+         ctx->fused_rms_norm_mode == RMS_NORM_MUL_ROPE_VIEW_SET_ROWS) {
+@@ -14494,7 +14499,7 @@ void ggml_vk_rms_norm(ggml_backend_vk_context * ctx, vk_context& subctx, const s
+                 ggml_vk_subbuffer(ctx, buf[6], offset[6]),
+             }, pc, elements);
+     } else {
+-        GGML_ASSERT(ctx->fused_rms_norm_mode == RMS_NORM_MUL || ctx->fused_rms_norm_mode == RMS_NORM_COUNT);
++        GGML_ASSERT(ctx->fused_rms_norm_mode == RMS_NORM_MUL || ctx->fused_rms_norm_mode == RMS_NORM_SCALE || ctx->fused_rms_norm_mode == RMS_NORM_COUNT);
+         ggml_vk_op_f32<vk_op_binary_push_constants>(ctx, subctx, src0, src1, nullptr, nullptr, dst, GGML_OP_RMS_NORM, std::move(bin));
+     }
+ 
+@@ -18245,8 +18250,9 @@ bool ggml_vk_can_fuse_rms_norm_mul_rope(ggml_backend_vk_context * ctx, const str
+         return false;
+     }
+ 
+-    // only norm/neox are handled in the shader
+-    if (mode != GGML_ROPE_TYPE_NEOX && mode != GGML_ROPE_TYPE_NORMAL) {
++    // norm/neox/mrope/imrope are handled in the shader
++    if (mode != GGML_ROPE_TYPE_NEOX && mode != GGML_ROPE_TYPE_NORMAL &&
++        mode != GGML_ROPE_TYPE_MROPE && mode != GGML_ROPE_TYPE_IMROPE) {
+         return false;
+     }
+ 
+@@ -18651,6 +18657,15 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 // they are overwritten, and one workgroup per row. So close enough.
+                 op_srcs_fused_elementwise[0] = true;
+                 op_srcs_fused_elementwise[1] = true;
++            } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_SCALE }) &&
++                       cgraph->nodes[i]->type == GGML_TYPE_F32 &&
++                       cgraph->nodes[i + 1]->type == GGML_TYPE_F32 &&
++                       ggml_get_op_params_f32(cgraph->nodes[i + 1], 1) == 0.0f) {
++                ctx->num_additional_fused_ops = 1;
++                ctx->fused_rms_norm_mode = RMS_NORM_SCALE;
++                fusion_string = "RMS_NORM_SCALE";
++                op_srcs_fused_elementwise[0] = true;
++                op_srcs_fused_elementwise[1] = true;
+             } else if (ggml_vk_can_fuse_qwen4_ple_gate(ctx, cgraph, i, /*check_buffers=*/true)) {
+                 ctx->num_additional_fused_ops = 10;
+                 ctx->fused_qwen4_ple_gate = true;
+@@ -19242,6 +19257,7 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+                 if (!used[c] &&
+                     is_src_of(graph->nodes[j], graph->nodes[c]) &&
+                     !(c == current_set.back() && graph->nodes[c]->op == GGML_OP_RMS_NORM && graph->nodes[j]->op == GGML_OP_MUL && empty_or_scheduled_between(c+1, j)) &&
++                    !(c == current_set.back() && graph->nodes[c]->op == GGML_OP_RMS_NORM && graph->nodes[j]->op == GGML_OP_SCALE && empty_or_scheduled_between(c+1, j)) &&
+                     !(c == current_set.back() && graph->nodes[c]->op == GGML_OP_UNARY && graph->nodes[j]->op == GGML_OP_MUL && empty_or_scheduled_between(c+1, j)) &&
+                     !(j == c+1 && c == current_set.back() && graph->nodes[c]->op == GGML_OP_MUL_MAT && graph->nodes[j]->op == GGML_OP_ADD) &&
+                     !(j == c+1 && c == current_set.back() && graph->nodes[c]->op == GGML_OP_MUL_MAT_ID && graph->nodes[j]->op == GGML_OP_ADD_ID) &&
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp b/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
+index b73fdeca4..350eeb401 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
+@@ -38,6 +38,7 @@ layout (binding = 6) readonly buffer R_I {uvec2 rope_data_i[];}; // indices for
+ #define GGML_ROPE_TYPE_NEOX   2
+ #define GGML_ROPE_TYPE_MROPE  8
+ #define GGML_ROPE_TYPE_VISION 24
++#define GGML_ROPE_TYPE_IMROPE 40
+ 
+ #elif RMS_NORM_ADD_FUSION
+ 
+@@ -136,7 +137,7 @@ void rms_norm(uint num_iters) {
+             #endif
+ 
+             const FLOAT_TYPE mean = sum / FLOAT_TYPE(ncols);
+-            const FLOAT_TYPE scale = inversesqrt(mean + FLOAT_TYPE(p.param1));
++            const FLOAT_TYPE scale = inversesqrt(mean + FLOAT_TYPE(p.param1)) * FLOAT_TYPE(p.param2);
+ 
+ #if RMS_NORM_ROPE_FUSION
+             for (uint col = tid; col < ncols; col += BLOCK_SIZE) {
+@@ -194,6 +195,8 @@ void rms_norm(uint num_iters) {
+                     rope_neox(t, row, channel, samp, rp);
+                 } else if (rp.rope_mode == GGML_ROPE_TYPE_NORMAL) {
+                     rope_norm(t, row, channel, samp, rp);
++                } else if (rp.rope_mode == GGML_ROPE_TYPE_MROPE || rp.rope_mode == GGML_ROPE_TYPE_IMROPE) {
++                    rope_multi(t, row, channel, samp, rp);
+                 }
+             }
+ #endif
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm_partials.comp b/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm_partials.comp
+index cf7ab21f2..20ea4b752 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm_partials.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm_partials.comp
+@@ -59,7 +59,7 @@ void main() {
+     }
+ 
+     const FLOAT_TYPE mean = sum / FLOAT_TYPE(ncols);
+-    const FLOAT_TYPE scale = inversesqrt(mean + FLOAT_TYPE(p.param1));
++    const FLOAT_TYPE scale = inversesqrt(mean + FLOAT_TYPE(p.param1)) * FLOAT_TYPE(p.param2);
+ 
+     if (do_multiply) {
+         if (ncols > p.ne10) {
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 2172efc2b..c43f703a4 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -895,9 +895,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+         pooled_new = pooled_new ? ggml_add(ctx0, pooled_new, slice) : ggml_cont(ctx0, slice);
+     }
+     pooled_new = ggml_scale(ctx0, pooled_new, 1.0f/(float) kpool);
+-    pooled_new = build_norm(pooled_new, model.layers[il].index_k_norm, nullptr, LLM_NORM_RMS, il);
+-
+     pooled_new = ggml_reshape_3d(ctx0, pooled_new, idx_dim, 1, n_new);
++    pooled_new = build_norm(pooled_new, model.layers[il].index_k_norm, nullptr, LLM_NORM_RMS, il);
+     pooled_new = build_rope(pooled_new, inp_kpool->new_pool_pos, il);
+     pooled_new = ggml_reshape_2d(ctx0, pooled_new, idx_dim, n_new);
+     cb(pooled_new, "indexer_pool_k_new", il);
+@@ -1089,8 +1088,8 @@ void llama_model_qwen4exp::graph::build_layer_attn_kv_only(
+             pooled_new = pooled_new ? ggml_add(ctx0, pooled_new, slice) : ggml_cont(ctx0, slice);
+         }
+         pooled_new = ggml_scale(ctx0, pooled_new, 1.0f/(float) kpool);
+-        pooled_new = build_norm(pooled_new, model.layers[il].index_k_norm, nullptr, LLM_NORM_RMS, il);
+         pooled_new = ggml_reshape_3d(ctx0, pooled_new, idx_dim, 1, n_new);
++        pooled_new = build_norm(pooled_new, model.layers[il].index_k_norm, nullptr, LLM_NORM_RMS, il);
+         pooled_new = build_rope(pooled_new, inp_kpool->new_pool_pos, il);
+         pooled_new = ggml_reshape_2d(ctx0, pooled_new, idx_dim, n_new);
+         ggml_build_forward_expand(gf, kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep));
+@@ -1134,30 +1133,26 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+ 
+     Qcur = build_norm(Qcur, model.layers[il].attn_q_norm, nullptr, LLM_NORM_RMS, il);
+     cb(Qcur, "Qcur_normed", il);
++    Qcur = build_rope(Qcur, inp_pos, il);
+ 
+     ggml_tensor * Kcur = build_lora_mm(model.layers[il].wk, cur);
+     cb(Kcur, "Kcur", il);
+ 
+-    ggml_tensor * Vcur = build_lora_mm(model.layers[il].wv, cur);
+-    cb(Vcur, "Vcur", il);
+-
+     Kcur = ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens);
+     Kcur = build_norm(Kcur, model.layers[il].attn_k_norm, nullptr, LLM_NORM_RMS, il);
+     cb(Kcur, "Kcur_normed", il);
++    Kcur = build_rope(Kcur, inp_pos, il);
++
++    ggml_tensor * Vcur = build_lora_mm(model.layers[il].wv, cur);
++    cb(Vcur, "Vcur", il);
++    Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
+ 
+     ggml_tensor * gate = ggml_view_3d(ctx0, Qcur_full, n_embd_head, n_head, n_tokens,
+         ggml_element_size(Qcur_full) * n_embd_head * 2,
+         ggml_element_size(Qcur_full) * n_embd_head * 2 * n_head,
+         ggml_element_size(Qcur_full) * n_embd_head);
+-    gate = ggml_cont_2d(ctx0, gate, n_embd_head * n_head, n_tokens);
+     cb(gate, "gate_reshaped", il);
+ 
+-    Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
+-
+-    // Apply IMRoPE
+-    Qcur = build_rope(Qcur, inp_pos, il);
+-    Kcur = build_rope(Kcur, inp_pos, il);
+-
+     cb(Qcur, "Qcur", il);
+     cb(Kcur, "Kcur", il);
+     cb(Vcur, "Vcur", il);
+@@ -1176,7 +1171,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+     ggml_tensor * gate_sigmoid = ggml_sigmoid(ctx0, gate);
+     cb(gate_sigmoid, "gate_sigmoid", il);
+ 
+-    cur = ggml_mul(ctx0, cur, gate_sigmoid);
++    cur = ggml_mul(ctx0, ggml_reshape_3d(ctx0, cur, n_embd_head, n_head, n_tokens), gate_sigmoid);
++    cur = ggml_reshape_2d(ctx0, cur, n_embd_head * n_head, n_tokens);
+     cb(cur, "attn_gated", il);
+ 
+     cur = build_lora_mm(model.layers[il].wo, cur);
+-- 
+2.43.0
+

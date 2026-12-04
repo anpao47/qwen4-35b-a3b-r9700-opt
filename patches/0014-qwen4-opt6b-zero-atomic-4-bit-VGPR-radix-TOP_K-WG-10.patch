@@ -1,0 +1,568 @@
+From 7e4bb0ff242b0da39bde954587e20fe9f768a63b Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 14:58:59 -0500
+Subject: [PATCH 14/20] qwen4-opt6b: zero-atomic 4-bit VGPR radix TOP_K,
+ WG=1024 TOP_K_MASK, and QSA constant FILL hoisting
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  17 +-
+ .../vulkan-shaders/top_k_mask.comp            |   9 +-
+ .../vulkan-shaders/topk_radix_select.comp     | 284 +++++++++++++++---
+ src/models/models.h                           |   3 +
+ src/models/qwen4exp.cpp                       |  15 +-
+ 5 files changed, 273 insertions(+), 55 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index c2f7ac62b..426c8e0f5 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4245,12 +4245,15 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     // large-k fallback: one workgroup per row, radix-select instead of a full sort. The QSA
+     // variant (spec constant 1) additionally gathers the qwen4 indexer input on the fly.
+     {
++        const bool topk_use_sg = device->subgroup_arithmetic && device->subgroup_ballot && device->subgroup_vote && device->subgroup_require_full_support;
++        const uint32_t topk_sg = (topk_use_sg && device->vendor_id == VK_VENDOR_ID_AMD && device->subgroup_size_control && device->subgroup_min_size <= 32)
++            ? 32u : device->subgroup_size;
+         const uint32_t BLOCK_SIZE = 1u << std::min(10u, device->max_workgroup_size_log2);
+         // the bucket scan needs one invocation per radix bucket
+         if (BLOCK_SIZE >= 256) {
+-            if (device->subgroup_arithmetic && device->subgroup_require_full_support) {
+-                ggml_vk_create_pipeline2(device, device->pipeline_topk_radix_f32, "topk_radix_f32", topk_radix_select_f32_subgroup_len, topk_radix_select_f32_subgroup_data, "main", 5, sizeof(vk_op_topk_radix_push_constants), {BLOCK_SIZE, 1, 1}, {BLOCK_SIZE, 0, device->subgroup_size}, 1, true, true, device->subgroup_size);
+-                ggml_vk_create_pipeline2(device, device->pipeline_topk_radix_qsa, "topk_radix_qsa", topk_radix_select_f32_subgroup_len, topk_radix_select_f32_subgroup_data, "main", 5, sizeof(vk_op_topk_radix_push_constants), {BLOCK_SIZE, 1, 1}, {BLOCK_SIZE, 1, device->subgroup_size}, 1, true, true, device->subgroup_size);
++            if (topk_use_sg) {
++                ggml_vk_create_pipeline2(device, device->pipeline_topk_radix_f32, "topk_radix_f32", topk_radix_select_f32_subgroup_len, topk_radix_select_f32_subgroup_data, "main", 5, sizeof(vk_op_topk_radix_push_constants), {BLOCK_SIZE, 1, 1}, {BLOCK_SIZE, 0, topk_sg}, 1, true, true, topk_sg);
++                ggml_vk_create_pipeline2(device, device->pipeline_topk_radix_qsa, "topk_radix_qsa", topk_radix_select_f32_subgroup_len, topk_radix_select_f32_subgroup_data, "main", 5, sizeof(vk_op_topk_radix_push_constants), {BLOCK_SIZE, 1, 1}, {BLOCK_SIZE, 1, topk_sg}, 1, true, true, topk_sg);
+             } else {
+                 ggml_vk_create_pipeline2(device, device->pipeline_topk_radix_f32, "topk_radix_f32", topk_radix_select_f32_len, topk_radix_select_f32_data, "main", 5, sizeof(vk_op_topk_radix_push_constants), {BLOCK_SIZE, 1, 1}, {BLOCK_SIZE, 0}, 1, true);
+                 ggml_vk_create_pipeline2(device, device->pipeline_topk_radix_qsa, "topk_radix_qsa", topk_radix_select_f32_len, topk_radix_select_f32_data, "main", 5, sizeof(vk_op_topk_radix_push_constants), {BLOCK_SIZE, 1, 1}, {BLOCK_SIZE, 1}, 1, true);
+@@ -4420,7 +4423,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         }
+     }
+ 
+-    const uint32_t top_k_mask_wg = std::min({256u, device->properties.limits.maxComputeWorkGroupInvocations, device->properties.limits.maxComputeWorkGroupSize[0]});
++    const uint32_t top_k_mask_wg = std::min({1024u, device->properties.limits.maxComputeWorkGroupInvocations, device->properties.limits.maxComputeWorkGroupSize[0]});
+     ggml_vk_create_pipeline(device, device->pipeline_top_k_mask_f16, "top_k_mask_f16", top_k_mask_f16_len, top_k_mask_f16_data, "main", 6, sizeof(vk_op_top_k_mask_push_constants), {1, 1, 1}, {top_k_mask_wg}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_top_k_mask_f32, "top_k_mask_f32", top_k_mask_f32_len, top_k_mask_f32_data, "main", 6, sizeof(vk_op_top_k_mask_push_constants), {1, 1, 1}, {top_k_mask_wg}, 1);
+ 
+@@ -14868,9 +14871,11 @@ void ggml_vk_topk(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_
+     uint32_t nrows = ggml_nrows(src0);
+     uint32_t k = dst->ne[0];
+ 
+-    // tournament path is faster where it fits; use radix-select only past its k limit
++    // tournament path is faster for small k or single-WG ncols; use 1-dispatch VGPR radix-select for large k multi-pass
+     const uint32_t k_min_pipeline = std::max((uint32_t) log2f(float(k)) + 1, ctx->device->subgroup_size_log2);
+-    if (k_min_pipeline >= num_topk_pipelines || ctx->device->pipeline_topk_f32[k_min_pipeline] == nullptr) {
++    const bool prefer_radix = ctx->device->pipeline_topk_radix_f32 != nullptr &&
++        k >= 256 && ncols > (1u << std::min(10u, ctx->device->max_workgroup_size_log2));
++    if (prefer_radix || k_min_pipeline >= num_topk_pipelines || ctx->device->pipeline_topk_f32[k_min_pipeline] == nullptr) {
+         vk_pipeline pipeline = ctx->device->pipeline_topk_radix_f32;
+         GGML_ASSERT(pipeline != nullptr);
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/top_k_mask.comp b/ggml/src/ggml-vulkan/vulkan-shaders/top_k_mask.comp
+index 0e2c5b160..7b06a6363 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/top_k_mask.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/top_k_mask.comp
+@@ -64,7 +64,14 @@ void main() {
+     const uint m_row = m_offset + (i1 % m1)*nbm1 + (i2 % m2)*nbm2 + (i3 % m3)*nbm3;
+     const uint d_row = d_offset + i1*nbd1 + i2*nbd2 + i3*nbd3;
+ 
+-    for (uint i = tid; i < n_kv; i += BLOCK_SIZE) {
++    uint i = tid;
++    for (; i + 3u * BLOCK_SIZE < n_kv; i += 4u * BLOCK_SIZE) {
++        data_d[d_row + i]                    = MASK_TYPE(ninf);
++        data_d[d_row + i + BLOCK_SIZE]       = MASK_TYPE(ninf);
++        data_d[d_row + i + 2u * BLOCK_SIZE]  = MASK_TYPE(ninf);
++        data_d[d_row + i + 3u * BLOCK_SIZE]  = MASK_TYPE(ninf);
++    }
++    for (; i < n_kv; i += BLOCK_SIZE) {
+         data_d[d_row + i] = MASK_TYPE(ninf);
+     }
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp b/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp
+index 4ba656ec9..da73f0cb0 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/topk_radix_select.comp
+@@ -5,6 +5,8 @@
+ #if USE_SUBGROUPS
+ #extension GL_KHR_shader_subgroup_basic : enable
+ #extension GL_KHR_shader_subgroup_arithmetic : enable
++#extension GL_KHR_shader_subgroup_ballot : enable
++#extension GL_KHR_shader_subgroup_vote : enable
+ #endif
+ 
+ #include "types.glsl"
+@@ -36,6 +38,7 @@ layout (push_constant) uniform parameter {
+ 
+ #define RADIX_BITS 8
+ #define UNROLL 4
++#define REG_CACHE 16
+ #define RADIX_SIZE (1 << RADIX_BITS)
+ 
+ shared uint histo[RADIX_SIZE];
+@@ -45,6 +48,7 @@ shared uint sh_tied;
+ shared uint out_count;
+ #if USE_SUBGROUPS
+ shared uint sg_tied[NUM_SUBGROUPS];
++shared uint sg_histo4[NUM_SUBGROUPS][16];
+ #else
+ shared uint tie_scan[2 * BLOCK_SIZE];
+ #endif
+@@ -74,8 +78,6 @@ float load(uint row, uint i, bool first) {
+     if (QSA == 0) {
+         return data_a[row * p.ncols + i];
+     }
+-    // materialize the scattered gather on the first pass and reuse it after; each
+-    // invocation only touches its own scratch entries, so no barrier is needed
+     const uint off = row * p.ncols + i;
+     if (first) {
+         const float v = gather(row, i);
+@@ -85,18 +87,171 @@ float load(uint row, uint i, bool first) {
+     return scratch[off];
+ }
+ 
+-// one workgroup per row: radix-select the K-th largest, then compact it plus enough ties
+-void topk(const uint row) {
++#if USE_SUBGROUPS
++// Zero-atomic 4-bit radix select with 1-VRAM-pass pure-VGPR key cache (covers ncols <= 16*BLOCK_SIZE = 16,384 = 64K QSA context).
++void topk_cached_4bit(const uint row) {
+     const uint tid = gl_LocalInvocationID.x;
++    const uint sg  = gl_SubgroupID;
+     const uint ncols = p.ncols;
+     const uint row_out = row * p.k;
+ 
+-    uint prefix  = 0;     // fixed high bits of the threshold key
+-    uint desired = p.k;   // count still needed from the candidate range
++    uint reg_keys[REG_CACHE];
++    [[unroll]] for (uint r = 0u; r < REG_CACHE; ++r) {
++        const uint i = r * uint(BLOCK_SIZE) + tid;
++        reg_keys[r] = (i < ncols) ? f2ui(load(row, i, true)) : 0u;
++    }
++
++    uint prefix  = 0u;
++    uint desired = p.k;
++
++    [[unroll]] for (int shift = 28; shift >= 0; shift -= 4) {
++        const uint hi_mask   = (shift >= 28) ? 0u : (0xFFFFFFFFu << uint(shift + 4));
++        const uint prefix_hi = prefix & hi_mask;
++
++        uint c0 = 0u, c1 = 0u, c2 = 0u, c3 = 0u;
++        [[unroll]] for (uint r = 0u; r < REG_CACHE; ++r) {
++            const uint i = r * uint(BLOCK_SIZE) + tid;
++            if (i < ncols) {
++                const uint key = reg_keys[r];
++                if ((key & hi_mask) == prefix_hi) {
++                    const uint b = (key >> uint(shift)) & 15u;
++                    const uint inc = 1u << ((b & 3u) << 3u);
++                    if      (b < 4u)  c0 += inc;
++                    else if (b < 8u)  c1 += inc;
++                    else if (b < 12u) c2 += inc;
++                    else              c3 += inc;
++                }
++            }
++        }
++
++        // Subgroup reduction into sg_histo4[sg][0..15] with ZERO atomics
++        [[unroll]] for (uint j = 0u; j < 4u; ++j) {
++            const uint s0 = subgroupAdd((c0 >> (j << 3u)) & 0xFFu);
++            const uint s1 = subgroupAdd((c1 >> (j << 3u)) & 0xFFu);
++            const uint s2 = subgroupAdd((c2 >> (j << 3u)) & 0xFFu);
++            const uint s3 = subgroupAdd((c3 >> (j << 3u)) & 0xFFu);
++            if (subgroupElect()) {
++                sg_histo4[sg][j]       = s0;
++                sg_histo4[sg][4u + j]  = s1;
++                sg_histo4[sg][8u + j]  = s2;
++                sg_histo4[sg][12u + j] = s3;
++            }
++        }
++        barrier();
++
++        if (sg == 0u) {
++            uint c = 0u;
++            if (tid < 16u) {
++                const uint bidx = 15u - tid;
++                [[unroll]] for (uint s = 0u; s < NUM_SUBGROUPS; ++s) {
++                    c += sg_histo4[s][bidx];
++                }
++            }
++            const uint incl = subgroupInclusiveAdd(c);
++            if (tid < 16u && incl - c < desired && incl >= desired) {
++                sh_bucket = 15u - tid;
++                sh_above  = incl - c;
++                sh_tied   = c;
++            }
++        }
++        barrier();
++
++        prefix  |= sh_bucket << uint(shift);
++        desired -= sh_above;
++        if (sh_tied == desired) {
++            break;
++        }
++    }
++
++    const uint threshold = prefix;
++    const bool all_ties  = sh_tied == desired;
++
++    if (tid == 0u) {
++        out_count = 0u;
++    }
++    barrier();
++
++    if (all_ties) {
++        [[unroll]] for (uint r = 0u; r < REG_CACHE; ++r) {
++            const uint i = r * uint(BLOCK_SIZE) + tid;
++            const bool take = (i < ncols) && (reg_keys[r] >= threshold);
++            const uvec4 mask = subgroupBallot(take);
++            const uint sg_cnt = subgroupBallotBitCount(mask);
++            uint sg_base = 0u;
++            if (subgroupElect() && sg_cnt > 0u) {
++                sg_base = atomicAdd(out_count, sg_cnt);
++            }
++            sg_base = subgroupBroadcastFirst(sg_base);
++            if (take) {
++                data_d[row_out + sg_base + subgroupBallotExclusiveBitCount(mask)] = int(i);
++            }
++        }
++        return;
++    }
++
++    uint ct = 0u;
++    [[unroll]] for (uint r = 0u; r < REG_CACHE; ++r) {
++        const uint i = r * uint(BLOCK_SIZE) + tid;
++        const uint key = reg_keys[r];
++        const bool take = (i < ncols) && (key > threshold);
++        const uvec4 mask = subgroupBallot(take);
++        const uint sg_cnt = subgroupBallotBitCount(mask);
++        uint sg_base = 0u;
++        if (subgroupElect() && sg_cnt > 0u) {
++            sg_base = atomicAdd(out_count, sg_cnt);
++        }
++        sg_base = subgroupBroadcastFirst(sg_base);
++        if (take) {
++            data_d[row_out + sg_base + subgroupBallotExclusiveBitCount(mask)] = int(i);
++        }
++        ct += (i < ncols && key == threshold) ? 1u : 0u;
++    }
++
++    const uint st = subgroupAdd(ct);
++    if (subgroupElect()) {
++        sg_tied[sg] = st;
++    }
++    barrier();
++
++    if (sg == 0u) {
++        const uint lane = gl_SubgroupInvocationID;
++        uint acc = 0u;
++        for (uint c0 = 0u; c0 < NUM_SUBGROUPS; c0 += SUBGROUP_SIZE) {
++            const uint c = c0 + lane;
++            const uint t = c < NUM_SUBGROUPS ? sg_tied[c] : 0u;
++            const uint e = subgroupExclusiveAdd(t);
++            if (c < NUM_SUBGROUPS) {
++                sg_tied[c] = acc + e;
++            }
++            acc += subgroupAdd(t);
++        }
++    }
++    barrier();
++
++    uint pos = p.k - desired + sg_tied[sg] + subgroupExclusiveAdd(ct);
++    const uint pos_end = min(p.k, pos + ct);
++    [[unroll]] for (uint r = 0u; r < REG_CACHE; ++r) {
++        if (pos >= pos_end) break;
++        const uint i = r * uint(BLOCK_SIZE) + tid;
++        if (i < ncols && reg_keys[r] == threshold) {
++            data_d[row_out + pos++] = int(i);
++        }
++    }
++}
++#endif
++
++// Streaming fallback for ncols > REG_CACHE * BLOCK_SIZE (or no subgroups)
++void topk_stream(const uint row) {
++    const uint tid = gl_LocalInvocationID.x;
++    const uint ncols = p.ncols;
++    const uint row_out = row * p.k;
++
++    uint prefix  = 0u;
++    uint desired = p.k;
+ 
+     [[unroll]] for (int shift = 32 - RADIX_BITS; shift >= 0; shift -= RADIX_BITS) {
+-        for (uint i = tid; i < RADIX_SIZE; i += BLOCK_SIZE) {
+-            histo[i] = 0;
++        if (tid < RADIX_SIZE) {
++            histo[tid] = 0u;
+         }
+         barrier();
+ 
+@@ -104,64 +259,64 @@ void topk(const uint row) {
+         const uint hi_mask   = (shift + RADIX_BITS >= 32) ? 0u : (0xFFFFFFFFu << uint(shift + RADIX_BITS));
+         const uint prefix_hi = prefix & hi_mask;
+         uint run_b = RADIX_SIZE;
+-        uint run_n = 0;
+-        for (uint i0 = tid; i0 < ncols; i0 += UNROLL * BLOCK_SIZE) {
++        uint run_n = 0u;
++        for (uint i0 = 0u; i0 < ncols; i0 += UNROLL * BLOCK_SIZE) {
+             uint keys[UNROLL];
+             [[unroll]] for (uint u = 0; u < UNROLL; ++u) {
+-                const uint i = i0 + u * BLOCK_SIZE;
+-                keys[u] = f2ui(load(row, min(i, ncols - 1), first));
++                const uint i = i0 + u * BLOCK_SIZE + tid;
++                keys[u] = f2ui(load(row, min(i, ncols - 1u), first));
+             }
+             [[unroll]] for (uint u = 0; u < UNROLL; ++u) {
++                const uint i = i0 + u * BLOCK_SIZE + tid;
+                 const uint key = keys[u];
+-                if (i0 + u * BLOCK_SIZE < ncols && (key & hi_mask) == prefix_hi) {
+-                    const uint b = (key >> uint(shift)) & (RADIX_SIZE - 1);
++                if (i < ncols && (key & hi_mask) == prefix_hi) {
++                    const uint b = (key >> uint(shift)) & (RADIX_SIZE - 1u);
+                     if (b != run_b) {
+-                        if (run_n != 0) {
++                        if (run_n != 0u) {
+                             atomicAdd(histo[run_b], run_n);
+                         }
+                         run_b = b;
+-                        run_n = 0;
++                        run_n = 0u;
+                     }
+                     run_n++;
+                 }
+             }
+         }
+-        if (run_n != 0) {
++        if (run_n != 0u) {
+             atomicAdd(histo[run_b], run_n);
+         }
+         barrier();
+ 
+-        // top-down scan for the bucket holding the K-th value
+ #if USE_SUBGROUPS
+-        uint c = 0, incl = 0;
++        uint c = 0u, incl = 0u;
+         if (tid < RADIX_SIZE) {
+-            c = histo[RADIX_SIZE - 1 - tid];
++            c = histo[RADIX_SIZE - 1u - tid];
+             incl = subgroupInclusiveAdd(c);
+-            if (gl_SubgroupInvocationID == gl_SubgroupSize - 1) {
++            if (gl_SubgroupInvocationID == gl_SubgroupSize - 1u) {
+                 sg_tied[gl_SubgroupID] = incl;
+             }
+         }
+         barrier();
+         if (tid < RADIX_SIZE) {
+-            for (uint s = 0; s < gl_SubgroupID; ++s) {
++            for (uint s = 0u; s < gl_SubgroupID; ++s) {
+                 incl += sg_tied[s];
+             }
+             if (incl - c < desired && incl >= desired) {
+-                sh_bucket = RADIX_SIZE - 1 - tid;
++                sh_bucket = RADIX_SIZE - 1u - tid;
+                 sh_above  = incl - c;
+                 sh_tied   = c;
+             }
+         }
+         barrier();
+ #else
+-        uint c = 0;
++        uint c = 0u;
+         if (tid < RADIX_SIZE) {
+-            c = histo[RADIX_SIZE - 1 - tid];
++            c = histo[RADIX_SIZE - 1u - tid];
+             tie_scan[tid] = c;
+         }
+         barrier();
+-        uint src = 0;
+-        [[unroll]] for (uint off = 1; off < RADIX_SIZE; off <<= 1) {
++        uint src = 0u;
++        [[unroll]] for (uint off = 1u; off < RADIX_SIZE; off <<= 1u) {
+             if (tid < RADIX_SIZE) {
+                 const uint v = tie_scan[src + tid];
+                 tie_scan[(RADIX_SIZE - src) + tid] = tid >= off ? v + tie_scan[src + tid - off] : v;
+@@ -172,7 +327,7 @@ void topk(const uint row) {
+         if (tid < RADIX_SIZE) {
+             const uint incl = tie_scan[src + tid];
+             if (incl - c < desired && incl >= desired) {
+-                sh_bucket = RADIX_SIZE - 1 - tid;
++                sh_bucket = RADIX_SIZE - 1u - tid;
+                 sh_above  = incl - c;
+                 sh_tied   = c;
+             }
+@@ -182,34 +337,66 @@ void topk(const uint row) {
+ 
+         prefix  |= sh_bucket << uint(shift);
+         desired -= sh_above;
++        if (sh_tied == desired) {
++            break;
++        }
+         barrier();
+     }
+ 
+     const uint threshold = prefix;
+     const bool all_ties  = sh_tied == desired;
+ 
+-    if (tid == 0) {
+-        out_count = 0;
++    if (tid == 0u) {
++        out_count = 0u;
+     }
+     barrier();
+ 
+     if (all_ties) {
+-        for (uint i = tid; i < ncols; i += BLOCK_SIZE) {
+-            if (f2ui(load(row, i, false)) >= threshold) {
++        for (uint i0 = 0u; i0 < ncols; i0 += BLOCK_SIZE) {
++            const uint i = i0 + tid;
++            const bool take = (i < ncols) && (f2ui(load(row, i, false)) >= threshold);
++#if USE_SUBGROUPS
++            const uvec4 mask = subgroupBallot(take);
++            const uint sg_cnt = subgroupBallotBitCount(mask);
++            uint sg_base = 0u;
++            if (subgroupElect() && sg_cnt > 0u) {
++                sg_base = atomicAdd(out_count, sg_cnt);
++            }
++            sg_base = subgroupBroadcastFirst(sg_base);
++            if (take) {
++                data_d[row_out + sg_base + subgroupBallotExclusiveBitCount(mask)] = int(i);
++            }
++#else
++            if (take) {
+                 data_d[row_out + atomicAdd(out_count, 1u)] = int(i);
+             }
++#endif
+         }
+         return;
+     }
+ 
+-    // more ties than slots: rank them in invocation order, which does not depend on the scheduling
+-    uint ct = 0;
+-    for (uint i = tid; i < ncols; i += BLOCK_SIZE) {
+-        const uint key = f2ui(load(row, i, false));
+-        if (key > threshold) {
++    uint ct = 0u;
++    for (uint i0 = 0u; i0 < ncols; i0 += BLOCK_SIZE) {
++        const uint i = i0 + tid;
++        const uint key = (i < ncols) ? f2ui(load(row, i, false)) : 0u;
++        const bool take = (i < ncols) && (key > threshold);
++#if USE_SUBGROUPS
++        const uvec4 mask = subgroupBallot(take);
++        const uint sg_cnt = subgroupBallotBitCount(mask);
++        uint sg_base = 0u;
++        if (subgroupElect() && sg_cnt > 0u) {
++            sg_base = atomicAdd(out_count, sg_cnt);
++        }
++        sg_base = subgroupBroadcastFirst(sg_base);
++        if (take) {
++            data_d[row_out + sg_base + subgroupBallotExclusiveBitCount(mask)] = int(i);
++        }
++#else
++        if (take) {
+             data_d[row_out + atomicAdd(out_count, 1u)] = int(i);
+         }
+-        ct += key == threshold ? 1u : 0u;
++#endif
++        ct += (i < ncols && key == threshold) ? 1u : 0u;
+     }
+ #if USE_SUBGROUPS
+     const uint sg = gl_SubgroupID;
+@@ -219,10 +406,10 @@ void topk(const uint row) {
+     }
+     barrier();
+ 
+-    if (sg == 0) {
++    if (sg == 0u) {
+         const uint lane = gl_SubgroupInvocationID;
+-        uint acc = 0;
+-        for (uint c0 = 0; c0 < NUM_SUBGROUPS; c0 += SUBGROUP_SIZE) {
++        uint acc = 0u;
++        for (uint c0 = 0u; c0 < NUM_SUBGROUPS; c0 += SUBGROUP_SIZE) {
+             const uint c = c0 + lane;
+             const uint t = c < NUM_SUBGROUPS ? sg_tied[c] : 0u;
+             const uint e = subgroupExclusiveAdd(t);
+@@ -236,11 +423,10 @@ void topk(const uint row) {
+ 
+     uint pos = p.k - desired + sg_tied[sg] + subgroupExclusiveAdd(ct);
+ #else
+-    // inclusive Hillis-Steele scan, ping-ponging between the two halves
+-    uint src = 0;
++    uint src = 0u;
+     tie_scan[tid] = ct;
+     barrier();
+-    for (uint off = 1; off < BLOCK_SIZE; off <<= 1) {
++    for (uint off = 1u; off < BLOCK_SIZE; off <<= 1u) {
+         const uint v = tie_scan[src + tid];
+         tie_scan[(BLOCK_SIZE - src) + tid] = tid >= off ? v + tie_scan[src + tid - off] : v;
+         src = BLOCK_SIZE - src;
+@@ -257,7 +443,15 @@ void topk(const uint row) {
+ }
+ 
+ void main() {
++#if USE_SUBGROUPS
++    if (SUBGROUP_SIZE >= 16 && p.ncols <= uint(REG_CACHE * BLOCK_SIZE)) {
++        for (uint row = gl_WorkGroupID.y; row < p.nrows; row += gl_NumWorkGroups.y) {
++            topk_cached_4bit(row);
++        }
++        return;
++    }
++#endif
+     for (uint row = gl_WorkGroupID.y; row < p.nrows; row += gl_NumWorkGroups.y) {
+-        topk(row);
++        topk_stream(row);
+     }
+ }
+diff --git a/src/models/models.h b/src/models/models.h
+index d2a1f0fdd..f578aa842 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -3231,6 +3231,9 @@ struct llama_model_qwen4exp : public llama_model_base {
+ 
+         // build_rs writes the state tensor in place, so one gather per cache tensor is reused
+         std::map<ggml_tensor *, ggml_tensor *> rs_rows;
++        ggml_tensor * qsa_pzero   = nullptr;
++        ggml_tensor * qsa_weights = nullptr;
++        ggml_tensor * qsa_keep    = nullptr;
+ 
+         // one conv history per cache tensor: delta-net and PLE each have their own
+         ggml_tensor * build_conv_state_at(
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 0802918b9..2172efc2b 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -874,7 +874,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+     ggml_tensor * k_raw = build_lora_mm(model.layers[il].index_k_proj, cur);
+     cb(k_raw, "indexer_k_raw", il);
+ 
+-    ggml_tensor * pzero  = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
++    if (!qsa_pzero || qsa_pzero->ne[0] != idx_dim || qsa_pzero->ne[1] != n_tokens) {
++        qsa_pzero = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
++    }
++    ggml_tensor * pzero = qsa_pzero;
+     ggml_tensor * packed = ggml_reshape_3d(ctx0, ggml_concat(ctx0, k_raw, pzero, 0), 2*idx_dim, 1, n_tokens);
+     ggml_build_forward_expand(gf, mctx_idx->cpy_k(ctx0, packed, inp_kpool->k_idxs, il));
+ 
+@@ -914,7 +917,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+ 
+     // the reference sums the rectified head scores unweighted, scaled by 1/sqrt(head_dim),
+     // which is the lightning indexer with every head weight set to that scale
+-    ggml_tensor * weights = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_idx_h, n_tokens), 1.0f/sqrtf((float) idx_dim));
++    if (!qsa_weights || qsa_weights->ne[0] != n_idx_h || qsa_weights->ne[1] != n_tokens) {
++        qsa_weights = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_idx_h, n_tokens), 1.0f/sqrtf((float) idx_dim));
++    }
++    ggml_tensor * weights = qsa_weights;
+     ggml_tensor * score = ggml_lightning_indexer(ctx0, q, pooled, weights, inp_kpool->pool_mask); // [n_pool, n_tokens]
+     cb(score, "indexer_score", il);
+ 
+@@ -930,7 +936,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+     if (cparams.fused_top_k_mask) {
+         GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
+ 
+-        ggml_tensor * keep = ggml_fill(ctx0, ggml_new_tensor_1d(ctx0, type_mask, inp_kpool->n_kv), 0.0f);
++        if (!qsa_keep || qsa_keep->type != type_mask || qsa_keep->ne[0] != inp_kpool->n_kv) {
++            qsa_keep = ggml_fill(ctx0, ggml_new_tensor_1d(ctx0, type_mask, inp_kpool->n_kv), 0.0f);
++        }
++        ggml_tensor * keep = qsa_keep;
+         ggml_tensor * sel  = ggml_top_k_mask(ctx0, keep, top_k, score, inp_kpool->pool_idxs, inp_kpool->tail_idxs); // [n_kv, n_tokens]
+         res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, sel, il});
+         cb(sel, "indexer_sel", il);
+-- 
+2.43.0
+
