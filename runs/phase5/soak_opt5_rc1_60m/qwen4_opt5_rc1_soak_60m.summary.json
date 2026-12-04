@@ -1,0 +1,28 @@
+{
+  "label": "qwen4_opt5_rc1_soak_60m",
+  "target_duration_s": 3600,
+  "actual_duration_s": 3606.69,
+  "cycles_completed": 376,
+  "tasks_passed": 1504,
+  "tasks_total": 1504,
+  "tasks_failed": 0,
+  "http_errors": 0,
+  "guard_error": null,
+  "gpu_energy_wh": 274.5345,
+  "peak_hotspot_c": 87.0,
+  "peak_vram_c": 78.0,
+  "min_free_vram_mib": 5398.5,
+  "peak_added_gtt_mib": 68.2,
+  "min_ram_avail_mib": 34924.5,
+  "max_swap_delta_mib": 0.0,
+  "engram_start_pct": 100.0,
+  "engram_end_pct": 100.0,
+  "idle_recovered": true,
+  "drift": {
+    "vram_drift_mib": -6.8,
+    "tg_first_quarter": 134.44,
+    "tg_last_quarter": 134.52,
+    "tg_drift_pct": 0.06
+  },
+  "failures": []
+}

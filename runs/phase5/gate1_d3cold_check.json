@@ -1,0 +1,35 @@
+{
+  "mem_before": {
+    "ram_avail_mib": 56340.4,
+    "swap_used_mib": 812.8
+  },
+  "runtime_status_loaded": "active",
+  "mem_loaded": {
+    "ram_avail_mib": 34685.8,
+    "swap_used_mib": 812.8
+  },
+  "pre_idle_req": {
+    "wall_s": 0.165,
+    "tg": 37.69,
+    "text": "OK."
+  },
+  "runtime_status_after_18s_idle": "suspended",
+  "gpu_power_after_18s_w": null,
+  "mem_after_18s_idle": {
+    "ram_avail_mib": 8318.7,
+    "swap_used_mib": 858.9
+  },
+  "post_18s_idle_req": {
+    "wall_s": 1.56,
+    "tg": 103.6,
+    "text": "42"
+  },
+  "mem_after_wake": {
+    "ram_avail_mib": 35079.1,
+    "swap_used_mib": 858.9
+  },
+  "swap_delta_mib": 46.1,
+  "vram_after_exit_mib": 57.1,
+  "idle_recovered": true,
+  "pass": true
+}

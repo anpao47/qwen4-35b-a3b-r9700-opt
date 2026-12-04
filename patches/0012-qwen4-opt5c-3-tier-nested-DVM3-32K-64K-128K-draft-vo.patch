@@ -1,0 +1,284 @@
+From fca9e02a995a970e1a3881545ad30652d8577d46 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 12:13:43 -0500
+Subject: [PATCH 12/13] qwen4-opt5c: 3-tier nested DVM3 (32K/64K/128K) draft
+ vocab head for Qwen4
+
+---
+ include/llama.h                 |  1 +
+ src/llama-model.cpp             | 44 +++++++++++++++++-----
+ src/llama-model.h               |  1 +
+ src/models/qwen4exp.cpp         | 10 ++++-
+ tools/server/server-context.cpp | 67 +++++++++++++++++++++++++--------
+ 5 files changed, 97 insertions(+), 26 deletions(-)
+
+diff --git a/include/llama.h b/include/llama.h
+index f2e74c514..6780a7911 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1160,6 +1160,7 @@ extern "C" {
+     LLAMA_API const llama_token * llama_model_mtp_draft_vocab_ids(const struct llama_model * model);
+     LLAMA_API uint8_t llama_model_mtp_draft_vocab_token_tier(const struct llama_model * model, llama_token tok);
+     LLAMA_API bool llama_model_mtp_has_nested_64k(const struct llama_model * model);
++    LLAMA_API bool llama_model_mtp_has_nested_32k(const struct llama_model * model);
+     LLAMA_API void llama_set_mtp_draft_vocab_tier(struct llama_context * ctx, int32_t tier);
+ 
+     // Get all output token embeddings.
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index b86cd3548..9ed741eff 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2524,20 +2524,23 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+         throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: failed to open %s", map_path));
+     }
+     char magic[4] = {};
+-    uint32_t hdr[3] = {};
++    uint32_t hdr[4] = {};
+     if (std::fread(magic, 1, 4, f) != 4) {
+         std::fclose(f);
+         throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: invalid header in %s", map_path));
+     }
+     const bool is_dvm1 = std::memcmp(magic, "DVM1", 4) == 0;
+     const bool is_dvm2 = std::memcmp(magic, "DVM2", 4) == 0;
+-    if ((!is_dvm1 && !is_dvm2) || std::fread(hdr, sizeof(uint32_t), is_dvm2 ? 3 : 2, f) != (is_dvm2 ? 3u : 2u)) {
++    const bool is_dvm3 = std::memcmp(magic, "DVM3", 4) == 0;
++    const size_t hdr_words = is_dvm3 ? 4u : (is_dvm2 ? 3u : 2u);
++    if ((!is_dvm1 && !is_dvm2 && !is_dvm3) || std::fread(hdr, sizeof(uint32_t), hdr_words, f) != hdr_words) {
+         std::fclose(f);
+         throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: invalid magic/header in %s", map_path));
+     }
+     const uint32_t n_vocab_full  = hdr[0];
+     const uint32_t n_vocab_short = hdr[1];
+-    const uint32_t n_prefix_64k  = is_dvm2 ? hdr[2] : 0u;
++    const uint32_t n_prefix_64k  = (is_dvm2 || is_dvm3) ? hdr[2] : 0u;
++    const uint32_t n_prefix_32k  = is_dvm3 ? hdr[3] : 0u;
+     const int64_t ref_rows = is_dspark_draft ? dspark_markov_w2->ne[1] : output->ne[1];
+     const int64_t model_vocab_n = (int64_t) vocab.n_tokens();
+     if (((int64_t) n_vocab_full != ref_rows && (int64_t) n_vocab_full != model_vocab_n) ||
+@@ -2546,9 +2549,13 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+         throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: vocab mismatch (file=%u/%u, model=%lld/%lld)",
+             n_vocab_short, n_vocab_full, (long long) ref_rows, (long long) model_vocab_n));
+     }
+-    if (is_dvm2 && (n_prefix_64k == 0 || n_prefix_64k >= n_vocab_short)) {
++    if ((is_dvm2 || is_dvm3) && (n_prefix_64k == 0 || n_prefix_64k >= n_vocab_short)) {
+         std::fclose(f);
+-        throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: invalid DVM2 prefix=%u", n_prefix_64k));
++        throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: invalid nested prefix64=%u", n_prefix_64k));
++    }
++    if (is_dvm3 && (n_prefix_32k == 0 || n_prefix_32k >= n_prefix_64k)) {
++        std::fclose(f);
++        throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: invalid DVM3 prefix32=%u", n_prefix_32k));
+     }
+     std::vector<int32_t> ids(n_vocab_short);
+     if (std::fread(ids.data(), sizeof(int32_t), n_vocab_short, f) != n_vocab_short) {
+@@ -2568,7 +2575,11 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+         if (is_dvm1 && i > 0 && ids[i] <= ids[i - 1]) {
+             throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: unsorted DVM1 id[%u]=%d", i, ids[i]));
+         }
+-        tiers[(uint32_t) ids[i]] = (is_dvm2 && i < n_prefix_64k) ? 1u : (is_dvm2 ? 2u : 1u);
++        if (is_dvm3) {
++            tiers[(uint32_t) ids[i]] = (i < n_prefix_32k) ? 1u : (i < n_prefix_64k ? 2u : 3u);
++        } else {
++            tiers[(uint32_t) ids[i]] = (is_dvm2 && i < n_prefix_64k) ? 1u : (is_dvm2 ? 2u : 1u);
++        }
+     }
+ 
+     if (is_dspark_draft) {
+@@ -2653,7 +2664,7 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+ 
+     ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(output->buffer);
+     ggml_init_params params = {
+-        /*.mem_size   =*/ ggml_tensor_overhead() * 4,
++        /*.mem_size   =*/ ggml_tensor_overhead() * 6,
+         /*.mem_buffer =*/ NULL,
+         /*.no_alloc   =*/ true,
+     };
+@@ -2665,10 +2676,15 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+     ggml_set_name(pruned, "mtp.output_pruned.weight");
+ 
+     ggml_tensor * pruned_64k = nullptr;
+-    if (is_dvm2) {
++    ggml_tensor * pruned_32k = nullptr;
++    if (is_dvm2 || is_dvm3) {
+         pruned_64k = ggml_view_2d(ctx.get(), pruned, output->ne[0], (int64_t) n_prefix_64k, row_bytes, 0);
+         ggml_set_name(pruned_64k, "mtp.output_pruned_64k.weight");
+     }
++    if (is_dvm3) {
++        pruned_32k = ggml_view_2d(ctx.get(), pruned, output->ne[0], (int64_t) n_prefix_32k, row_bytes, 0);
++        ggml_set_name(pruned_32k, "mtp.output_pruned_32k.weight");
++    }
+ 
+     ggml_backend_buffer_ptr buffer { ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), buft) };
+     if (!buffer) {
+@@ -2700,6 +2716,7 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+ 
+     mtp_output_pruned     = pruned;
+     mtp_output_pruned_64k = pruned_64k;
++    mtp_output_pruned_32k = pruned_32k;
+     mtp_draft_vocab_ids.assign(ids.begin(), ids.end());
+     mtp_draft_vocab_tier  = std::move(tiers);
+ 
+@@ -2709,10 +2726,13 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+         if (mtp_output_pruned_64k) {
+             hdmd.rot.emplace(mtp_output_pruned_64k, it_rot->second);
+         }
++        if (mtp_output_pruned_32k) {
++            hdmd.rot.emplace(mtp_output_pruned_32k, it_rot->second);
++        }
+     }
+ 
+-    LLAMA_LOG_INFO("%s: loaded compact MTP draft LM-head (%s, %u / %u rows, nested64k=%u, %.2f MiB on %s, hadamard=%d) from %s\n",
+-            __func__, is_dvm2 ? "DVM2-nested" : "DVM1", n_vocab_short, n_vocab_full, n_prefix_64k,
++    LLAMA_LOG_INFO("%s: loaded compact MTP draft LM-head (%s, %u / %u rows, nested64k=%u, nested32k=%u, %.2f MiB on %s, hadamard=%d) from %s\n",
++            __func__, is_dvm3 ? "DVM3-nested" : (is_dvm2 ? "DVM2-nested" : "DVM1"), n_vocab_short, n_vocab_full, n_prefix_64k, n_prefix_32k,
+             short_bytes / 1048576.0, ggml_backend_buft_name(buft), (int)(it_rot != hdmd.rot.end()), map_path);
+ }
+ 
+@@ -4578,3 +4598,7 @@ uint8_t llama_model_mtp_draft_vocab_token_tier(const struct llama_model * model,
+ bool llama_model_mtp_has_nested_64k(const struct llama_model * model) {
+     return model != nullptr && model->mtp_output_pruned_64k != nullptr;
+ }
++
++bool llama_model_mtp_has_nested_32k(const struct llama_model * model) {
++    return model != nullptr && model->mtp_output_pruned_32k != nullptr;
++}
+diff --git a/src/llama-model.h b/src/llama-model.h
+index ab74d9c30..a66243ce0 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -855,6 +855,7 @@ struct llama_model {
+     struct ggml_tensor * output          = nullptr;
+     struct ggml_tensor * mtp_output_pruned     = nullptr;
+     struct ggml_tensor * mtp_output_pruned_64k = nullptr;
++    struct ggml_tensor * mtp_output_pruned_32k = nullptr;
+     std::vector<llama_token> mtp_draft_vocab_ids;
+     std::vector<uint8_t>     mtp_draft_vocab_tier;
+     struct ggml_tensor * output_b        = nullptr;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 14e7ae943..99277593b 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -692,7 +692,15 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     res->t_embd = cur;
+ 
+     ggml_tensor * head_w = model.output;
+-    if (model.mtp_output_pruned_64k) {
++    if (model.mtp_output_pruned_32k) {
++        if (cparams.mtp_draft_vocab_tier == 1) {
++            head_w = model.mtp_output_pruned_32k;
++        } else if (cparams.mtp_draft_vocab_tier == 2) {
++            head_w = model.mtp_output_pruned_64k;
++        } else if (cparams.mtp_draft_vocab_tier == 3) {
++            head_w = model.mtp_output_pruned;
++        }
++    } else if (model.mtp_output_pruned_64k) {
+         if (cparams.mtp_draft_vocab_tier == 1) {
+             head_w = model.mtp_output_pruned_64k;
+         } else if (cparams.mtp_draft_vocab_tier == 2) {
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 9ff0a2939..4a6c3c8e3 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -699,27 +699,50 @@ struct server_slot {
+             return 0;
+         }
+         if (spec_vocab_tier == 0) {
++            const bool is_3tier = llama_model_mtp_has_nested_32k(model);
+             const auto toks = prompt.tokens.get_text_tokens();
+             const size_t n_tok = toks.size();
+             const size_t start = n_tok > 512 ? (n_tok - 512) : 0;
+             int oov128 = 0;
+             int oov64  = 0;
++            int oov32  = 0;
+             for (size_t i = start; i < n_tok; ++i) {
+                 const uint8_t tt = llama_model_mtp_draft_vocab_token_tier(model, toks[i]);
+-                if (tt == 0u) {
+-                    oov128++;
+-                    oov64++;
+-                } else if (tt == 2u) {
+-                    oov64++;
++                if (is_3tier) {
++                    if (tt == 0u) {
++                        oov128++; oov64++; oov32++;
++                    } else if (tt == 3u) {
++                        oov64++; oov32++;
++                    } else if (tt == 2u) {
++                        oov32++;
++                    }
++                } else {
++                    if (tt == 0u) {
++                        oov128++;
++                        oov64++;
++                    } else if (tt == 2u) {
++                        oov64++;
++                    }
+                 }
+             }
+-            if (oov128 >= 2) {
+-                // Prompt contains tokens outside the 128K nested set -> use full 248K.
+-                spec_vocab_tier = 3;
+-            } else if (oov64 >= 3) {
+-                spec_vocab_tier = 2; // moderate rare identifiers -> 128K
++            if (is_3tier) {
++                if (oov128 >= 2) {
++                    spec_vocab_tier = 4; // full 248K
++                } else if (oov64 >= 3) {
++                    spec_vocab_tier = 3; // 128K
++                } else if (oov32 >= 3) {
++                    spec_vocab_tier = 2; // 64K
++                } else {
++                    spec_vocab_tier = 1; // fastest 32K
++                }
+             } else {
+-                spec_vocab_tier = 1; // ASCII / JSON / code / tool -> fastest 64K
++                if (oov128 >= 2) {
++                    spec_vocab_tier = 3;
++                } else if (oov64 >= 3) {
++                    spec_vocab_tier = 2;
++                } else {
++                    spec_vocab_tier = 1;
++                }
+             }
+         }
+         return spec_vocab_tier;
+@@ -732,19 +755,33 @@ struct server_slot {
+         if (spec_vocab_tier == 0) {
+             init_or_get_draft_vocab_tier(model);
+         }
+-        if (spec_vocab_tier >= 3) {
++        const bool is_3tier = llama_model_mtp_has_nested_32k(model);
++        const int max_tier = is_3tier ? 4 : 3;
++        if (spec_vocab_tier >= max_tier) {
+             return;
+         }
+         for (llama_token tok : emitted) {
+             const uint8_t tt = llama_model_mtp_draft_vocab_token_tier(model, tok);
+             if (tt == 0u) {
+-                spec_vocab_tier = 3; // immediate promote to full 248K on any >128K token
++                spec_vocab_tier = max_tier; // immediate promote to full 248K on any >128K token
+                 return;
+             }
+-            if (spec_vocab_tier == 1 && tt == 2u) {
++            if (is_3tier) {
++                if (spec_vocab_tier < 3 && tt == 3u) {
++                    spec_vocab_oov64++;
++                    if (spec_vocab_oov64 >= 2) {
++                        spec_vocab_tier = 3;
++                    }
++                } else if (spec_vocab_tier == 1 && tt == 2u) {
++                    spec_vocab_oov64++;
++                    if (spec_vocab_oov64 >= 2) {
++                        spec_vocab_tier = 2;
++                    }
++                }
++            } else if (spec_vocab_tier == 1 && tt == 2u) {
+                 spec_vocab_oov64++;
+                 if (spec_vocab_oov64 >= 2) {
+-                    spec_vocab_tier = 2; // promote to 128K on 2nd >64K token
++                    spec_vocab_tier = 2;
+                 }
+             }
+         }
+-- 
+2.43.0
+

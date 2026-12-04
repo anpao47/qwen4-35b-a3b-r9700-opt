@@ -1,0 +1,27 @@
+{
+  "groups": {
+    "gate2_ops_core": {
+      "passed": 2031,
+      "total": 2031,
+      "pass": true
+    },
+    "gate2_ops_mmid": {
+      "passed": 511,
+      "total": 511,
+      "pass": true
+    },
+    "gate2_ops_mm": {
+      "passed": 602,
+      "total": 602,
+      "pass": true
+    },
+    "gate2_ops_fa": {
+      "passed": 1056,
+      "total": 1056,
+      "pass": true
+    }
+  },
+  "total_passed": 4200,
+  "total_tests": 4200,
+  "pass": true
+}

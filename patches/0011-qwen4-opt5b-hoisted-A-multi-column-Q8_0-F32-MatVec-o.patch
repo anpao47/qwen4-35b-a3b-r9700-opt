@@ -1,0 +1,70 @@
+From bb866266fba7cce306d4aa62fc945aa17c481d57 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 12:02:00 -0500
+Subject: [PATCH 11/13] qwen4-opt5b: hoisted-A multi-column Q8_0 F32 MatVec on
+ RDNA 4
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  7 ++++-
+ .../vulkan-shaders/mul_mat_vec.comp           | 26 +++++++++++++++++++
+ 2 files changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index d3a2fcb31..9cdf4ef80 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -7921,8 +7921,13 @@ static bool ggml_vk_should_use_mmvq(const vk_device& device, uint32_t m, uint32_
+         return false;
+     }
+ 
+-    // MMVQ is generally good for batches
++    // MMVQ is generally good for batches, except on RDNA 4 Q8_0 where hoisted-A F32
++    // avoids quantize_q8_1 + barrier overhead for n <= 3 or small M / small K.
+     if (n > 1) {
++        if (device->architecture == AMD_RDNA4 && src0_type == GGML_TYPE_Q8_0 &&
++            (n <= 3 || (n <= 8 && (k <= 512 || m <= 512)))) {
++            return false;
++        }
+         return true;
+     }
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec.comp
+index fdb8a7a8c..c2221cb1f 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec.comp
+@@ -44,6 +44,32 @@ vec4 load_b(const uint j, const uint iybs, const uint iqs, const bool lastiter,
+ 
+ void iter(inout FLOAT_TYPE temp[NUM_COLS][NUM_ROWS], const uint first_row, const uint num_rows, const uint tid, const uint i, bool lastiter)
+ {
++#if defined(DATA_A_Q8_0) && K_PER_ITER == 8
++    if (NUM_COLS > 1 && NUM_COLS <= 8) {
++        const uint col = i*BLOCK_SIZE + K_PER_ITER*tid;
++        const uint iqs = col % QUANT_K;
++        const uint iybs = col - iqs;
++        vec4 bv0[NUM_COLS];
++        vec4 bv1[NUM_COLS];
++        [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
++            const uint b_idx = (j*p.batch_stride_b + b_offset + iybs + iqs) / 4;
++            bv0[j] = vec4(data_b_v4[b_idx]);
++            bv1[j] = vec4(data_b_v4[b_idx + 1]);
++        }
++        uint ibi = first_row*p.ncols;
++        [[unroll]] for (uint n = 0; n < num_rows; ++n) {
++            const uint ib = (ibi + col)/QUANT_K;
++            ibi += p.ncols;
++            const vec4 v  = dequantize4(ib, iqs, a_offset);
++            const vec4 v2 = dequantize4(ib, iqs + 4, a_offset);
++            const FLOAT_TYPE d = FLOAT_TYPE(data_a[a_offset + ib].d);
++            [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
++                temp[j][n] = fma(FLOAT_TYPE(dot(bv0[j], v) + dot(bv1[j], v2)), d, temp[j][n]);
++            }
++        }
++        return;
++    }
++#endif
+     [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
+         const uint col = i*BLOCK_SIZE + K_PER_ITER*tid;
+         const uint iqs = (col%QUANT_K)/QUANT_R; // quant index
+-- 
+2.43.0
+

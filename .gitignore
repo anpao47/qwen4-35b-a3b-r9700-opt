@@ -1,8 +1,11 @@
-# Compiled binaries & build artifacts (keep RC1 checksum manifest tracked)
+# Compiled binaries & build artifacts (keep RC checksum manifests tracked)
 builds/*
 !builds/qwen4-opt-rc1/
 builds/qwen4-opt-rc1/*
 !builds/qwen4-opt-rc1/SHA256SUMS
+!builds/qwen4-opt5-rc1/
+builds/qwen4-opt5-rc1/*
+!builds/qwen4-opt5-rc1/SHA256SUMS
 
 # Model weights
 *.gguf
