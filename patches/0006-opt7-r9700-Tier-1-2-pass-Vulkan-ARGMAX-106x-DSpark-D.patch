@@ -1,0 +1,535 @@
+From bfa1241af6b9b1a396cccf339d6588c9357ce20c Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 07:43:00 -0500
+Subject: [PATCH 6/9] opt7-r9700 Tier 1: 2-pass Vulkan ARGMAX (106x), DSpark
+ DVM1 vocab pruning, and rbudget backend-sampling
+
+---
+ common/reasoning-budget.cpp                   | 11 +++
+ common/reasoning-budget.h                     |  3 +
+ common/sampling.cpp                           | 13 ++-
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |  2 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 56 +++++++++++-
+ .../vulkan-shaders/argmax_final.comp          | 64 ++++++++++++++
+ .../vulkan-shaders/argmax_part.comp           | 70 +++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |  2 +
+ src/llama-model.cpp                           | 88 ++++++++++++++++++-
+ src/llama-model.h                             |  3 +
+ src/models/dflash.cpp                         |  4 +
+ src/models/dspark.cpp                         | 24 +++--
+ 12 files changed, 326 insertions(+), 14 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/argmax_final.comp
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/argmax_part.comp
+
+diff --git a/common/reasoning-budget.cpp b/common/reasoning-budget.cpp
+index ac2cd261d..dbef91f22 100644
+--- a/common/reasoning-budget.cpp
++++ b/common/reasoning-budget.cpp
+@@ -313,3 +313,14 @@ bool common_reasoning_budget_force(struct llama_sampler * smpl) {
+ 
+     return true;
+ }
++
++llama_token common_reasoning_budget_get_forced_token(const struct llama_sampler * smpl) {
++    if (!smpl || !smpl->ctx) {
++        return LLAMA_TOKEN_NULL;
++    }
++    const auto * ctx = (const common_reasoning_budget_ctx *) smpl->ctx;
++    if (ctx->state == REASONING_BUDGET_FORCING && ctx->force_pos < ctx->forced_tokens.size()) {
++        return ctx->forced_tokens[ctx->force_pos];
++    }
++    return LLAMA_TOKEN_NULL;
++}
+diff --git a/common/reasoning-budget.h b/common/reasoning-budget.h
+index 1b89a04c4..47d490daa 100644
+--- a/common/reasoning-budget.h
++++ b/common/reasoning-budget.h
+@@ -50,3 +50,6 @@ const llama_tokens * common_reasoning_budget_get_end_match(const struct llama_sa
+ // Manually transition the reasoning budget sampler into the FORCING state.
+ // Returns true if the transition occurred.
+ bool common_reasoning_budget_force(struct llama_sampler * smpl);
++
++// Returns the currently forced token when in REASONING_BUDGET_FORCING state, or LLAMA_TOKEN_NULL otherwise.
++llama_token common_reasoning_budget_get_forced_token(const struct llama_sampler * smpl);
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 5ce39f65a..3d79cbbe5 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -452,9 +452,11 @@ struct common_sampler * common_sampler_init(
+         params.backend_sampling = false;
+     }
+ 
+-    if (rbudget && params.backend_sampling) {
+-        LOG_WRN("%s: backend sampling is not compatible with reasoning budget, disabling\n", __func__);
++    // reasoning budget is passthrough outside FORCING and selects a deterministic forced token during FORCING,
++    // so backend sampling remains fully compatible as long as no grammar is active.
+ 
++    if (params.backend_sampling && (params.temp > 0.0f || params.mirostat != 0) && (params.top_k <= 0 || params.top_k > 256)) {
++        LOG_WRN("%s: backend sampling without bounded top_k (top_k=%d) would sort full vocab on GPU; disabling\n", __func__, params.top_k);
+         params.backend_sampling = false;
+     }
+ 
+@@ -665,7 +667,12 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+             LOG_DBG("%s: Backend sampler selected token: '%d'. Will not run any CPU samplers\n", __func__, id);
+ 
+             GGML_ASSERT(!gsmpl->grmr    && "using grammar in combination with backend sampling is not supported");
+-            GGML_ASSERT(!gsmpl->rbudget && "using reasoning budget in combination with backend sampling is not supported");
++            if (gsmpl->rbudget) {
++                const llama_token forced = common_reasoning_budget_get_forced_token(gsmpl->rbudget);
++                if (forced != LLAMA_TOKEN_NULL) {
++                    id = forced;
++                }
++            }
+ 
+             for (size_t i = 0; i < cur_p.size; ++i) {
+                 if (cur_p.data[i].id == id) {
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index bf12e18f0..6c209285a 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1013,6 +1013,8 @@ struct vk_device_struct {
+     vk_pipeline pipeline_cumsum_multipass1_f32;
+     vk_pipeline pipeline_cumsum_multipass2_f32;
+     vk_pipeline pipeline_argmax_f32;
++    vk_pipeline pipeline_argmax_part_f32;
++    vk_pipeline pipeline_argmax_final_f32;
+     vk_pipeline pipeline_count_equal_i32;
+     vk_pipeline pipeline_dsv4_hc_comb_f32;
+     vk_pipeline pipeline_dsv4_hc_pre_f32;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 31fb35b7e..819abc9b8 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4259,6 +4259,9 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     }
+ 
+     ggml_vk_create_pipeline(device, device->pipeline_argmax_f32, "argmax_f32", argmax_f32_len, argmax_f32_data, "main", 2, sizeof(vk_op_push_constants), {1, 1, 1}, { device->subgroup_size }, 1);
++    const uint32_t argmax_wg = std::min({256u, device->properties.limits.maxComputeWorkGroupInvocations, device->properties.limits.maxComputeWorkGroupSize[0]});
++    ggml_vk_create_pipeline(device, device->pipeline_argmax_part_f32,  "argmax_part_f32",  argmax_part_f32_len,  argmax_part_f32_data,  "main", 2, 4u * sizeof(uint32_t), {1, 1, 1}, { argmax_wg }, 1);
++    ggml_vk_create_pipeline(device, device->pipeline_argmax_final_f32, "argmax_final_f32", argmax_final_f32_len, argmax_final_f32_data, "main", 2, 4u * sizeof(uint32_t), {1, 1, 1}, { argmax_wg }, 1);
+ 
+     ggml_vk_create_pipeline(device, device->pipeline_sum_rows_f32, "sum_rows_f32", sum_rows_f32_len, sum_rows_f32_data, "main", 2, sizeof(vk_op_sum_rows_push_constants), {1, 1, 1}, { device->subgroup_size }, 1, true);
+     ggml_vk_create_pipeline(device, device->pipeline_sum_rows_short_f32, "sum_rows_short_f32", sum_rows_short_f32_len, sum_rows_short_f32_data, "main", 2, sizeof(vk_op_sum_rows_push_constants), {256, 1, 1}, { 256 }, 1, true);
+@@ -14847,8 +14850,59 @@ void ggml_vk_cross_entropy_loss_back(ggml_backend_vk_context * ctx, vk_context&
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { grad_buf, logits_buf, labels_buf, dst_buf }, pc, ggml_vk_nrows_elements(nrows));
+ }
+ 
++struct vk_op_argmax_mp_push_constants {
++    uint32_t param0;
++    uint32_t nrows;
++    uint32_t param2;
++    uint32_t offset;
++};
++
+ void ggml_vk_argmax(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, ggml_tensor * dst) {
+-    ggml_vk_op_f32<vk_op_push_constants>(ctx, subctx, src0, nullptr, nullptr, nullptr, dst, GGML_OP_ARGMAX, { (uint32_t)src0->ne[0], (uint32_t)src0->ne[1], 0.0f, 0.0f, 0.0f, 0.0f });
++    const uint32_t ne0   = (uint32_t)src0->ne[0];
++    const uint32_t nrows = (uint32_t)ggml_nrows(src0);
++
++    // Multi-workgroup 2-pass reduction for large rows (e.g. vocab logits 32K-256K):
++    // saturates all CUs instead of a single wavefront scanning 200K+ elements serially.
++    const uint32_t max_wg_y = ctx->device->properties.limits.maxComputeWorkGroupCount[1];
++    const uint32_t max_wg_x = ctx->device->properties.limits.maxComputeWorkGroupCount[0];
++    if (ne0 > 2048u && nrows > 0u && nrows <= max_wg_y && nrows <= max_wg_x &&
++        src0->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_I32 &&
++        ctx->device->pipeline_argmax_part_f32 != nullptr &&
++        ctx->device->pipeline_argmax_final_f32 != nullptr) {
++        const uint32_t n_chunks = std::min(256u, CEIL_DIV(ne0, 1024u));
++        const size_t scratch_bytes = (size_t)nrows * (size_t)n_chunks * 2u * sizeof(uint32_t);
++        if (ctx->prealloc_size_split_k < scratch_bytes) {
++            ctx->prealloc_size_split_k = scratch_bytes;
++            ggml_vk_preallocate_buffers(ctx, subctx);
++        }
++
++        vk_pipeline p_part  = ctx->device->pipeline_argmax_part_f32;
++        vk_pipeline p_final = ctx->device->pipeline_argmax_final_f32;
++        ggml_pipeline_request_descriptor_sets(ctx, p_part,  1);
++        ggml_pipeline_request_descriptor_sets(ctx, p_final, 1);
++
++        vk_subbuffer a_buf = ggml_vk_tensor_subbuffer(ctx, src0);
++        vk_subbuffer d_buf = ggml_vk_tensor_subbuffer(ctx, dst);
++        vk_subbuffer p_buf = { ctx->prealloc_split_k, 0, scratch_bytes };
++
++        if (ctx->prealloc_split_k_need_sync) {
++            ggml_vk_sync_buffers(ctx, subctx);
++        }
++
++        const uint32_t a_off = (uint32_t)(get_misalign_bytes(ctx, src0) / sizeof(float));
++        const uint32_t d_off = (uint32_t)(get_misalign_bytes(ctx, dst)  / sizeof(int32_t));
++
++        const vk_op_argmax_mp_push_constants pc1 = { ne0, nrows, n_chunks, a_off };
++        ggml_vk_dispatch_pipeline(ctx, subctx, p_part, { a_buf, p_buf }, pc1, { n_chunks, nrows, 1u });
++        ggml_vk_sync_buffers(ctx, subctx);
++
++        const vk_op_argmax_mp_push_constants pc2 = { n_chunks, nrows, 0u, d_off };
++        ggml_vk_dispatch_pipeline(ctx, subctx, p_final, { p_buf, d_buf }, pc2, { nrows, 1u, 1u });
++        ctx->prealloc_split_k_need_sync = true;
++        return;
++    }
++
++    ggml_vk_op_f32<vk_op_push_constants>(ctx, subctx, src0, nullptr, nullptr, nullptr, dst, GGML_OP_ARGMAX, { ne0, nrows, 0.0f, 0.0f, 0.0f, 0.0f });
+ }
+ 
+ void ggml_vk_count_equal(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/argmax_final.comp b/ggml/src/ggml-vulkan/vulkan-shaders/argmax_final.comp
+new file mode 100644
+index 000000000..34c360b79
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/argmax_final.comp
+@@ -0,0 +1,64 @@
++#version 450
++
++#include "types.glsl"
++
++#extension GL_EXT_control_flow_attributes : enable
++
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++layout (binding = 0) readonly buffer P { uint data_p[]; };
++layout (binding = 1) writeonly buffer D { int data_d[]; };
++
++layout (push_constant) uniform parameter {
++    uint n_chunks;
++    uint nrows;
++    uint unused0;
++    uint d_offset;
++} p;
++
++layout (constant_id = 0) const uint BLOCK_SIZE = 256;
++
++shared float tmpmax[BLOCK_SIZE];
++shared uint  tmpidx[BLOCK_SIZE];
++
++void main() {
++    const uint row = gl_WorkGroupID.x;
++    const uint col = gl_LocalInvocationID.x;
++
++    if (row >= p.nrows) {
++        return;
++    }
++
++    float amax = uintBitsToFloat(0xFF800000u); // -INFINITY
++    uint  acol = 0xFFFFFFFFu;
++
++    for (uint i = col; i < p.n_chunks; i += BLOCK_SIZE) {
++        const uint base = (row * p.n_chunks + i) * 2u;
++        const float val = uintBitsToFloat(data_p[base + 0u]);
++        const uint  idx = data_p[base + 1u];
++        if (idx != 0xFFFFFFFFu && (acol == 0xFFFFFFFFu || val > amax || (val == amax && idx < acol))) {
++            amax = val;
++            acol = idx;
++        }
++    }
++
++    tmpmax[col] = amax;
++    tmpidx[col] = acol;
++
++    barrier();
++    [[unroll]] for (uint s = BLOCK_SIZE >> 1; s > 0u; s >>= 1) {
++        if (col < s) {
++            const float omax = tmpmax[col + s];
++            const uint  oidx = tmpidx[col + s];
++            if (oidx != 0xFFFFFFFFu && (tmpidx[col] == 0xFFFFFFFFu || omax > tmpmax[col] || (omax == tmpmax[col] && oidx < tmpidx[col]))) {
++                tmpmax[col] = omax;
++                tmpidx[col] = oidx;
++            }
++        }
++        barrier();
++    }
++
++    if (col == 0u) {
++        data_d[p.d_offset + row] = int(tmpidx[0] == 0xFFFFFFFFu ? 0u : tmpidx[0]);
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/argmax_part.comp b/ggml/src/ggml-vulkan/vulkan-shaders/argmax_part.comp
+new file mode 100644
+index 000000000..2457d1f6a
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/argmax_part.comp
+@@ -0,0 +1,70 @@
++#version 450
++
++#include "types.glsl"
++
++#extension GL_EXT_control_flow_attributes : enable
++
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++layout (binding = 0) readonly buffer A { float data_a[]; };
++layout (binding = 1) writeonly buffer P { uint data_p[]; };
++
++layout (push_constant) uniform parameter {
++    uint KX;
++    uint nrows;
++    uint n_chunks;
++    uint a_offset;
++} p;
++
++layout (constant_id = 0) const uint BLOCK_SIZE = 256;
++
++shared float tmpmax[BLOCK_SIZE];
++shared uint  tmpidx[BLOCK_SIZE];
++
++void main() {
++    const uint chunk = gl_WorkGroupID.x;
++    const uint row   = gl_WorkGroupID.y;
++    const uint col   = gl_LocalInvocationID.x;
++
++    if (row >= p.nrows || chunk >= p.n_chunks) {
++        return;
++    }
++
++    const uint chunk_size = (p.KX + p.n_chunks - 1u) / p.n_chunks;
++    const uint start      = chunk * chunk_size;
++    const uint end        = min(start + chunk_size, p.KX);
++    const uint row_base   = p.a_offset + row * p.KX;
++
++    float amax = uintBitsToFloat(0xFF800000u); // -INFINITY
++    uint  acol = 0xFFFFFFFFu;
++
++    for (uint i = start + col; i < end; i += BLOCK_SIZE) {
++        const float val = data_a[row_base + i];
++        if (val > amax || (val == amax && i < acol)) {
++            amax = val;
++            acol = i;
++        }
++    }
++
++    tmpmax[col] = amax;
++    tmpidx[col] = acol;
++
++    barrier();
++    [[unroll]] for (uint s = BLOCK_SIZE >> 1; s > 0u; s >>= 1) {
++        if (col < s) {
++            const float omax = tmpmax[col + s];
++            const uint  oidx = tmpidx[col + s];
++            if (oidx != 0xFFFFFFFFu && (tmpidx[col] == 0xFFFFFFFFu || omax > tmpmax[col] || (omax == tmpmax[col] && oidx < tmpidx[col]))) {
++                tmpmax[col] = omax;
++                tmpidx[col] = oidx;
++            }
++        }
++        barrier();
++    }
++
++    if (col == 0u) {
++        const uint out_idx = (row * p.n_chunks + chunk) * 2u;
++        data_p[out_idx + 0u] = floatBitsToUint(tmpmax[0]);
++        data_p[out_idx + 1u] = tmpidx[0];
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 6fbde3b1d..ddcde9e2e 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1102,6 +1102,8 @@ void process_shaders() {
+     string_to_spv("topk_radix_select_f32_subgroup", "topk_radix_select.comp", {{"A_TYPE", "float"}, {"USE_SUBGROUPS", "1"}});
+ 
+     string_to_spv("argmax_f32", "argmax.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "int"}}));
++    string_to_spv("argmax_part_f32", "argmax_part.comp", base_dict);
++    string_to_spv("argmax_final_f32", "argmax_final.comp", base_dict);
+     string_to_spv("sum_rows_f32", "sum_rows.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}}));
+     string_to_spv("sum_rows_short_f32", "sum_rows_short.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}}));
+     string_to_spv("cross_entropy_loss_f32", "cross_entropy_loss.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"B_TYPE", "float"}, {"D_TYPE", "float"}}));
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 02c44c20c..b86cd3548 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2514,7 +2514,8 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+     if (map_path == nullptr || map_path[0] == 0) {
+         return;
+     }
+-    if (!output || !output->buffer) {
++    const bool is_dspark_draft = (!output && dspark_markov_w2 && dspark_markov_w2->buffer && !d2t);
++    if ((!output || !output->buffer) && !is_dspark_draft) {
+         LLAMA_LOG_WARN("%s: output tensor unavailable, skipping draft vocab pruning\n", __func__);
+         return;
+     }
+@@ -2537,10 +2538,13 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+     const uint32_t n_vocab_full  = hdr[0];
+     const uint32_t n_vocab_short = hdr[1];
+     const uint32_t n_prefix_64k  = is_dvm2 ? hdr[2] : 0u;
+-    if ((int64_t) n_vocab_full != output->ne[1] || n_vocab_short == 0 || n_vocab_short >= n_vocab_full) {
++    const int64_t ref_rows = is_dspark_draft ? dspark_markov_w2->ne[1] : output->ne[1];
++    const int64_t model_vocab_n = (int64_t) vocab.n_tokens();
++    if (((int64_t) n_vocab_full != ref_rows && (int64_t) n_vocab_full != model_vocab_n) ||
++        (int64_t) n_vocab_full > ref_rows || n_vocab_short == 0 || n_vocab_short >= n_vocab_full) {
+         std::fclose(f);
+-        throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: vocab mismatch (file=%u/%u, model=%lld)",
+-            n_vocab_short, n_vocab_full, (long long) output->ne[1]));
++        throw std::runtime_error(format("LLAMA_MTP_DRAFT_VOCAB_MAP: vocab mismatch (file=%u/%u, model=%lld/%lld)",
++            n_vocab_short, n_vocab_full, (long long) ref_rows, (long long) model_vocab_n));
+     }
+     if (is_dvm2 && (n_prefix_64k == 0 || n_prefix_64k >= n_vocab_short)) {
+         std::fclose(f);
+@@ -2567,6 +2571,82 @@ void llama_model_base::load_mtp_draft_vocab_head() {
+         tiers[(uint32_t) ids[i]] = (is_dvm2 && i < n_prefix_64k) ? 1u : (is_dvm2 ? 2u : 1u);
+     }
+ 
++    if (is_dspark_draft) {
++        const size_t w2_row_bytes   = ggml_row_size(dspark_markov_w2->type, dspark_markov_w2->ne[0]);
++        const size_t w2_full_bytes  = w2_row_bytes * (size_t) dspark_markov_w2->ne[1];
++        const size_t w2_short_bytes = w2_row_bytes * (size_t) n_vocab_short;
++        ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(dspark_markov_w2->buffer);
++        ggml_init_params params = { ggml_tensor_overhead() * 8, NULL, true };
++        ggml_context_ptr ctx { ggml_init(params) };
++        if (!ctx) {
++            throw std::runtime_error("failed to create pruned DSpark draft vocab context");
++        }
++        ggml_tensor * w2_pruned = ggml_new_tensor_2d(ctx.get(), dspark_markov_w2->type, dspark_markov_w2->ne[0], (int64_t) n_vocab_short);
++        ggml_set_name(w2_pruned, "dspark.markov_w2_pruned.weight");
++        ggml_tensor * w2_b_pruned = nullptr;
++        if (dspark_markov_w2_b && dspark_markov_w2_b->buffer) {
++            w2_b_pruned = ggml_new_tensor_1d(ctx.get(), dspark_markov_w2_b->type, (int64_t) n_vocab_short);
++            ggml_set_name(w2_b_pruned, "dspark.markov_w2_pruned.bias");
++        }
++        ggml_tensor * d2t_f32 = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, 1, (int64_t) n_vocab_short);
++        ggml_set_name(d2t_f32, "dspark.d2t_f32");
++
++        ggml_backend_buffer_ptr buffer { ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), buft) };
++        if (!buffer) {
++            throw std::runtime_error(format("unable to allocate %.2f MiB pruned DSpark markov_w2 buffer", w2_short_bytes / 1048576.0));
++        }
++        ggml_backend_buffer_set_usage(buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++
++        // Chunked 8 MiB transfers for markov_w2
++        const size_t chunk_rows = std::max<size_t>(1, (8u * 1024u * 1024u) / w2_row_bytes);
++        std::vector<uint8_t> w2_full(w2_full_bytes);
++        for (size_t r0 = 0; r0 < (size_t) dspark_markov_w2->ne[1]; r0 += chunk_rows) {
++            const size_t rc = std::min(chunk_rows, (size_t) dspark_markov_w2->ne[1] - r0);
++            ggml_backend_tensor_get(dspark_markov_w2, w2_full.data() + r0 * w2_row_bytes, r0 * w2_row_bytes, rc * w2_row_bytes);
++        }
++        std::vector<uint8_t> w2_short(w2_short_bytes);
++        for (uint32_t i = 0; i < n_vocab_short; ++i) {
++            std::memcpy(w2_short.data() + (size_t) i * w2_row_bytes,
++                        w2_full.data()  + (size_t) ids[i] * w2_row_bytes,
++                        w2_row_bytes);
++        }
++        for (size_t r0 = 0; r0 < (size_t) n_vocab_short; r0 += chunk_rows) {
++            const size_t rc = std::min(chunk_rows, (size_t) n_vocab_short - r0);
++            ggml_backend_tensor_set(w2_pruned, w2_short.data() + r0 * w2_row_bytes, r0 * w2_row_bytes, rc * w2_row_bytes);
++        }
++
++        if (w2_b_pruned) {
++            const size_t esz = ggml_type_size(dspark_markov_w2_b->type);
++            std::vector<uint8_t> b_full((size_t) dspark_markov_w2_b->ne[0] * esz);
++            ggml_backend_tensor_get(dspark_markov_w2_b, b_full.data(), 0, b_full.size());
++            std::vector<uint8_t> b_short((size_t) n_vocab_short * esz);
++            for (uint32_t i = 0; i < n_vocab_short; ++i) {
++                std::memcpy(b_short.data() + (size_t) i * esz, b_full.data() + (size_t) ids[i] * esz, esz);
++            }
++            ggml_backend_tensor_set(w2_b_pruned, b_short.data(), 0, b_short.size());
++        }
++
++        std::vector<float> d2t_host(n_vocab_short);
++        for (uint32_t i = 0; i < n_vocab_short; ++i) {
++            d2t_host[i] = (float) ids[i];
++        }
++        ggml_backend_tensor_set(d2t_f32, d2t_host.data(), 0, d2t_host.size() * sizeof(float));
++
++        std::vector<ggml_backend_buffer_ptr> buffers;
++        buffers.emplace_back(std::move(buffer));
++        pimpl->ctxs_bufs.emplace_back(std::move(ctx), std::move(buffers));
++
++        dspark_markov_w2_pruned   = w2_pruned;
++        dspark_markov_w2_b_pruned = w2_b_pruned;
++        dspark_d2t_f32            = d2t_f32;
++        mtp_draft_vocab_ids.assign(ids.begin(), ids.end());
++        mtp_draft_vocab_tier      = std::move(tiers);
++
++        LLAMA_LOG_INFO("%s: loaded pruned DSpark markov_w2 (%u/%u tokens, %.2f MiB on %s)\n",
++            __func__, n_vocab_short, n_vocab_full, w2_short_bytes / 1048576.0, ggml_backend_buft_name(buft));
++        return;
++    }
++
+     const size_t row_bytes = ggml_row_size(output->type, output->ne[0]);
+     const size_t full_bytes = row_bytes * (size_t) output->ne[1];
+     const size_t short_bytes = row_bytes * (size_t) n_vocab_short;
+diff --git a/src/llama-model.h b/src/llama-model.h
+index e3a9c9fc9..ab74d9c30 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -940,6 +940,9 @@ struct llama_model {
+     struct ggml_tensor * dspark_joint_proj_b = nullptr;
+     struct ggml_tensor * dspark_mask_embd    = nullptr; // per-slot mask embeddings
+     struct ggml_tensor * dspark_markov_w2_b      = nullptr;
++    struct ggml_tensor * dspark_markov_w2_pruned   = nullptr;
++    struct ggml_tensor * dspark_markov_w2_b_pruned = nullptr;
++    struct ggml_tensor * dspark_d2t_f32            = nullptr;
+     struct ggml_tensor * dspark_markov_ctx_mix   = nullptr; // rnn markov head: f_rnn from target features
+     struct ggml_tensor * dspark_markov_ctx_norm  = nullptr;
+ 
+diff --git a/src/models/dflash.cpp b/src/models/dflash.cpp
+index 04749dfad..d5bd84de9 100644
+--- a/src/models/dflash.cpp
++++ b/src/models/dflash.cpp
+@@ -273,6 +273,10 @@ ggml_tensor * llama_model_dflash::get_lm_head(const llm_graph_context & g, const
+     GGML_ASSERT(g.cparams.ctx_other != nullptr);
+     const auto * model_other = llama_get_model(g.cparams.ctx_other);
+ 
++    if (model.dspark_markov_w2_pruned && model_other->mtp_output_pruned &&
++        model_other->mtp_output_pruned->ne[1] == model.dspark_markov_w2_pruned->ne[1]) {
++        return model_other->mtp_output_pruned;
++    }
+     GGML_ASSERT(model_other->output != nullptr && "DFlash draft requires the target model's output projection");
+     return model_other->output;
+ }
+diff --git a/src/models/dspark.cpp b/src/models/dspark.cpp
+index 012d42bf3..a96dae828 100644
+--- a/src/models/dspark.cpp
++++ b/src/models/dspark.cpp
+@@ -233,8 +233,12 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+     ggml_context * ctx0 = g.ctx0;
+     auto         & res  = g.res;
+ 
+-    ggml_tensor * w1 = model.dspark_markov_w1;
+-    ggml_tensor * w2 = model.dspark_markov_w2;
++    const bool use_pruned = model.dspark_markov_w2_pruned != nullptr &&
++                            model.dspark_d2t_f32 != nullptr &&
++                            res->t_logits->ne[0] == model.dspark_markov_w2_pruned->ne[1];
++    ggml_tensor * w1   = model.dspark_markov_w1;
++    ggml_tensor * w2   = use_pruned ? model.dspark_markov_w2_pruned : model.dspark_markov_w2;
++    ggml_tensor * w2_b = (use_pruned && model.dspark_markov_w2_b_pruned) ? model.dspark_markov_w2_b_pruned : model.dspark_markov_w2_b;
+     GGML_ASSERT(w1 && w2 && "DSpark markov weights not loaded");
+ 
+     // confidence head is optional
+@@ -315,9 +319,14 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         ggml_tensor * n_over = ggml_sum_rows(ctx0, ggml_step(ctx0, ggml_sub(ctx0, ggml_cumsum(ctx0, probs), state_rows(1, 0, i))));
+         ggml_tensor * idx    = ggml_cast(ctx0, ggml_scale_bias(ctx0, ggml_clamp(ctx0, n_over, 1.0f, (float) n_cand), -1.0f, (float) n_cand), GGML_TYPE_I32);
+ 
+-        ggml_tensor * ids_f  = ggml_cast(ctx0, ids, GGML_TYPE_F32);
++        ggml_tensor * ids_f  = use_pruned
++            ? ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, model.dspark_d2t_f32, ggml_reshape_1d(ctx0, ids, n_cand * n_blocks)), n_cand, n_blocks)
++            : ggml_cast(ctx0, ids, GGML_TYPE_F32);
+         ggml_tensor * drawn  = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, ggml_reshape_3d(ctx0, ids_f, 1, n_cand, n_blocks), idx), 1, n_blocks);
+-        ggml_tensor * argmax = ggml_reshape_2d(ctx0, ggml_cast(ctx0, ggml_argmax(ctx0, col), GGML_TYPE_F32), 1, n_blocks);
++        ggml_tensor * argmax_raw = ggml_argmax(ctx0, col);
++        ggml_tensor * argmax = use_pruned
++            ? ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, model.dspark_d2t_f32, argmax_raw), 1, n_blocks)
++            : ggml_reshape_2d(ctx0, ggml_cast(ctx0, argmax_raw, GGML_TYPE_F32), 1, n_blocks);
+ 
+         // greedy keeps the exact argmax
+         ggml_tensor * tok = ggml_add(ctx0, drawn, ggml_mul(ctx0, is_greedy, ggml_sub(ctx0, argmax, drawn)));
+@@ -379,8 +388,8 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         }
+ 
+         ggml_tensor * bias = g.build_lora_mm(w2, markov); // [n_vocab_draft, n_blocks]
+-        if (model.dspark_markov_w2_b) {
+-            bias = ggml_add(ctx0, bias, model.dspark_markov_w2_b);
++        if (w2_b) {
++            bias = ggml_add(ctx0, bias, w2_b);
+         }
+         if (model.d2t) {
+             // reduced draft vocab: scatter the bias to the target rows (base is -inf on the others)
+@@ -422,6 +431,9 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+             cat_draw = cat_draw ? ggml_concat(ctx0, cat_draw, packed, 1) : packed;
+         } else if (i + 1 < block_drafts) {
+             prev = ggml_argmax(ctx0, col);
++            if (use_pruned) {
++                prev = ggml_cast(ctx0, ggml_reshape_1d(ctx0, ggml_get_rows(ctx0, model.dspark_d2t_f32, prev), n_blocks), GGML_TYPE_I32);
++            }
+         }
+     }
+ 
+-- 
+2.43.0
+

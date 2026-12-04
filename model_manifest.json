@@ -1,0 +1,39 @@
+{
+  "model_name": "Qwen4-35B-A3B",
+  "hf_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+  "hf_commit": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "hf_commit_short": "85a5118",
+  "target_host": "DISIRI",
+  "target_gpu": "AMD Radeon AI PRO R9700 (Navi 48 / RDNA 4 gfx1201, 32 GiB GDDR6, Vulkan1)",
+  "quant_setup": {
+    "backbone_quant": "UD-Q4_K_XL",
+    "embedded_mtp_quant": "Q5_K",
+    "engram_quant": "Q8_0",
+    "engram_placement": "CPU (system RAM via --ple + -ot per_layer_token_embd=CPU)",
+    "vision_mmproj": null
+  },
+  "files": [
+    {
+      "role": "backbone_and_mtp",
+      "repo_path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+      "local_path": "${MODELS_DIR:-$HOME/Models}/qwen4-35b-a3b/unsloth-ud-q4-k-xl-85a5118/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+      "size_bytes": 24719106144,
+      "sha256": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+      "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+    },
+    {
+      "role": "engram_ple_table",
+      "repo_path": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
+      "local_path": "${MODELS_DIR:-$HOME/Models}/qwen4-35b-a3b/engram-q8-0-85a5118/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
+      "size_bytes": 21760487616,
+      "sha256": "0d6fdae2bf06db3dc0275cc307f147b2b4f74d0c1406f22713a6ee45ce4e31ec",
+      "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+    }
+  ],
+  "llama_cpp_min_requirement": {
+    "pr": "ggml-org/llama.cpp#33626",
+    "merge_commit": "74e7f44650e264c311e777cd894e24f9847dc050",
+    "release": "v1.1.1",
+    "notes": "Requires both Qwen4 support (#33626) and standalone --ple loading (#31185)."
+  }
+}

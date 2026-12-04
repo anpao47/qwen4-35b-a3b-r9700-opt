@@ -1,0 +1,231 @@
+From feaf3bd6be828a3c9803e0ed3af5c3e6d30a9e86 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Thu, 3 Dec 2026 10:24:56 -0500
+Subject: [PATCH 2/9] opt5-r9700: BAKI V4 fast-checkpoint + URI RDNA4 FA
+ kvsep/H.2/multi-col ADD/Wave32 N>=4 + qwen35 KV-only draft catch-up
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 39 ++++++++++++++++++----
+ src/models/qwen35.cpp                | 29 +++++++++++++++--
+ tools/server/server-context.cpp      | 48 +++++++++++++++++++++-------
+ 3 files changed, 96 insertions(+), 20 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 32a2c8f70..7179d7a5b 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -1385,8 +1385,10 @@ static vk_fa_tuning_params get_fa_tuning_params_coopmat1(const vk_device& device
+ 
+     // Br=32 spills registers, only prefill benefits
+     // AMD proprietary driver crashes compiling the loop-indexed Qreg array
+-    result.q_in_regs = result.block_rows == coopmat_block_rows && device->vendor_id == VK_VENDOR_ID_AMD && n_rows >= 64 &&
+-                       device->driver_id != vk::DriverId::eAmdProprietary;
++    result.q_in_regs = device->vendor_id == VK_VENDOR_ID_AMD &&
++                       device->driver_id != vk::DriverId::eAmdProprietary &&
++                       ((result.block_rows == coopmat_block_rows && n_rows >= 64) ||
++                        (device->architecture == AMD_RDNA4 && result.block_rows == 2 * coopmat_block_rows && n_rows > coopmat_block_rows && n_rows <= 2 * coopmat_block_rows));
+ 
+     // Flipped ownership: each subgroup owns 16 Q rows.
+     // uma, nvidia: K/V tiles staged in separate LDS buffers; discrete AMD GQA: K/V loaded directly from global memory.
+@@ -1401,7 +1403,8 @@ static vk_fa_tuning_params get_fa_tuning_params_coopmat1(const vk_device& device
+         hsk % 16 == 0 && hsv % 16 == 0 && hsk <= 256 && hsv <= 256 &&
+         k_type == v_type && (k_type == GGML_TYPE_F16 || k_type == GGML_TYPE_BF16)) {
+         result.flip = true;
+-        result.flip_direct = !device->uma && qk_ratio > 1 && device->vendor_id != VK_VENDOR_ID_NVIDIA;
++        result.flip_direct = !device->uma && qk_ratio > 1 && device->vendor_id != VK_VENDOR_ID_NVIDIA &&
++                             !(device->architecture == AMD_RDNA4 && (hsk >= 256 || hsv >= 256));
+         if (force_flip != nullptr && strcmp(force_flip, "kvsep") == 0) {
+             result.flip_direct = false;
+         } else if (force_flip != nullptr && strcmp(force_flip, "direct") == 0) {
+@@ -3598,7 +3601,15 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+ 
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+             if (device->integer_dot_product) {
+-                const uint32_t subgroup_size_int = (device->vendor_id == VK_VENDOR_ID_INTEL && device->subgroup_size_control) ? device->subgroup_min_size : device->subgroup_size;
++                static const int mmvq_w32_min_n = []() {
++                    const char * e = std::getenv("GGML_VK_MMVQ_W32_MIN_N");
++                    return (e && e[0]) ? std::atoi(e) : 4;
++                }();
++                const bool rdna4_can_w32 = device->architecture == AMD_RDNA4 && device->subgroup_size_control &&
++                                           device->subgroup_min_size <= 32u && device->subgroup_max_size >= 32u;
++                const bool rdna4_use_w32 = rdna4_can_w32 && mmvq_w32_min_n > 0 && ((int)(i + 1) >= mmvq_w32_min_n);
++                const uint32_t subgroup_size_int = rdna4_use_w32 ? 32u :
++                    ((device->vendor_id == VK_VENDOR_ID_INTEL && device->subgroup_size_control) ? device->subgroup_min_size : device->subgroup_size);
+                 const uint32_t wg_size_subgroup_int = (w == DMMV_WG_SIZE_SUBGROUP) ? subgroup_size_int : (subgroup_size_int * 4);
+ 
+                 const struct {
+@@ -10266,7 +10277,8 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+         const uint32_t per_blocks = CEIL_DIV(total_blocks, split_k);
+         split_k = CEIL_DIV(total_blocks, per_blocks);
+     } else if (gqa_ratio > 1) {
+-        split_k = shader_core_count * 2 / (workgroups_x * workgroups_y * workgroups_z);
++        const uint32_t sk_mult = (ctx->device->architecture == AMD_RDNA4 && gqa_tok > 1 && KV >= 16384) ? 4u : 2u;
++        split_k = shader_core_count * sk_mult / (workgroups_x * workgroups_y * workgroups_z);
+     } else if (gqa_ratio <= 1) {
+         uint32_t total_wgs_no_split = Tr * workgroups_y * workgroups_z;
+         if (total_wgs_no_split < shader_core_count * 2) {
+@@ -16395,8 +16407,21 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
+     auto const &mm_add_ok = [&](const ggml_tensor *mul, const ggml_tensor *add) {
+         const ggml_tensor *bias = add->src[0] == mul ? add->src[1] : add->src[0];
+ 
+-        // mat-vec only
+-        if (ggml_nrows(mul) != 1) {
++        // mat-vec only (single-row or multi-column batch_n handled by ggml_vk_mul_mat_vec_q_f16)
++        static const bool fuse_mmv_add_multi = []() {
++            const char * env = std::getenv("GGML_VK_FUSE_MMV_ADD_MULTI");
++            return env == nullptr || std::string(env) != "0";
++        }();
++        const bool is_mmv_single = ggml_nrows(mul) == 1;
++        const bool is_mmv_multi = fuse_mmv_add_multi &&
++            mul->op == GGML_OP_MUL_MAT &&
++            mul->ne[1] >= 1 && mul->ne[1] <= (int64_t) ggml_vk_mul_mat_vec_max_cols(ctx->device) &&
++            mul->ne[2] == 1 && mul->ne[3] == 1 &&
++            mul->src[1]->ne[2] == 1 && mul->src[1]->ne[3] == 1 &&
++            (mul->src[0]->type == GGML_TYPE_F32 || mul->src[0]->type == GGML_TYPE_F16 ||
++             mul->src[0]->type == GGML_TYPE_BF16 || ggml_is_quantized(mul->src[0]->type)) &&
++            ggml_nbytes(mul->src[0]) <= ctx->device->properties.limits.maxStorageBufferRange;
++        if (!is_mmv_single && !is_mmv_multi) {
+             return false;
+         }
+         // shaders assume the types match
+diff --git a/src/models/qwen35.cpp b/src/models/qwen35.cpp
+index 129f6ddc4..a8713978e 100644
+--- a/src/models/qwen35.cpp
++++ b/src/models/qwen35.cpp
+@@ -1,5 +1,9 @@
+ #include "models.h"
++#include "llama-kv-cache.h"
+ #include "llama-memory-recurrent.h"
++#include <atomic>
++#include <cstdlib>
++#include <cstring>
+ 
+ void llama_model_qwen35::load_arch_hparams(llama_model_loader & ml) {
+     ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS,       hparams.f_norm_rms_eps);
+@@ -566,9 +570,18 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llm_graph_params & params)
+     res->add_input(std::move(inp));
+ 
+     ggml_tensor * inp_pos     = build_inp_pos();
+-    ggml_tensor * inp_out_ids = build_inp_out_ids();
+-
+     auto * inp_attn = build_attn_inp_kv();
++    // URI RC5: Single-layer draft catch-up consumes previous target hidden rows to advance draft KV.
++    // When no outputs are requested (n_outputs == 0), skip unused Q/FA/wo/FFN work.
++    const char * kv_env = std::getenv("BONSAI_DRAFT_KV_ONLY");
++    const bool kv_only_enabled = (kv_env == nullptr || std::strcmp(kv_env, "0") != 0);
++    const bool kv_only = kv_only_enabled &&
++        n_outputs == 0 && cparams.ctx_state_src != nullptr &&
++        cparams.embeddings_nextn && cparams.embeddings_nextn_masked &&
++        !cparams.embeddings && !cparams.training &&
++        !inp_attn->self_k_rot[il] && !inp_attn->self_v_rot[il] &&
++        !inp_attn->mctx->get_k_scale(il) && !inp_attn->mctx->get_v_scale(il);
++    ggml_tensor * inp_out_ids = kv_only ? nullptr : build_inp_out_ids();
+ 
+     ggml_tensor * h_norm = build_norm(h_embd, layer.nextn.hnorm, nullptr, LLM_NORM_RMS, il);
+     cb(h_norm, "mtp_hnorm", il);
+@@ -620,6 +633,18 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llm_graph_params & params)
+     Qcur = build_rope(Qcur, inp_pos, il);
+     Kcur = build_rope(Kcur, inp_pos, il);
+ 
++    if (kv_only) {
++        static std::atomic<bool> announced{false};
++        if (!announced.exchange(true)) {
++            LLAMA_LOG_INFO("Qwen3.5 draft K/V-only catch-up active (opt5)\n");
++        }
++        ggml_build_forward_expand(gf, Vcur);
++        ggml_build_forward_expand(gf, Kcur);
++        ggml_build_forward_expand(gf, inp_attn->mctx->cpy_k(ctx0, Kcur, inp_attn->get_k_idxs(), il));
++        ggml_build_forward_expand(gf, inp_attn->mctx->cpy_v(ctx0, Vcur, inp_attn->get_v_idxs(), il));
++        return;
++    }
++
+     const float kq_scale = hparams.f_attention_scale == 0.0f
+             ? 1.0f / sqrtf(float(n_embd_head)) : hparams.f_attention_scale;
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index d6be6561b..fc852d7ae 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4475,30 +4475,43 @@ private:
+                         slot.set_batch_decision(batch, slot.prompt.n_tokens());
+                         slot.prompt.tokens.push_back(cur_tok);
+ 
++                        // BAKI V4 default-on non-splitting prompt-end checkpointing (set LLAMA_SERVER_FAST_CHECKPOINT=0 for upstream fallback)
++                        static const bool fast_ckpt = []() {
++                            const char * e = getenv("LLAMA_SERVER_FAST_CHECKPOINT");
++                            return e == nullptr || e[0] != '0';
++                        }();
++
+                         // break at the last user message, or at user messages at least min step past the last checkpoint
+                         if (do_checkpoint && spans.is_user_start(slot.prompt.n_tokens())) {
+                             const auto pos = slot.prompt.n_tokens();
+                             const auto & checkpoints = slot.prompt.checkpoints;
++                            const bool skip_near_end = fast_ckpt && (slot.task->n_tokens() - pos <= n_batch);
+ 
+-                            if (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step) {
++                            if (!skip_near_end && (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step)) {
+                                 break;
+                             }
+                         }
+ 
+                         // process the last few tokens of the prompt separately in order to allow for a checkpoint to be created.
+                         // create checkpoints that many tokens before the end of the prompt:
+-                        //  - 4 + n_ubatch
++                        //  - 4 + n_ubatch (omitted under LLAMA_SERVER_FAST_CHECKPOINT=1 to avoid redundant mid-prompt splits)
+                         //  - 4
+                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
+                         if (do_checkpoint) {
+-                            static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
+-
+                             bool should_break = false;
+-                            for (int offset : checkpoint_offsets) {
+-                                const int n_last = std::min(n_batch, offset);
++                            if (fast_ckpt) {
++                                const int n_last = std::min(n_batch, 4);
+                                 if (slot.task->n_tokens() == slot.prompt.n_tokens() + n_last) {
+                                     should_break = true;
+-                                    break;
++                                }
++                            } else {
++                                static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
++                                for (int offset : checkpoint_offsets) {
++                                    const int n_last = std::min(n_batch, offset);
++                                    if (slot.task->n_tokens() == slot.prompt.n_tokens() + n_last) {
++                                        should_break = true;
++                                        break;
++                                    }
+                                 }
+                             }
+                             if (should_break) {
+@@ -4555,11 +4568,24 @@ private:
+                     // do not checkpoint after mtmd chunks
+                     do_checkpoint = do_checkpoint && !has_mtmd;
+ 
++                    static const bool fast_ckpt_trigger = []() {
++                        const char * e = getenv("LLAMA_SERVER_FAST_CHECKPOINT");
++                        return e == nullptr || e[0] != '0';
++                    }();
++
+                     // no need to create checkpoints that are too close together, unless it's the last user message
+-                    do_checkpoint = do_checkpoint && (
+-                            slot.prompt.checkpoints.empty() ||
+-                            is_last_user_message || near_prompt_end ||
+-                            n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
++                    if (fast_ckpt_trigger) {
++                        const bool is_done_prompt = (slot.prompt.n_tokens() == slot.task->n_tokens());
++                        do_checkpoint = do_checkpoint && (
++                                is_done_prompt ||
++                                (!slot.prompt.checkpoints.empty() &&
++                                 n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step));
++                    } else {
++                        do_checkpoint = do_checkpoint && (
++                                slot.prompt.checkpoints.empty() ||
++                                is_last_user_message || near_prompt_end ||
++                                n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
++                    }
+                     SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
+ 
+                     // note: we create the checkpoint before calling llama_decode(), so the current batch is not
+-- 
+2.43.0
+

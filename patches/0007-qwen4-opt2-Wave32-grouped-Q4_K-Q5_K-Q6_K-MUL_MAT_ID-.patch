@@ -1,0 +1,443 @@
+From 77287241d919b350d5f62bd7b1b23fa2f3626095 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 09:16:57 -0500
+Subject: [PATCH 7/9] qwen4-opt2: Wave32 grouped Q4_K/Q5_K/Q6_K MUL_MAT_ID +
+ 2-op HC_POST_GATE2 fusion
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |  11 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  71 +++++-
+ .../mul_mat_vec_id_grouped_qk_q8_1.comp       | 239 ++++++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   3 +
+ 4 files changed, 321 insertions(+), 3 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 6c209285a..7dd1d6a64 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -614,6 +614,14 @@ static constexpr std::initializer_list<std::array<int, 3>> hc_post_gate_edges {
+     { 3, 2, 2 }, // hc_post->src[2] == scale (post)
+ };
+ 
++// scale_out*sigmoid(x) as the hc_post weights (qwen4exp merged w_down_inject hc_combine)
++static constexpr std::initializer_list<ggml_op> hc_post_gate2_pattern { GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST };
++
++static constexpr std::initializer_list<std::array<int, 3>> hc_post_gate2_edges {
++    { 1, 0, 0 }, // scale->src[0]   == sigmoid
++    { 2, 2, 1 }, // hc_post->src[2] == scale (post)
++};
++
+ static constexpr std::initializer_list<std::array<int, 3>> topk_moe_early_softmax_norm_edges {
+     { 1, 0, 0 }, // reshape->src[0]  == softmax
+     { 2, 0, 0 }, // argsort->src[0]  == softmax
+@@ -1030,6 +1038,9 @@ struct vk_device_struct {
+     vk_pipeline pipeline_inkling2_loop_ctrl_up_bf16;
+     vk_pipeline pipeline_inkling2_short_conv_f32;
+     vk_pipeline pipeline_mmid_grouped_nvfp4_q8_1;
++    vk_pipeline pipeline_mmid_grouped_q4_k_q8_1;
++    vk_pipeline pipeline_mmid_grouped_q5_k_q8_1;
++    vk_pipeline pipeline_mmid_grouped_q6_k_q8_1;
+     vk_pipeline pipeline_mmid_grouped_bf16;
+     vk_pipeline pipeline_mmv_bf16_v4[8];
+     vk_pipeline pipeline_mmv_bf16_v4_small[8];
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 819abc9b8..5b9863d1e 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4347,6 +4347,21 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+                     mul_mat_vec_id_grouped_nvfp4_q8_1_len, mul_mat_vec_id_grouped_nvfp4_q8_1_data,
+                     "main", 4, sizeof(vk_mat_vec_id_grouped_push_constants),
+                     {4u, 1, 1}, {mmid_sg, 4u}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_q4_k_q8_1,
++                    "mul_mat_vec_id_grouped_q4_k_q8_1",
++                    mul_mat_vec_id_grouped_q4_k_q8_1_len, mul_mat_vec_id_grouped_q4_k_q8_1_data,
++                    "main", 4, sizeof(vk_mat_vec_id_grouped_push_constants),
++                    {4u, 1, 1}, {mmid_sg, 4u}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_q5_k_q8_1,
++                    "mul_mat_vec_id_grouped_q5_k_q8_1",
++                    mul_mat_vec_id_grouped_q5_k_q8_1_len, mul_mat_vec_id_grouped_q5_k_q8_1_data,
++                    "main", 4, sizeof(vk_mat_vec_id_grouped_push_constants),
++                    {4u, 1, 1}, {mmid_sg, 4u}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_q6_k_q8_1,
++                    "mul_mat_vec_id_grouped_q6_k_q8_1",
++                    mul_mat_vec_id_grouped_q6_k_q8_1_len, mul_mat_vec_id_grouped_q6_k_q8_1_data,
++                    "main", 4, sizeof(vk_mat_vec_id_grouped_push_constants),
++                    {4u, 1, 1}, {mmid_sg, 4u}, 1, true, true, mmid_force_sg);
+             }
+ #endif
+             ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_bf16,
+@@ -8608,7 +8623,7 @@ void ggml_vk_dsv4_hc_post(ggml_backend_vk_context * ctx, vk_context& subctx, con
+         ggml_vk_nb_elem(dst,  0), ggml_vk_nb_elem(dst,  1), ggml_vk_nb_elem(dst,  2),
+         0, 0, 0, 0, 0,
+         gate_scale_in ? 1u : 0u,
+-        gate_scale_in ? ggml_get_op_params_f32(gate_scale_in, 0) : 1.0f,
++        (gate_scale_in && gate_scale_in->op == GGML_OP_SCALE) ? ggml_get_op_params_f32(gate_scale_in, 0) : 1.0f,
+         gate_scale_in ? ggml_get_op_params_f32(post, 0) : 1.0f,
+     };
+     init_pushconst_tensor_offsets(ctx, pc, x, residual, p_src, comb, dst);
+@@ -9839,7 +9854,11 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+ 
+     const bool is_nvfp4 = src0->type == GGML_TYPE_NVFP4;
+     const bool is_bf16  = src0->type == GGML_TYPE_BF16;
+-    if (!is_nvfp4 && !is_bf16) {
++    const bool is_q4k   = src0->type == GGML_TYPE_Q4_K;
++    const bool is_q5k   = src0->type == GGML_TYPE_Q5_K;
++    const bool is_q6k   = src0->type == GGML_TYPE_Q6_K;
++    const bool is_qk    = is_q4k || is_q5k || is_q6k;
++    if (!is_nvfp4 && !is_bf16 && !is_qk) {
+         return false;
+     }
+ 
+@@ -9859,6 +9878,24 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+         }
+         pipeline = ctx->device->pipeline_mmid_grouped_nvfp4_q8_1;
+         quantize_y = true;
++    } else if (is_qk) {
++        static const uint64_t qk_min_batch = []() -> uint64_t {
++            const char * env = std::getenv("GGML_VK_MMID_GROUPED_QK_MIN_BATCH");
++            return env ? std::max<uint64_t>(1u, (uint64_t)std::strtoul(env, nullptr, 10)) : 2u;
++        }();
++        if (nei1 < qk_min_batch || nei1 > max_batch) {
++            return false;
++        }
++        if (!ctx->device->integer_dot_signed || !ggml_is_contiguous(src1) || !ggml_vk_src1_prec_allows_q8(dst)) {
++            return false;
++        }
++        if ((ne00 % 256) != 0 || (ne11 * ne10) % 4 != 0 || get_misalign_bytes(ctx, src0) != 0 || get_misalign_bytes(ctx, dst) != 0) {
++            return false;
++        }
++        pipeline = is_q4k ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1
++                 : is_q5k ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1
++                          : ctx->device->pipeline_mmid_grouped_q6_k_q8_1;
++        quantize_y = true;
+     } else {
+         if (nei1 < 1u || nei1 > max_batch) {
+             return false;
+@@ -15783,6 +15820,11 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+             ggml_vk_topk_moe(ctx, compute_ctx, cgraph, node_idx);
+             break;
+         }
++        if (ctx->fused_hc_post_gate) {
++            ggml_tensor * hc_post = cgraph->nodes[node_idx + ctx->num_additional_fused_ops];
++            ggml_vk_dsv4_hc_post(ctx, compute_ctx, hc_post->src[0], hc_post->src[1], hc_post->src[2], hc_post->src[3], hc_post, node);
++            break;
++        }
+         if (ctx->num_additional_fused_ops) {
+             ggml_vk_unary_mul(ctx, compute_ctx, cgraph, node_idx);
+             break;
+@@ -17032,6 +17074,16 @@ static bool ggml_vk_can_fuse_hc_post_gate(const struct ggml_cgraph * cgraph, int
+            ggml_are_same_shape(scale_in->src[0], scale_out);
+ }
+ 
++static bool ggml_vk_can_fuse_hc_post_gate2(const struct ggml_cgraph * cgraph, int node_idx) {
++    const ggml_tensor * sigmoid   = cgraph->nodes[node_idx];
++    const ggml_tensor * scale_out = cgraph->nodes[node_idx + 1];
++
++    return ggml_get_unary_op(sigmoid) == GGML_UNARY_OP_SIGMOID &&
++           ggml_get_op_params_f32(scale_out, 1) == 0.0f &&
++           sigmoid->src[0]->type == GGML_TYPE_F32 &&
++           ggml_are_same_shape(sigmoid->src[0], scale_out);
++}
++
+ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgraph * cgraph, int node_idx, std::initializer_list<enum ggml_op> ops) {
+     if (ops.size() == 2 && ops.begin()[0] == GGML_OP_UNARY && ops.begin()[1] == GGML_OP_MUL) {
+         return ggml_vk_can_fuse_unary_mul_pair(cgraph, node_idx);
+@@ -18055,6 +18107,13 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_hc_post_gate = true;
+                 fusion_string = "HC_POST_GATE";
+                 std::fill_n(op_srcs_fused_elementwise, ctx->num_additional_fused_ops + 1, false);
++            } else if (ggml_can_fuse_subgraph(cgraph, i, hc_post_gate2_pattern, { i + 2 }) &&
++                       ggml_check_edges(cgraph, i, hc_post_gate2_edges) &&
++                       ggml_vk_can_fuse_hc_post_gate2(cgraph, i)) {
++                ctx->num_additional_fused_ops = hc_post_gate2_pattern.size() - 1;
++                ctx->fused_hc_post_gate = true;
++                fusion_string = "HC_POST_GATE2";
++                std::fill_n(op_srcs_fused_elementwise, ctx->num_additional_fused_ops + 1, false);
+             } else if (ggml_vk_can_fuse(ctx, cgraph, i, rms_norm_mul_add_mul_pattern)) {
+                 ctx->num_additional_fused_ops = 3;
+                 ctx->fused_rms_norm_mode = RMS_NORM_MUL_ADD_MUL;
+@@ -18546,6 +18605,11 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+             keep_pattern(hc_post_gate_pattern);
+             continue;
+         }
++        if (match_pattern(hc_post_gate2_pattern, first_unused)) {
++            add_pattern_alloc_deps(hc_post_gate2_pattern, first_unused + (int) hc_post_gate2_pattern.size() - 1);
++            keep_pattern(hc_post_gate2_pattern);
++            continue;
++        }
+         {
+             auto keep_inkling2_range = [&](int count, bool do_alloc_dep) -> bool {
+                 if (first_unused + count > graph->n_nodes) return false;
+@@ -18621,7 +18685,8 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+                 match_pattern(rms_norm_mul_rope_view_set_rows_pattern, j) ||
+                 match_pattern(rms_norm_view_set_rows_pattern, j) ||
+                 match_pattern(rope_view_set_rows_pattern, j) ||
+-                match_pattern(hc_post_gate_pattern, j)) {
++                match_pattern(hc_post_gate_pattern, j) ||
++                match_pattern(hc_post_gate2_pattern, j)) {
+                 continue;
+             }
+             bool ok = true;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+new file mode 100644
+index 000000000..77cf1afdc
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+@@ -0,0 +1,239 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_8bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_integer_dot_product : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_arithmetic : require
++
++#define FLOAT_TYPE float
++#include "types.glsl"
++
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++layout(constant_id = 0) const uint BLOCK_SIZE = 32;
++layout(constant_id = 1) const uint NUM_ROWS   = 4;
++
++#if defined(DATA_A_Q4_K)
++layout (binding = 0) readonly buffer A_PACKED32 { block_q4_K_packed32 data_a_p32[]; };
++#elif defined(DATA_A_Q5_K)
++layout (binding = 0) readonly buffer A_PACKED32 { block_q5_K_packed32 data_a_p32[]; };
++#elif defined(DATA_A_Q6_K)
++layout (binding = 0) readonly buffer A_PACKED16 { block_q6_K_packed16 data_a_p16[]; };
++#else
++#error "Unsupported DATA_A type for mul_mat_vec_id_grouped_qk_q8_1"
++#endif
++
++layout (binding = 1) readonly buffer B          { block_q8_1_x4_packed128 data_b[]; };
++layout (binding = 2) writeonly buffer D         { float data_d[]; };
++layout (binding = 3) readonly buffer RowMap     { uint data_row_map[]; };
++
++layout (push_constant) uniform parameter
++{
++    uint ncols;
++    uint stride_a;
++    uint stride_b;
++    uint stride_d;
++    uint batch_stride_a;
++    uint batch_stride_b;
++    uint batch_stride_d;
++    uint ne11;
++    uint m;
++    uint row_ids_offset;
++    uint tile_size;
++} p;
++
++#if defined(DATA_A_Q4_K) || defined(DATA_A_Q5_K)
++vec2 get_dm_scale_qk(const uint row_blk, const uint is) {
++    const uvec3 scales = uvec3(data_a_p32[row_blk].scales[0],
++                               data_a_p32[row_blk].scales[1],
++                               data_a_p32[row_blk].scales[2]);
++    const uint scalesoffs  = (is & 3u) * 8u;
++    const uint scidx0      = (is < 4u) ? 0u : 2u;
++    const uint scidxshift1 = (is < 4u) ? scalesoffs : (scalesoffs + 2u);
++    const uint mbidx0      = (is < 4u) ? 1u : 2u;
++    const uint mbidxshift0 = (is < 4u) ? scalesoffs : (scalesoffs + 4u);
++    const uint mbidxshift1 = (is < 4u) ? scalesoffs : (scalesoffs + 2u);
++
++    const uint sc    = ((scales[scidx0] >> scalesoffs)  & 0xFu) | ((scales[0] >> scidxshift1) & 0x30u);
++    const uint mbyte = ((scales[mbidx0] >> mbidxshift0) & 0xFu) | ((scales[1] >> mbidxshift1) & 0x30u);
++    return vec2(data_a_p32[row_blk].dm) * vec2(float(sc), float(mbyte));
++}
++#endif
++
++#define PROCESS_GROUP(C) \
++void process_group_##C(const uint tid, const uint first_row, const uint expert_id, const uint count, const uint b_off[8], const uint d_off[8]) { \
++    float acc[C][NUM_ROWS]; \
++    [[unroll]] for (uint c = 0; c < C; ++c) { \
++        [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) { \
++            acc[c][n] = 0.0f; \
++        } \
++    } \
++    const uint row_stride_blks = p.stride_a >> 8; \
++    const uint a_exp_base = expert_id * (p.batch_stride_a >> 8); \
++    uint a_row_base[NUM_ROWS]; \
++    [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) { \
++        const uint row = min(first_row + n, p.m - 1u); \
++        a_row_base[n] = a_exp_base + row * row_stride_blks; \
++    } \
++    const uint num_subs = p.ncols >> 4; \
++    for (uint sub_idx = tid; sub_idx < num_subs; sub_idx += BLOCK_SIZE) { \
++        const uint ib_k   = sub_idx >> 4; \
++        const uint iqs_k  = (sub_idx & 15u) * 4u; \
++        const uint b_blk  = sub_idx >> 1; \
++        const uint b_half = sub_idx & 1u; \
++        ivec4 b_qs[C]; \
++        vec2  b_ds[C]; \
++        [[unroll]] for (uint c = 0; c < C; ++c) { \
++            const uint blk   = b_off[c] + b_blk; \
++            const uint outer = blk >> 2; \
++            const uint inner = blk & 3u; \
++            b_ds[c] = vec2(data_b[outer].ds[inner]); \
++            b_qs[c] = data_b[outer].qs[inner * 2u + b_half]; \
++        } \
++        [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) { \
++            const uint row_blk = a_row_base[n] + ib_k; \
++            int32_t a0, a1, a2, a3; \
++            /* Q4_K / Q5_K / Q6_K unpack */ \
++            PROC_UNPACK_AND_ACC(C) \
++        } \
++    } \
++    [[unroll]] for (uint c = 0; c < C; ++c) { \
++        [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) { \
++            acc[c][n] = subgroupAdd(acc[c][n]); \
++        } \
++        if (tid == 0u && c < count) { \
++            [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) { \
++                if (first_row + n < p.m) { \
++                    data_d[d_off[c] + first_row + n] = acc[c][n]; \
++                } \
++            } \
++        } \
++    } \
++}
++
++#if defined(DATA_A_Q4_K)
++#define PROC_UNPACK_AND_ACC(C) \
++    { \
++        const uint qs_idx   = (iqs_k >> 4) * 8u + (iqs_k & 7u); \
++        const uint qs_shift = ((iqs_k & 15u) >> 3) * 4u; \
++        const vec2 dm_scale = get_dm_scale_qk(row_blk, iqs_k >> 3); \
++        a0 = int32_t((data_a_p32[row_blk].qs[qs_idx    ] >> qs_shift) & 0x0F0F0F0Fu); \
++        a1 = int32_t((data_a_p32[row_blk].qs[qs_idx + 1] >> qs_shift) & 0x0F0F0F0Fu); \
++        a2 = int32_t((data_a_p32[row_blk].qs[qs_idx + 2] >> qs_shift) & 0x0F0F0F0Fu); \
++        a3 = int32_t((data_a_p32[row_blk].qs[qs_idx + 3] >> qs_shift) & 0x0F0F0F0Fu); \
++        [[unroll]] for (uint c = 0; c < C; ++c) { \
++            const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
++                                + dotPacked4x8EXT(a1, b_qs[c].y) \
++                                + dotPacked4x8EXT(a2, b_qs[c].z) \
++                                + dotPacked4x8EXT(a3, b_qs[c].w); \
++            acc[c][n] += b_ds[c].x * dm_scale.x * float(q_sum) - dm_scale.y * (b_ds[c].y * 0.5f); \
++        } \
++    }
++#elif defined(DATA_A_Q5_K)
++#define PROC_UNPACK_AND_ACC(C) \
++    { \
++        const uint qs_idx   = (iqs_k >> 4) * 8u + (iqs_k & 7u); \
++        const uint qs_shift = ((iqs_k & 15u) >> 3) * 4u; \
++        const uint qh_idx   = b_half * 4u; \
++        const uint qh_shift = iqs_k >> 3; \
++        const vec2 dm_scale = get_dm_scale_qk(row_blk, qh_shift); \
++        a0 = int32_t(((data_a_p32[row_blk].qs[qs_idx    ] >> qs_shift) & 0x0F0F0F0Fu) | (((data_a_p32[row_blk].qh[qh_idx    ] >> qh_shift) & 0x01010101u) << 4)); \
++        a1 = int32_t(((data_a_p32[row_blk].qs[qs_idx + 1] >> qs_shift) & 0x0F0F0F0Fu) | (((data_a_p32[row_blk].qh[qh_idx + 1] >> qh_shift) & 0x01010101u) << 4)); \
++        a2 = int32_t(((data_a_p32[row_blk].qs[qs_idx + 2] >> qs_shift) & 0x0F0F0F0Fu) | (((data_a_p32[row_blk].qh[qh_idx + 2] >> qh_shift) & 0x01010101u) << 4)); \
++        a3 = int32_t(((data_a_p32[row_blk].qs[qs_idx + 3] >> qs_shift) & 0x0F0F0F0Fu) | (((data_a_p32[row_blk].qh[qh_idx + 3] >> qh_shift) & 0x01010101u) << 4)); \
++        [[unroll]] for (uint c = 0; c < C; ++c) { \
++            const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
++                                + dotPacked4x8EXT(a1, b_qs[c].y) \
++                                + dotPacked4x8EXT(a2, b_qs[c].z) \
++                                + dotPacked4x8EXT(a3, b_qs[c].w); \
++            acc[c][n] += b_ds[c].x * dm_scale.x * float(q_sum) - dm_scale.y * (b_ds[c].y * 0.5f); \
++        } \
++    }
++#elif defined(DATA_A_Q6_K)
++#define PROC_UNPACK_AND_ACC(C) \
++    { \
++        const uint ql_idx   = (iqs_k >> 5) * 16u + (iqs_k & 15u); \
++        const uint ql_shift = ((iqs_k & 31u) >> 4) * 4u; \
++        const uint qh_idx   = (iqs_k >> 5) * 8u + b_half * 4u; \
++        const uint qh_shift = ((iqs_k & 31u) >> 3) * 2u; \
++        const uint sc_idx   = iqs_k >> 2; \
++        const int  scale_i  = bitfieldExtract(int(data_a_p16[row_blk].scales[sc_idx >> 1]), int((sc_idx & 1u) * 8u), 8); \
++        const float d_scale = float(data_a_p16[row_blk].d) * float(scale_i); \
++        const uint ql0 = uint(data_a_p16[row_blk].ql[ql_idx * 2u     ]) | (uint(data_a_p16[row_blk].ql[ql_idx * 2u + 1u]) << 16); \
++        const uint ql1 = uint(data_a_p16[row_blk].ql[ql_idx * 2u + 2u]) | (uint(data_a_p16[row_blk].ql[ql_idx * 2u + 3u]) << 16); \
++        const uint ql2 = uint(data_a_p16[row_blk].ql[ql_idx * 2u + 4u]) | (uint(data_a_p16[row_blk].ql[ql_idx * 2u + 5u]) << 16); \
++        const uint ql3 = uint(data_a_p16[row_blk].ql[ql_idx * 2u + 6u]) | (uint(data_a_p16[row_blk].ql[ql_idx * 2u + 7u]) << 16); \
++        const uint qh0 = uint(data_a_p16[row_blk].qh[qh_idx * 2u     ]) | (uint(data_a_p16[row_blk].qh[qh_idx * 2u + 1u]) << 16); \
++        const uint qh1 = uint(data_a_p16[row_blk].qh[qh_idx * 2u + 2u]) | (uint(data_a_p16[row_blk].qh[qh_idx * 2u + 3u]) << 16); \
++        const uint qh2 = uint(data_a_p16[row_blk].qh[qh_idx * 2u + 4u]) | (uint(data_a_p16[row_blk].qh[qh_idx * 2u + 5u]) << 16); \
++        const uint qh3 = uint(data_a_p16[row_blk].qh[qh_idx * 2u + 6u]) | (uint(data_a_p16[row_blk].qh[qh_idx * 2u + 7u]) << 16); \
++        const uint v0 = ((ql0 >> ql_shift) & 0x0F0F0F0Fu) | (((qh0 >> qh_shift) & 0x03030303u) << 4); \
++        const uint v1 = ((ql1 >> ql_shift) & 0x0F0F0F0Fu) | (((qh1 >> qh_shift) & 0x03030303u) << 4); \
++        const uint v2 = ((ql2 >> ql_shift) & 0x0F0F0F0Fu) | (((qh2 >> qh_shift) & 0x03030303u) << 4); \
++        const uint v3 = ((ql3 >> ql_shift) & 0x0F0F0F0Fu) | (((qh3 >> qh_shift) & 0x03030303u) << 4); \
++        a0 = int32_t(((v0 ^ 0x80808080u) - 0x20202020u) ^ 0x80808080u); \
++        a1 = int32_t(((v1 ^ 0x80808080u) - 0x20202020u) ^ 0x80808080u); \
++        a2 = int32_t(((v2 ^ 0x80808080u) - 0x20202020u) ^ 0x80808080u); \
++        a3 = int32_t(((v3 ^ 0x80808080u) - 0x20202020u) ^ 0x80808080u); \
++        [[unroll]] for (uint c = 0; c < C; ++c) { \
++            const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
++                                + dotPacked4x8EXT(a1, b_qs[c].y) \
++                                + dotPacked4x8EXT(a2, b_qs[c].z) \
++                                + dotPacked4x8EXT(a3, b_qs[c].w); \
++            acc[c][n] = fma(float(q_sum) * d_scale, b_ds[c].x, acc[c][n]); \
++        } \
++    }
++#endif
++
++PROCESS_GROUP(1)
++PROCESS_GROUP(2)
++PROCESS_GROUP(3)
++PROCESS_GROUP(4)
++PROCESS_GROUP(5)
++PROCESS_GROUP(8)
++
++void main() {
++    const uint tile_idx = gl_WorkGroupID.y + gl_WorkGroupID.z * gl_NumWorkGroups.y;
++    if (tile_idx >= data_row_map[0]) {
++        return;
++    }
++    const uint first_row = NUM_ROWS * gl_WorkGroupID.x;
++    if (first_row >= p.m) {
++        return;
++    }
++
++    const uint tid = gl_LocalInvocationID.x;
++    const uint expert_id = data_row_map[1u + 2u * tile_idx];
++    const uint count     = data_row_map[2u + 2u * tile_idx];
++
++    uint b_off[8];
++    uint d_off[8];
++    const uint row_base = p.row_ids_offset + tile_idx * p.tile_size;
++    [[unroll]] for (uint c = 0; c < 8u; ++c) {
++        const uint row_id = data_row_map[row_base + min(c, count - 1u)];
++        const uint tok    = row_id >> 16;
++        const uint slot   = row_id & 0xFFFFu;
++        b_off[c] = ((slot % p.ne11) * p.stride_b + tok * p.batch_stride_b) >> 5;
++        d_off[c] = slot * p.stride_d + tok * p.batch_stride_d;
++    }
++
++    if (count == 1u) {
++        process_group_1(tid, first_row, expert_id, count, b_off, d_off);
++    } else if (count == 2u) {
++        process_group_2(tid, first_row, expert_id, count, b_off, d_off);
++    } else if (count == 3u) {
++        process_group_3(tid, first_row, expert_id, count, b_off, d_off);
++    } else if (count == 4u) {
++        process_group_4(tid, first_row, expert_id, count, b_off, d_off);
++    } else if (count == 5u) {
++        process_group_5(tid, first_row, expert_id, count, b_off, d_off);
++    } else {
++        process_group_8(tid, first_row, expert_id, count, b_off, d_off);
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index ddcde9e2e..6a958617f 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1126,6 +1126,9 @@ void process_shaders() {
+     string_to_spv("inkling2_short_conv_f32", "inkling2_short_conv.comp", {});
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+     string_to_spv("mul_mat_vec_id_grouped_nvfp4_q8_1", "mul_mat_vec_id_grouped_nvfp4_q8_1.comp", {});
++    string_to_spv("mul_mat_vec_id_grouped_q4_k_q8_1", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"DATA_A_Q4_K", "1"}});
++    string_to_spv("mul_mat_vec_id_grouped_q5_k_q8_1", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"DATA_A_Q5_K", "1"}});
++    string_to_spv("mul_mat_vec_id_grouped_q6_k_q8_1", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"DATA_A_Q6_K", "1"}});
+ #endif
+     string_to_spv("mul_mat_vec_id_grouped_bf16", "mul_mat_vec_id_grouped_bf16.comp", {});
+     string_to_spv("mul_mat_vec_bf16_v4",         "mul_mat_vec_bf16_v4.comp", {});
+-- 
+2.43.0
+

@@ -1,0 +1,25 @@
+# Compiled binaries & build artifacts (keep RC1 checksum manifest tracked)
+builds/*
+!builds/qwen4-opt-rc1/
+builds/qwen4-opt-rc1/*
+!builds/qwen4-opt-rc1/SHA256SUMS
+
+# Model weights
+*.gguf
+*.gguf_file
+*.bin.part
+
+# Verbose server, perf, and backend-ops logs (structured JSON/JSONL evidence stays tracked)
+runs/**/*.log
+*.server.log
+*.vkperf.log
+
+# Python & editor artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.DS_Store
+*~
+*.swp

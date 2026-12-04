@@ -1,0 +1,34 @@
+{
+  "pre_idle_req": {
+    "wall_s": 0.136,
+    "tg": 61.48,
+    "text": "OK"
+  },
+  "post_15s_idle_req": {
+    "wall_s": 1.54,
+    "tg": 82.39,
+    "text": "42"
+  },
+  "runtime_status_loaded": "active",
+  "runtime_status_after_15s_idle": "suspended",
+  "gpu_power_after_15s_w": null,
+  "mem_before": {
+    "ram_avail_mib": 56092.1,
+    "swap_used_mib": 775.8
+  },
+  "mem_loaded": {
+    "ram_avail_mib": 34572.3,
+    "swap_used_mib": 775.8
+  },
+  "mem_after_15s_idle": {
+    "ram_avail_mib": 8179.6,
+    "swap_used_mib": 1183.4
+  },
+  "mem_after_wake": {
+    "ram_avail_mib": 34926.1,
+    "swap_used_mib": 1183.4
+  },
+  "swap_delta_mib": 407.6,
+  "idle_recovered": true,
+  "pass": false
+}

@@ -1,0 +1,347 @@
+From 4618a9f488f8b3ffd20d43ca15f052eff732b4c8 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 09:39:11 -0500
+Subject: [PATCH 8/9] qwen4-opt3: safe count_experts cache, Qwen4 DVM2, decode
+ KV-only MTP, llama-bench PLE
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h |  3 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp     | 38 +++++++++--
+ src/models/models.h                      |  8 +++
+ src/models/qwen4exp.cpp                  | 82 +++++++++++++++++++++++-
+ tools/llama-bench/llama-bench.cpp        |  8 ++-
+ 5 files changed, 130 insertions(+), 9 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 7dd1d6a64..4be294832 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1406,6 +1406,9 @@ struct ggml_backend_vk_context {
+     // These are checked before writing to the buffer (and call ggml_vk_sync_buffers if set),
+     // and set to true after the buffer contents are consumed.
+     bool prealloc_x_need_sync, prealloc_y_need_sync, prealloc_split_k_need_sync;
++    const ggml_tensor * prealloc_split_k_last_ids = nullptr;
++    uint32_t prealloc_split_k_last_n_as = 0;
++    uint32_t prealloc_split_k_last_bn = 0;
+ 
+     vk_context_ref compute_ctx;
+ 
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 5b9863d1e..219a1e06d 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -7149,6 +7149,7 @@ void ggml_vk_matmul(
+ 
+         ggml_vk_dispatch_pipeline(ctx, subctx, ctx->device->pipeline_matmul_stream_k_fixup, { split_k_buffer, d }, pc2, { stream_k_groups, bm, 1 });
+         ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+         return;
+     }
+ 
+@@ -7215,6 +7216,7 @@ void ggml_vk_matmul(
+     const std::array<uint32_t, 2> pc2 = { (uint32_t)(m * n * batch), split_k };
+     ggml_vk_dispatch_pipeline(ctx, subctx, ctx->device->pipeline_matmul_split_k_reduce, { split_k_buffer, d }, pc2, { m * n * batch, 1, 1 });
+     ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+ }
+ 
+ static bool ggml_vk_src1_prec_allows_q8(const ggml_tensor * dst) {
+@@ -9565,6 +9567,7 @@ static void ggml_vk_mul_mat_id_q_f16(ggml_backend_vk_context * ctx, vk_context&
+         ctx->prealloc_y_need_sync = true;
+     }
+     ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+ }
+ 
+ static void ggml_vk_mul_mat_vec_id_q_f16(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
+@@ -9954,10 +9957,19 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+     vk_subbuffer d_Y   = quantize_y ? vk_subbuffer{ ctx->prealloc_y, 0, y_sz } : d_Qy;
+ 
+     vk_subbuffer expert_count_buf = { ctx->prealloc_split_k, 0, expert_data_size };
+-    if (ctx->prealloc_split_k_need_sync) {
+-        ggml_vk_sync_buffers(ctx, subctx);
+-    }
+-    {
++    // Only cache count_experts when ids originates from top-k/argsort (never contains -1 skipped slots).
++    const ggml_tensor * ids_root = ids->view_src ? ids->view_src : ids;
++    const bool ids_no_skip = (ids_root->op == GGML_OP_ARGSORT || ids_root->op == GGML_OP_TOP_K);
++    const bool reuse_expert_map = ids_no_skip &&
++        ctx->prealloc_split_k_last_ids == ids &&
++        ctx->prealloc_split_k_last_n_as == (uint32_t)n_as &&
++        ctx->prealloc_split_k_last_bn == bn;
++
++    bool need_dispatch_sync = false;
++    if (!reuse_expert_map) {
++        if (ctx->prealloc_split_k_need_sync) {
++            ggml_vk_sync_buffers(ctx, subctx);
++        }
+         vk_op_count_experts_push_constants pc = {
+             (uint32_t)nei0,
+             (uint32_t)nei1,
+@@ -9973,6 +9985,7 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+         init_pushconst_fastdiv(pc);
+         ggml_vk_dispatch_pipeline(ctx, subctx, count_experts,
+             { d_ids, expert_count_buf, d_D }, pc, { 1, 1, 1 });
++        need_dispatch_sync = true;
+     }
+ 
+     if (quantize_y) {
+@@ -9986,10 +9999,13 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+             ctx->prealloc_y_last_pipeline_used = to_q8_1.get();
+             ctx->prealloc_y_last_tensor_used = src1;
+             ctx->prealloc_y_last_k_padded = false;
++            need_dispatch_sync = true;
+         }
+     }
+ 
+-    ggml_vk_sync_buffers(ctx, subctx);
++    if (need_dispatch_sync) {
++        ggml_vk_sync_buffers(ctx, subctx);
++    }
+ 
+     const uint32_t stride_batch_x = ggml_vk_batch_stride(src0);
+     const uint32_t stride_batch_y = quantize_y ? (uint32_t)(ne10 * ne11) : ggml_vk_batch_stride(src1);
+@@ -10018,6 +10034,9 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+         ctx->prealloc_y_need_sync = true;
+     }
+     ctx->prealloc_split_k_need_sync = true;
++    ctx->prealloc_split_k_last_ids = ids_no_skip ? ids : nullptr;
++    ctx->prealloc_split_k_last_n_as = (uint32_t)n_as;
++    ctx->prealloc_split_k_last_bn = bn;
+     return true;
+ }
+ 
+@@ -10884,6 +10903,7 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+                                     {split_k_buf, sinks_buf, dst_buf},
+                                     pc2, { (uint32_t)ne1, HSV, (uint32_t)(ne2 * ne3) });
+         ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+     } else {
+         if (gqa_ratio > 1) {
+             // When using gqa, we want one actual workgroup per batch, so cancel out wg_denoms
+@@ -12353,6 +12373,7 @@ static void ggml_vk_op_f32(ggml_backend_vk_context * ctx, vk_context& subctx, co
+                     const std::array<uint32_t, 2> reduce_pc = { ne, hp.split_k };
+                     ggml_vk_dispatch_pipeline(ctx, subctx, ctx->device->pipeline_matmul_split_k_reduce, { out_buf, dst_buf }, reduce_pc, { ne, 1, 1 });
+                     ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+                 }
+             };
+             if (!hp.filter_copy) {
+@@ -12421,6 +12442,7 @@ static void ggml_vk_op_f32(ggml_backend_vk_context * ctx, vk_context& subctx, co
+             const std::array<uint32_t, 2> reduce_pc = { ne, split_k };
+             ggml_vk_dispatch_pipeline(ctx, subctx, ctx->device->pipeline_matmul_split_k_reduce, { scratch, dst_buf }, reduce_pc, { ne, 1, 1 });
+             ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+             return;
+         }
+     }
+@@ -14787,6 +14809,7 @@ void ggml_vk_cumsum(ggml_backend_vk_context * ctx, vk_context& subctx, const ggm
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline2, {src_buf, dst_buf, temp_buf}, pc, elements);
+ 
+     ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+ }
+ 
+ static std::array<uint32_t, 3> ggml_vk_nrows_elements(uint32_t nr) {
+@@ -14936,6 +14959,7 @@ void ggml_vk_argmax(ggml_backend_vk_context * ctx, vk_context& subctx, const ggm
+         const vk_op_argmax_mp_push_constants pc2 = { n_chunks, nrows, 0u, d_off };
+         ggml_vk_dispatch_pipeline(ctx, subctx, p_final, { p_buf, d_buf }, pc2, { nrows, 1u, 1u });
+         ctx->prealloc_split_k_need_sync = true;
++        ctx->prealloc_split_k_last_ids = nullptr;
+         return;
+     }
+ 
+@@ -15465,6 +15489,7 @@ void ggml_vk_preallocate_buffers(ggml_backend_vk_context * ctx, vk_context subct
+         ctx->prealloc_y_last_k_padded = false;
+     }
+     if (ctx->prealloc_split_k == nullptr || (ctx->prealloc_size_split_k > 0 && ctx->prealloc_split_k->size < ctx->prealloc_size_split_k)) {
++        ctx->prealloc_split_k_last_ids = nullptr;
+         VK_LOG_MEMORY("ggml_vk_preallocate_buffers(split_k_size: " << ctx->prealloc_size_split_k << ")");
+         // Resize buffer
+         if (ctx->prealloc_split_k != nullptr) {
+@@ -16156,6 +16181,7 @@ void ggml_vk_graph_cleanup(ggml_backend_vk_context * ctx) {
+     ctx->prealloc_y_last_pipeline_used = {};
+     ctx->prealloc_y_last_tensor_used = nullptr;
+     ctx->prealloc_y_last_k_padded = false;
++    ctx->prealloc_split_k_last_ids = nullptr;
+ 
+     ctx->unsynced_nodes_written.clear();
+     ctx->unsynced_nodes_read.clear();
+@@ -16208,6 +16234,7 @@ void ggml_vk_cleanup(ggml_backend_vk_context * ctx) {
+     ctx->prealloc_y_last_pipeline_used = nullptr;
+     ctx->prealloc_y_last_tensor_used = nullptr;
+     ctx->prealloc_y_last_k_padded = false;
++    ctx->prealloc_split_k_last_ids = nullptr;
+ 
+     ctx->prealloc_size_x = 0;
+     ctx->prealloc_size_y = 0;
+@@ -17901,6 +17928,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     ctx->prealloc_y_last_pipeline_used = nullptr;
+     ctx->prealloc_y_last_tensor_used = nullptr;
+     ctx->prealloc_y_last_k_padded = false;
++    ctx->prealloc_split_k_last_ids = nullptr;
+ 
+     if (ctx->prealloc_size_add_rms_partials) {
+         ggml_vk_preallocate_buffers(ctx, nullptr);
+diff --git a/src/models/models.h b/src/models/models.h
+index ebb1f2113..d2a1f0fdd 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -3184,6 +3184,14 @@ struct llama_model_qwen4exp : public llama_model_base {
+                     ggml_tensor * inp_pos,
+                             int   il);
+ 
++        void build_layer_attn_kv_only(
++              llm_graph_input_attn_kv * inp_attn,
++  const llama_memory_hybrid_idx_context * mctx_hyb,
++          llm_graph_input_kpool * inp_kpool,
++                    ggml_tensor * cur,
++                    ggml_tensor * inp_pos,
++                            int   il);
++
+         // dense self-attention over the cells the QSA mask keeps
+         ggml_tensor * build_attn_qsa(
+         llm_graph_input_attn_kv * inp,
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index e88a12ee9..a7d84492a 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,9 @@
+ 
+ #include <algorithm>
+ #include <cinttypes>
++#include <atomic>
++#include <cstdlib>
++#include <cstring>
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -637,7 +640,16 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     }
+ 
+     ggml_tensor * inp_pos     = build_inp_pos();
+-    ggml_tensor * inp_out_ids = build_inp_out_ids();
++    auto * inp_attn = inp_hyb->get_attn();
++    const char * kv_env = std::getenv("BONSAI_DRAFT_KV_ONLY");
++    const bool kv_only_enabled = (kv_env == nullptr || std::strcmp(kv_env, "0") != 0);
++    const bool kv_only = kv_only_enabled &&
++        n_outputs == 0 && n_tokens <= 16 && cparams.ctx_state_src != nullptr &&
++        cparams.embeddings_nextn && cparams.embeddings_nextn_masked &&
++        !cparams.embeddings && !cparams.training &&
++        !inp_attn->self_k_rot[il] && !inp_attn->self_v_rot[il] &&
++        !inp_attn->mctx->get_k_scale(il) && !inp_attn->mctx->get_v_scale(il);
++    ggml_tensor * inp_out_ids = kv_only ? nullptr : build_inp_out_ids();
+ 
+     ggml_tensor * h_norm = build_norm(ggml_reshape_3d(ctx0, h, n_embd, hc, n_tokens), layer.nextn.hnorm, nullptr, LLM_NORM_RMS, il);
+     cb(h_norm, "mtp_hnorm", il);
+@@ -651,7 +663,13 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+ 
+     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);
+     ggml_tensor * cur    = attn_mix.cur;
+-    cur    = build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
++
++    if (kv_only) {
++        build_layer_attn_kv_only(inp_attn, mctx_hyb, inp_kpool, cur, inp_pos, il);
++        return;
++    }
++
++    cur    = build_layer_attn(inp_attn, mctx_hyb, inp_kpool, cur, inp_pos, il);
+     res_hc = build_hc_combine(res_hc, cur, attn_mix.inject, il);
+ 
+     hc_mix ffn_mix = build_hc_mix(res_hc, layer.hc_ffn_norm, layer.hc_ffn_down, layer.hc_ffn_up, layer.hc_ffn_inject, layer.hc_ffn_down_inject, il);
+@@ -673,7 +691,17 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    ggml_tensor * head_w = model.output;
++    if (model.mtp_output_pruned_64k) {
++        if (cparams.mtp_draft_vocab_tier == 1) {
++            head_w = model.mtp_output_pruned_64k;
++        } else if (cparams.mtp_draft_vocab_tier == 2) {
++            head_w = model.mtp_output_pruned;
++        }
++    } else if (model.mtp_output_pruned) {
++        head_w = (cparams.mtp_draft_vocab_tier == 3) ? model.output : model.mtp_output_pruned;
++    }
++    cur = build_lora_mm(head_w, cur);
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+@@ -1015,6 +1043,54 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
+     return cur;
+ }
+ 
++void llama_model_qwen4exp::graph::build_layer_attn_kv_only(
++        llm_graph_input_attn_kv * inp,
++        const llama_memory_hybrid_idx_context * mctx_hyb,
++        llm_graph_input_kpool *   inp_kpool,
++        ggml_tensor *             cur,
++        ggml_tensor *             inp_pos,
++        int                       il) {
++    static std::atomic<bool> announced{false};
++    if (!announced.exchange(true)) {
++        LLAMA_LOG_INFO("Qwen4 MTP draft K/V+QSA-kpool-only catch-up active\n");
++    }
++    if (inp_kpool != nullptr && hparams.dsv4_compress_ratios[il] > 0) {
++        const llama_kv_cache_context * mctx_idx = mctx_hyb->get_idx();
++        const int64_t idx_dim = hparams.indexer_head_size;
++        const int64_t kpool   = inp_kpool->kpool;
++        const int64_t n_new   = inp_kpool->n_new;
++        ggml_tensor * k_raw  = build_lora_mm(model.layers[il].index_k_proj, cur);
++        ggml_tensor * pzero  = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
++        ggml_tensor * packed = ggml_reshape_3d(ctx0, ggml_concat(ctx0, k_raw, pzero, 0), 2*idx_dim, 1, n_tokens);
++        ggml_build_forward_expand(gf, mctx_idx->cpy_k(ctx0, packed, inp_kpool->k_idxs, il));
++        auto kpool_cache = mctx_hyb->get_kpool_access(ctx0, il, idx_dim);
++        ggml_tensor * rows = kpool_cache.gather_key_gate(inp_kpool->new_pool_flat);
++        rows = ggml_reshape_3d(ctx0, rows, idx_dim, kpool, n_new);
++        ggml_tensor * pooled_new = nullptr;
++        for (int64_t i = 0; i < kpool; ++i) {
++            ggml_tensor * slice = ggml_view_2d(ctx0, rows, idx_dim, n_new, rows->nb[2], i*rows->nb[1]);
++            pooled_new = pooled_new ? ggml_add(ctx0, pooled_new, slice) : ggml_cont(ctx0, slice);
++        }
++        pooled_new = ggml_scale(ctx0, pooled_new, 1.0f/(float) kpool);
++        pooled_new = build_norm(pooled_new, model.layers[il].index_k_norm, nullptr, LLM_NORM_RMS, il);
++        pooled_new = ggml_reshape_3d(ctx0, pooled_new, idx_dim, 1, n_new);
++        pooled_new = build_rope(pooled_new, inp_kpool->new_pool_pos, il);
++        pooled_new = ggml_reshape_2d(ctx0, pooled_new, idx_dim, n_new);
++        ggml_build_forward_expand(gf, kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep));
++    }
++    const int64_t n_embd_head = hparams.n_embd_head_v();
++    ggml_tensor * Kcur = build_lora_mm(model.layers[il].wk, cur);
++    ggml_tensor * Vcur = build_lora_mm(model.layers[il].wv, cur);
++    Kcur = ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens);
++    Kcur = build_norm(Kcur, model.layers[il].attn_k_norm, nullptr, LLM_NORM_RMS, il);
++    Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
++    Kcur = build_rope(Kcur, inp_pos, il);
++    ggml_build_forward_expand(gf, Vcur);
++    ggml_build_forward_expand(gf, Kcur);
++    ggml_build_forward_expand(gf, inp->mctx->cpy_k(ctx0, Kcur, inp->get_k_idxs(), il));
++    ggml_build_forward_expand(gf, inp->mctx->cpy_v(ctx0, Vcur, inp->get_v_idxs(), il));
++}
++
+ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+         llm_graph_input_attn_kv * inp,
+         const llama_memory_hybrid_idx_context * mctx_hyb,
+diff --git a/tools/llama-bench/llama-bench.cpp b/tools/llama-bench/llama-bench.cpp
+index 981599de0..ac4a51931 100644
+--- a/tools/llama-bench/llama-bench.cpp
++++ b/tools/llama-bench/llama-bench.cpp
+@@ -2338,7 +2338,13 @@ int llama_bench(int argc, char ** argv) {
+                 llama_model_free(lmodel);
+             }
+ 
+-            lmodel = llama_model_load_from_file(inst.model.c_str(), mparams);
++            const char * ple_env = std::getenv("LLAMA_BENCH_PLE");
++            if (ple_env && ple_env[0] != 0) {
++                const char * paths[2] = { inst.model.c_str(), ple_env };
++                lmodel = llama_model_load_from_splits(paths, 2, mparams);
++            } else {
++                lmodel = llama_model_load_from_file(inst.model.c_str(), mparams);
++            }
+             if (lmodel == NULL) {
+                 fprintf(stderr, "%s: error: failed to load model '%s'\n", __func__, inst.model.c_str());
+                 return 1;
+-- 
+2.43.0
+

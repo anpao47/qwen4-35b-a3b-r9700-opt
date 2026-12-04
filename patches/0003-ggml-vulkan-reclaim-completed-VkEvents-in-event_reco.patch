@@ -1,0 +1,80 @@
+From a83bf2bd3da4fd2a202320f6d552f56ba021133c Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Thu, 3 Dec 2026 14:42:34 -0500
+Subject: [PATCH 3/9] ggml-vulkan: reclaim completed VkEvents in event_record
+ to fix DSpark/DFlash GTT leak
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h |  4 +++-
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp     | 24 +++++++++++++++++++++++-
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 11a38a4b1..2db647bfe 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1179,8 +1179,10 @@ struct vk_semaphore {
+ 
+ struct vk_event {
+     std::vector<vk::Event> events_free; // Events available for reuse
+-    std::vector<vk::Event> events_submitted; // Events that are fully submitted and can be reused on next synchronize
++    std::vector<vk::Event> events_submitted; // Events that are fully submitted and can be reused once completed
++    std::vector<uint64_t>  events_submitted_vals; // Timeline value when each submitted event was recorded
+     vk::Event event;
++    uint64_t event_val = 0;
+     bool has_event;
+ 
+     vk_semaphore tl_semaphore;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 7179d7a5b..b139c10c7 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -18068,8 +18068,28 @@ static void ggml_backend_vk_event_record(ggml_backend_t backend, ggml_backend_ev
+     auto* cmd_buf = compute_ctx->s->buffer; // retrieve pointer before it gets reset
+ 
+     if (vkev->has_event) {
+-        // Move existing event into submitted
++        // Move existing event into submitted along with its recorded timeline value
+         vkev->events_submitted.push_back(vkev->event);
++        vkev->events_submitted_vals.push_back(vkev->event_val);
++    }
++
++    // Reclaim completed submitted events without blocking (fixes unbounded VkEvent GTT leak
++    // when callers only use event_wait without event_synchronize, e.g. DSpark/DFlash).
++    if (vkev->events_submitted.size() >= 8) {
++        const uint64_t completed = ctx->device->device.getSemaphoreCounterValue(vkev->tl_semaphore.s);
++        size_t keep = 0;
++        for (size_t i = 0; i < vkev->events_submitted.size(); ++i) {
++            if (completed >= vkev->events_submitted_vals[i] + 4) {
++                ctx->device->device.resetEvent(vkev->events_submitted[i]);
++                vkev->events_free.push_back(vkev->events_submitted[i]);
++            } else {
++                vkev->events_submitted[keep] = vkev->events_submitted[i];
++                vkev->events_submitted_vals[keep] = vkev->events_submitted_vals[i];
++                ++keep;
++            }
++        }
++        vkev->events_submitted.resize(keep);
++        vkev->events_submitted_vals.resize(keep);
+     }
+ 
+     // Grab the next event and record it, create one if necessary
+@@ -18085,6 +18105,7 @@ static void ggml_backend_vk_event_record(ggml_backend_t backend, ggml_backend_ev
+     ggml_vk_set_event(compute_ctx, vkev->event);
+ 
+     vkev->tl_semaphore.value++;
++    vkev->event_val = vkev->tl_semaphore.value;
+     compute_ctx->s->signal_semaphores.push_back(vkev->tl_semaphore);
+     ggml_vk_ctx_end(compute_ctx);
+ 
+@@ -19131,6 +19152,7 @@ static void ggml_backend_vk_device_event_synchronize(ggml_backend_dev_t dev, ggm
+         }
+         vkev->events_free.insert(vkev->events_free.end(), vkev->events_submitted.begin(), vkev->events_submitted.end());
+         vkev->events_submitted.clear();
++        vkev->events_submitted_vals.clear();
+ 
+         // Finished using current command buffer so we flag for reuse
+         if (vkev->cmd_buffer) {
+-- 
+2.43.0
+
