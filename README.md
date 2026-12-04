@@ -40,6 +40,7 @@ Configuration: `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0 -
 ├── harness/                            # Standalone Linux amdgpu hardware guard + qualification/soak harness
 ├── scripts/                            # Standalone ABBA llama-bench runner, engram prewarm, verifier, launcher
 ├── builds/qwen4-opt-rc1/SHA256SUMS     # Certified release binary checksums
+├── handoff/phase5-opt5-handoff/        # Phase 5 (qwen4-opt5) roadmap & /goal handoff package
 └── runs/                               # Structured JSON/JSONL evidence across Phases 1–4
 ```
 
