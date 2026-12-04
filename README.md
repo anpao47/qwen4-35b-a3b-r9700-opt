@@ -44,6 +44,7 @@ Configuration: `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0 -
 ├── builds/qwen4-opt-rc1/SHA256SUMS     # Certified Phase 4 release binary checksums
 ├── builds/qwen4-opt5-rc1/SHA256SUMS    # Certified Phase 5 release binary checksums
 ├── handoff/phase5-opt5-handoff/        # Phase 5 (qwen4-opt5) specification & handoff package
+├── handoff/phase6-opt6-handoff/        # Phase 6 (qwen4-opt6) roadmap & /goal handoff package
 └── runs/                               # Structured JSON/JSONL evidence across Phases 1–5
 ```
 
