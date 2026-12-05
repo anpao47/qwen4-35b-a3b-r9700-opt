@@ -1,0 +1,26 @@
+# Phase 8 (`/goal`) Starting Prompt
+
+Copy and paste the block below into a fresh conversation to launch **Phase 8 (`qwen4-opt8`)** autonomously:
+
+```text
+/goal Execute Phase 8 (`qwen4-opt8`) of the Qwen4-35B-A3B (`UD-Q4_K_XL` in VRAM + `engram-Q8_0` in CPU RAM) optimization campaign on the AMD Radeon AI PRO R9700 (`Vulkan1`, `gfx1201`) following `handoff/phase8-opt8-handoff/PHASE8_HANDOFF.md`.
+
+**Baseline & Workspace**:
+- Repo root: current workspace (`qwen4-35b-a3b-r9700-opt`, origin `git@github.com:anpao47/qwen4-35b-a3b-r9700-opt.git`)
+- Certified Phase 7 anchor (`qwen4-opt7-rc1`, commit `b40d6b331`, patches `0001..0025` on `78ab1ed22`): `173.17 tok/s` mean `qualify10` decode (`171.98` agg, `186.36` peak, `191.77` MT, `14.54 s` wall, `1.256 Wh`), `3,188 tok/s` 12K prefill, `166.3 tok/s` 12K decode, `126.5 / 134.4 tok/s` server `32K / 49K` decode (`15.82 / 15.03 ms/step`), `170.49 / 165.35 tok/s` Thinking / Sustained JSON (`phase6_suite`), `2/2` `dual_32k`, `113.47 / 106.93 tok/s` ABBA `tg128` (`d=0`/`8K`), `105.14 / 102.92 tok/s` `tg128` (`32K`/`49K`), `25,721/25,721` full Vulkan1 parity, `22/22` holdout + `3/3` smokes, `1,585/1,585` 60-min soak (`145.4 tok/s`, `+0.06%` Q1->Q4, `0.0 MiB` swap/GTT drift).
+- Phase 8 specification: `handoff/phase8-opt8-handoff/PHASE8_HANDOFF.md`
+- Guarded scripts: `harness/amdgpu_guard.py`, `harness/qwen4_eval.py`, `scripts/run_abba_qwen4.py`, `scripts/bench_phase6_suite.py`
+
+**Hard Invariants**:
+1. Zero OS/driver/kernel/firmware/GGUF edits. Never push to external upstream `llama.cpp` remotes (branch `qwen4-opt8` from `b40d6b331` locally on the build host and export unified `.patch` files `0026+` into `patches/`). Always configure CMake with Vulkan SDK `1.4.363+` (`glslc` & `include`, verifying `int dot: 1 | bf16: 1 | matrix cores: KHR_coopmat`).
+2. Stop any running `disiri-llama-server.service` before guarded R9700 runs and restore it cleanly (`inkling_opt6_dspark`, `/health` OK) when done (do not cut over live unless explicitly instructed).
+3. Enforce strict per-subphase ablation discipline: verify `100%` `test-backend-ops -b Vulkan1` parity + net gain vs `qwen4-opt7-rc1` on BOTH warm steady-state `llama-bench` (discarding first 2 cold-clock reps) AND `qualify10` (with matched production flags: `--batch-size 1024 --ubatch-size 1024 --spec-type draft-mtp --spec-draft-n-max 2 --backend-sampling`, `LLAMA_MTP_DRAFT_VOCAB_MAP`, `GGML_VK_MMVQ_W32_MIN_N=2`) after each subphase (8A..8D); revert any subphase that regresses or fails parity. Do not retry Phases 5–7 dead ends (`MUL_MAT_ID_GLU NR=4/1` or dual gate+up overlap, `RMS_Q8_0_HC_DOWN_SILU`, `ROUTER_MAX_N > 1`, intra-WG/2-pass `split_k` `Q8_0`, `AVX-512` `ggml-cpu`, fixed `D=3/4`, history-based `LLAMA_MTP_ADAPTIVE=1`, `Q5_K` MTP HC fusion, or variable-batch `D=2↔3` without zero-realloc graph caching).
+4. Preserve `--load-mode none --lazy-mode off --cache-ram 0` (`>= 8 GiB` D3cold RAM headroom, `0.0 MiB` steady swap/GTT drift) and keep all committed repo files free of hardcoded local paths, private hostnames/IPs, secrets, `.log` files, or compiled binaries before pushing to `origin main`.
+
+**Execution Order**:
+1. **Phase 8A**: Implement a dedicated coalesced 4-lane-per-block Wave32 DP4A `Q8_0` MatVec shader (`q8_0_matvec_dp4a.comp`, `n=1..4`, bypassing `quantize_q8_1` + barrier) targeting the `4.03 ms` dense `Q8_0` projections (`30× m=12288, k=2048` + `40× m=2048, k=4096` + `10× m=8192, k=2048`, currently only `~330 GB/s`), sweep `NUM_ROWS ∈ {2,4}` & `WAVES_PER_WG ∈ {4,8}`, and audit coalesced 4-lane loads for `Q8_0_HC_DOWN_SILU` (`1,066 us`); keep only strict warm-bench + `qualify10` winners with `100%` parity.
+2. **Phase 8B**: Collapse the GDN post-recurrence tail (`~1.35 ms` across `194` dispatches) by folding `SIGMOID`/`SIGMOID_MUL` into `GDN_DIRECT_STATE_STORE` (`-60` dispatches/step) and auditing `GDN_REPLAY_GATHER3` fusion + coalesced `vec4` `SET_ROWS`; ablate each independently with `100%` parity.
+3. **Phase 8C**: Implement zero-realloc multi-size `ggml_cgraph` caching in `llama_context` (verifying `0` changed-size `graph reallocs` when alternating `batch=3..5` and `>= 5,000 MiB` free VRAM), then build and ablate lossless hybrid N-gram/prompt-lookup + embedded MTP speculation (and re-sweep confidence-gated `D=2↔3` with zero graph reallocs); promote ONLY if strictly faster across `qualify10`, `qualify12`, Official Thinking (`temp=1.0`), `32K/49K`, and `sustained_json` with zero quality regression.
+4. **Phase 8D (Conditional)**: Profile and, if `>= 150 us/step` cleanly recoverable, implement GPU-resident MTP draft-1 → draft-2 chaining (eliminating the mid-draft host sync) and audit `dual_32k` prefill interleaving fairness.
+5. **Phase 8E**: Clean Release build `qwen4-opt8-rc1` (`-DGGML_CCACHE=OFF`, portable `AVX2`, Vulkan SDK `1.4.363+`), full 4-gate certification (Gate 1 guards + 18s idle D3cold RAM safety check, Gate 2 full `25,721/25,721` Vulkan1 `test-backend-ops` parity, Gate 3 dual counterbalanced ABBA `llama-bench` vs both `stock` and `qwen4-opt7-rc1` + `0K..49K` scaling + `22/22` holdout + `3/3` smokes + `bench_phase6_suite.py`, Gate 4 60-minute guarded soak), export `0026+` patches, register `qwen4_opt8_engram_q8` in `disiri_model_ctl.py`, restore live service (`inkling_opt6_dspark`), update report/README, run privacy audit, and push cleanly to `origin main`.
+```
