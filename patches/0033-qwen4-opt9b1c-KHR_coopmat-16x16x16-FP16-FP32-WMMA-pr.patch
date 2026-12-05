@@ -1,0 +1,311 @@
+From d64b0ad327ead7c93a697c4f1fd724da49a7bd4d Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 08:54:24 -0500
+Subject: [PATCH 33/35] qwen4-opt9b1c: KHR_coopmat 16x16x16 FP16->FP32 WMMA
+ prefill lightning_indexer with causal early-exit
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   1 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  30 ++-
+ .../vulkan-shaders/lightning_indexer_cm1.comp | 208 ++++++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   3 +
+ 4 files changed, 234 insertions(+), 8 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/lightning_indexer_cm1.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 3a2cf2b88..749b11aa1 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1088,6 +1088,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_rwkv_wkv7_f32;
+     vk_pipeline pipeline_gated_linear_attn_f32;
+     vk_pipeline pipeline_lightning_indexer_f32[GGML_TYPE_COUNT];
++    vk_pipeline pipeline_lightning_indexer_cm1_f32[GGML_TYPE_COUNT];
+     vk_pipeline pipeline_lightning_indexer_decode_f32[4][3]; // [n_tokens-1][0=f32,1=idx_f32,2=idx_q8_0]
+     // [size_idx][kda][replay] where size_idx: 0=d16, 1=d32, 2=d64, 3=d128
+     vk_pipeline pipeline_gated_delta_net[4][2][2];
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 82bbc6401..0c86c7f07 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4565,6 +4565,17 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     for (ggml_type k_type : lightning_indexer_k_types) {
+         const std::string name = "lightning_indexer_" + std::string(ggml_type_name(k_type)) + "_k_f32";
+         ggml_vk_create_pipeline(device, device->pipeline_lightning_indexer_f32[k_type], name.c_str(), lightning_indexer_f32_len, lightning_indexer_f32_data, "main", 5, sizeof(vk_op_lightning_indexer_push_constants), {1, 1, 1}, {(uint32_t)k_type, fa_block_bytes(k_type)}, 1, true);
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++        if (device->coopmat_support && device->coopmat_support_16x16x16_f32acc &&
++            device->subgroup_basic && device->subgroup_vote && device->subgroup_require_full_support &&
++            device->subgroup_size_control && device->subgroup_min_size <= 32u && device->subgroup_max_size >= 32u) {
++            const std::string cm1_name = "lightning_indexer_cm1_" + std::string(ggml_type_name(k_type)) + "_k_f32";
++            ggml_vk_create_pipeline(device, device->pipeline_lightning_indexer_cm1_f32[k_type], cm1_name.c_str(),
++                lightning_indexer_f32_cm1_len, lightning_indexer_f32_cm1_data, "main", 5,
++                sizeof(vk_op_lightning_indexer_push_constants), {1, 1, 1}, {(uint32_t)k_type, fa_block_bytes(k_type)},
++                1, true, true, 32);
++        }
++#endif
+     }
+     if (device->fp16 && device->subgroup_arithmetic && device->subgroup_require_full_support &&
+         device->subgroup_size_control && device->subgroup_min_size <= 32u && device->subgroup_max_size >= 32u) {
+@@ -13598,20 +13609,23 @@ void ggml_vk_lightning_indexer(ggml_backend_vk_context * ctx, vk_context& subctx
+         return;
+     }
+ 
+-    vk_pipeline pipeline = ggml_vk_op_get_pipeline(ctx, q, k, w, dst, dst->op);
+-    GGML_ASSERT(pipeline != nullptr);
+-
+-    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
+-
+     const uint32_t n_kv      = k->ne[2];
+     const uint32_t n_heads   = q->ne[1];
+     const uint32_t n_tokens  = q->ne[2];
+     const uint32_t n_streams = q->ne[3];
+     const uint32_t n_masks   = m->ne[3];
+ 
+-    // one workgroup per tile of 64 keys and 8 tokens, see lightning_indexer.comp
+-    const uint32_t n_tiles_kv = CEIL_DIV(n_kv, 64);
+-    const uint32_t n_tiles_t  = CEIL_DIV(n_tokens, 8);
++    const bool use_cm1 = n_tokens >= 16u && ctx->device->pipeline_lightning_indexer_cm1_f32[k->type] != nullptr;
++    vk_pipeline pipeline = use_cm1
++        ? ctx->device->pipeline_lightning_indexer_cm1_f32[k->type]
++        : ggml_vk_op_get_pipeline(ctx, q, k, w, dst, dst->op);
++    GGML_ASSERT(pipeline != nullptr);
++
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    // cm1: 32 keys x 32 tokens (KHR_coopmat 16x16x16); scalar: 64 keys x 8 tokens
++    const uint32_t n_tiles_kv = CEIL_DIV(n_kv, use_cm1 ? 32u : 64u);
++    const uint32_t n_tiles_t  = CEIL_DIV(n_tokens, use_cm1 ? 32u : 8u);
+ 
+     // q, w and dst are f32 and m is f16, so their strides are passed in elements;
+     // k may be quantized, so its strides stay in bytes
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/lightning_indexer_cm1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/lightning_indexer_cm1.comp
+new file mode 100644
+index 000000000..6cc106a5b
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/lightning_indexer_cm1.comp
+@@ -0,0 +1,208 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_KHR_memory_scope_semantics : require
++#extension GL_KHR_cooperative_matrix : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_vote : require
++
++#define BINDING_IDX_K 0u
++
++#include "types.glsl"
++#include "fa_types.glsl"
++#define FaTypeV GGML_TYPE_F32
++
++layout(constant_id = 0) const uint FaTypeK = GGML_TYPE_F32;
++layout(constant_id = 1) const uint FaBlockBytesK = 4;
++
++#include "flash_attn_dequant.glsl"
++
++// KHR_coopmat 16x16x16 FP16->FP32 WMMA prefill Lightning Indexer (HEAD_SIZE=128).
++// 4 Wave32 subgroups (128 threads) tile BT=32 tokens x BK=32 keys (each subgroup owns one 16x16 WMMA tile).
++// Total LDS ~21.6 KB (fits 3 WGs/CU on RDNA4) with early exit for all -inf causally-masked tiles.
++#define HEAD_SIZE 128
++#define WG_SIZE   128
++#define BT        32
++#define BK        32
++#define K_STRIDE  136
++#define Q_STRIDE  136
++
++layout(local_size_x = WG_SIZE, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0) readonly  buffer QBuf     { float     q[]; };
++layout(binding = 1) readonly  buffer KBufF16  { float16_t k_f16[]; };
++layout(binding = 1) readonly  buffer KBufF32  { float     k_f32[]; };
++layout(binding = 1) readonly  buffer KBufBF16 { uint16_t  k_bf16[]; };
++layout(binding = 2) readonly  buffer WBuf     { float     weights[]; };
++layout(binding = 3) readonly  buffer MBuf     { float16_t mask[]; };
++layout(binding = 4) writeonly buffer DstBuf   { float     dst[]; };
++
++layout(push_constant) uniform PushConstants {
++    uint n_kv;
++    uint n_heads;
++    uint n_tokens;
++    uint n_masks;
++    uint q_nb1;
++    uint q_nb2;
++    uint q_nb3;
++    uint k_nb2;
++    uint k_nb3;
++    uint w_nb1;
++    uint w_nb3;
++    uint m_nb1;
++    uint m_nb3;
++    uint d_nb1;
++    uint d_nb3;
++};
++
++shared float16_t k_sh[BK * K_STRIDE];
++shared float16_t q_sh[BT * Q_STRIDE];
++shared float     qk_sh[BT * BK];
++shared float     w_sh[BT];
++shared uint      sg_any_sh[4];
++
++void main() {
++    const uint tid  = gl_LocalInvocationID.x;
++    const uint ik0  = gl_WorkGroupID.x * BK;
++    const uint t0   = gl_WorkGroupID.y * BT;
++    const uint s    = gl_WorkGroupID.z;
++    const uint sg   = gl_SubgroupID;
++    const uint sg_t = sg >> 1;
++    const uint sg_k = sg & 1u;
++
++    const uint c      = tid & 31u; // key col 0..31
++    const uint r_base = tid >> 5;  // token base 0..3
++    const uint ik     = ik0 + c;
++    const uint m_s_off = (s % n_masks) * m_nb3;
++
++    // Preload mask for this thread's 8 (r, c) entries and early-exit all -inf causal tiles
++    float m_reg[8];
++    bool any_active = false;
++    [[unroll]] for (uint j = 0; j < 8; ++j) {
++        const uint r = r_base + j * 4u;
++        const uint t = t0 + r;
++        if (ik < n_kv && t < n_tokens) {
++            const float mv = float(mask[ik + t * m_nb1 + m_s_off]);
++            m_reg[j] = mv;
++            if (!(isinf(mv) && mv < 0.0)) {
++                any_active = true;
++            }
++        } else {
++            m_reg[j] = 0.0;
++        }
++    }
++
++    const bool sg_any = subgroupAny(any_active);
++    if (gl_SubgroupInvocationID == 0u) {
++        sg_any_sh[sg] = sg_any ? 1u : 0u;
++    }
++    barrier();
++
++    if ((sg_any_sh[0] | sg_any_sh[1] | sg_any_sh[2] | sg_any_sh[3]) == 0u) {
++        if (ik < n_kv) {
++            [[unroll]] for (uint j = 0; j < 8; ++j) {
++                const uint t = t0 + r_base + j * 4u;
++                if (t < n_tokens) {
++                    dst[ik + t * d_nb1 + s * d_nb3] = m_reg[j];
++                }
++            }
++        }
++        return;
++    }
++
++    if (fa_type_needs_shmem(FaTypeK)) {
++        init_iq_shmem(gl_WorkGroupSize);
++    }
++
++    // Stage 32 x 128 keys once into k_sh (4 elements per iteration)
++    const uint k_block_elems = fa_block_elems(FaTypeK);
++    const uint k_elem_bytes  = FaBlockBytesK / k_block_elems;
++    [[unroll]] for (uint i = tid; i < BK * (HEAD_SIZE / 4); i += WG_SIZE) {
++        const uint kr = i / (HEAD_SIZE / 4);
++        const uint c4 = i % (HEAD_SIZE / 4);
++
++        vec4 v = vec4(0.0);
++        if (ik0 + kr < n_kv) {
++            const uint k_offset = (ik0 + kr) * k_nb2 + s * k_nb3;
++            const uint e = k_offset / k_elem_bytes + c4 * 4u;
++
++            if (FaTypeK == GGML_TYPE_F16) {
++                v = vec4(k_f16[e], k_f16[e + 1], k_f16[e + 2], k_f16[e + 3]);
++            } else if (FaTypeK == GGML_TYPE_F32) {
++                v = vec4(k_f32[e], k_f32[e + 1], k_f32[e + 2], k_f32[e + 3]);
++            } else if (FaTypeK == GGML_TYPE_BF16) {
++                v = bf16_to_fp32(uvec4(k_bf16[e], k_bf16[e + 1], k_bf16[e + 2], k_bf16[e + 3]));
++            } else {
++                v = dequantize4((c4 * 4u) / k_block_elems, (c4 * 4u) % k_block_elems, k_offset / FaBlockBytesK, BINDING_IDX_K);
++            }
++        }
++        const uint dst_k = kr * K_STRIDE + c4 * 4u;
++        k_sh[dst_k    ] = float16_t(v.x);
++        k_sh[dst_k + 1] = float16_t(v.y);
++        k_sh[dst_k + 2] = float16_t(v.z);
++        k_sh[dst_k + 3] = float16_t(v.w);
++    }
++
++    float score[8];
++    [[unroll]] for (uint j = 0; j < 8; ++j) {
++        score[j] = 0.0;
++    }
++
++    for (uint h = 0; h < n_heads; ++h) {
++        barrier();
++
++        [[unroll]] for (uint i = tid; i < BT * (HEAD_SIZE / 4); i += WG_SIZE) {
++            const uint qr = i / (HEAD_SIZE / 4);
++            const uint c4 = i % (HEAD_SIZE / 4);
++            const uint t  = t0 + qr;
++
++            vec4 v = vec4(0.0);
++            if (t < n_tokens) {
++                const uint q_base = h * q_nb1 + t * q_nb2 + s * q_nb3 + c4 * 4u;
++                v = vec4(q[q_base], q[q_base + 1], q[q_base + 2], q[q_base + 3]);
++            }
++            const uint dst_q = qr * Q_STRIDE + c4 * 4u;
++            q_sh[dst_q    ] = float16_t(v.x);
++            q_sh[dst_q + 1] = float16_t(v.y);
++            q_sh[dst_q + 2] = float16_t(v.z);
++            q_sh[dst_q + 3] = float16_t(v.w);
++        }
++
++        if (tid < BT) {
++            const uint t = t0 + tid;
++            w_sh[tid] = t < n_tokens ? weights[h + t * w_nb1 + s * w_nb3] : 0.0;
++        }
++
++        barrier();
++
++        coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc =
++            coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
++
++        [[unroll]] for (uint k = 0; k < HEAD_SIZE; k += 16u) {
++            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matQ;
++            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matK;
++            coopMatLoad(matQ, q_sh, sg_t * 16u * Q_STRIDE + k, Q_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++            coopMatLoad(matK, k_sh, sg_k * 16u * K_STRIDE + k, K_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
++            acc = coopMatMulAdd(matQ, matK, acc);
++        }
++
++        coopMatStore(acc, qk_sh, sg_t * 16u * BK + sg_k * 16u, BK, gl_CooperativeMatrixLayoutRowMajor);
++        barrier();
++
++        [[unroll]] for (uint j = 0; j < 8; ++j) {
++            const uint r = r_base + j * 4u;
++            score[j] += max(qk_sh[r * BK + c], 0.0) * w_sh[r];
++        }
++    }
++
++    if (ik < n_kv) {
++        [[unroll]] for (uint j = 0; j < 8; ++j) {
++            const uint t = t0 + r_base + j * 4u;
++            if (t < n_tokens) {
++                dst[ik + t * d_nb1 + s * d_nb3] = score[j] + m_reg[j];
++            }
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 269b3202c..18ccb048e 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1200,6 +1200,9 @@ void process_shaders() {
+     // K quant type is selected at runtime via the FaTypeK spec constant.
+     std::map<std::string, std::string> li_dict = {{"FLOAT_TYPE", "float"}, {"FLOAT_TYPEV4", "vec4"}, {"DATA_A_IQ4_NL", "1"}};
+     string_to_spv("lightning_indexer_f32", "lightning_indexer.comp", li_dict);
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    string_to_spv("lightning_indexer_f32", "lightning_indexer_cm1.comp", li_dict, true, true, false, false);
++#endif
+     string_to_spv("lightning_indexer_decode_f32", "lightning_indexer_decode.comp", {});
+ 
+     string_to_spv("rwkv_wkv7_f32", "wkv7.comp", merge_maps(base_dict, {{"A_TYPE", "float"}}));
+-- 
+2.43.0
+

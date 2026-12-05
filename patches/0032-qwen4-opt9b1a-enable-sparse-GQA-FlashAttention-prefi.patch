@@ -1,0 +1,71 @@
+From 74916d8242c5ef77d779b089ee58468655167866 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 08:42:06 -0500
+Subject: [PATCH 32/35] qwen4-opt9b1a: enable sparse GQA FlashAttention prefill
+ (KV >= 9*n_kv_max)
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 40 +++++++++++++++++++---------
+ 1 file changed, 28 insertions(+), 12 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index a1db99ca5..82bbc6401 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -10702,18 +10702,6 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+     vk_fa_tuning_params tuning_params = get_fa_tuning_params(ctx->device, HSK, HSV, 32, KV, k_type_eff, v_type_eff, f32acc, qk_ratio, use_kv_rows);
+     const uint32_t max_gqa = std::min(tuning_params.block_rows, 32u);
+ 
+-    if (N <= 8 && qk_ratio > 1 && qk_ratio <= max_gqa &&
+-        qk_ratio * nek2 == neq2 && nek2 == nev2 && nem2 <= 1) {
+-        // grouped query attention - make the N dimension equal to gqa_ratio, reduce
+-        // workgroups proportionally in y dimension. The shader will detect gqa_ratio > 1
+-        // and change addressing calculations to index Q's dimension 2.
+-        gqa_ratio = qk_ratio;
+-        N = gqa_ratio;
+-        workgroups_y /= gqa_ratio;
+-    }
+-
+-    tuning_params = get_fa_tuning_params(ctx->device, HSK, HSV, N, KV, k_type_eff, v_type_eff, f32acc, qk_ratio, use_kv_rows);
+-
+     float scale         = 1.0f;
+     float max_bias      = 0.0f;
+     float logit_softcap = 0.0f;
+@@ -10730,6 +10718,34 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+     const int32_t n_kv_max = mask ? ggml_get_op_params_i32(dst, 4) : 0;
+     static const bool disable_sparse = getenv("GGML_VK_FA_SPARSE_DISABLE") != nullptr;
+     const bool kv_f16 = k_type_eff == GGML_TYPE_F16 && v_type_eff == GGML_TYPE_F16;
++    const uint64_t sparse_idx_bytes_est = (n_kv_max > 0 && mask)
++        ? sizeof(int32_t) * (uint64_t)n_kv_max * nem1 * nem2 * nem3 : 0;
++
++    // For sparse prefill (N > 8) with GQA, folding the GQA heads of each token onto one workgroup
++    // unlocks fa_sparse_compact + sparse gather (processing only n_kv_max instead of full KV).
++    const bool sparse_prefill_gqa =
++        N > 8 && !kv_rows && !disable_sparse && n_kv_max > 0 && mask &&
++        max_bias == 0.0f && logit_softcap == 0.0f &&
++        nem0 == KV && nem2 <= 1 &&
++        qk_ratio > 1 && qk_ratio <= max_gqa &&
++        qk_ratio * nek2 == neq2 && nek2 == nev2 &&
++        (int64_t)KV >= std::max<int64_t>(4096, (kv_f16 ? 9 : 16) * (int64_t)n_kv_max) &&
++        workgroups_x <= ctx->device->properties.limits.maxComputeWorkGroupCount[0] &&
++        sparse_idx_bytes_est <= ctx->device->properties.limits.maxStorageBufferRange &&
++        sparse_idx_bytes_est <= ctx->device->max_buffer_size;
++
++    if ((N <= 8 || sparse_prefill_gqa) && qk_ratio > 1 && qk_ratio <= max_gqa &&
++        qk_ratio * nek2 == neq2 && nek2 == nev2 && nem2 <= 1) {
++        // grouped query attention - make the N dimension equal to gqa_ratio, reduce
++        // workgroups proportionally in y dimension. The shader will detect gqa_ratio > 1
++        // and change addressing calculations to index Q's dimension 2.
++        gqa_ratio = qk_ratio;
++        N = gqa_ratio;
++        workgroups_y /= gqa_ratio;
++    }
++
++    tuning_params = get_fa_tuning_params(ctx->device, HSK, HSV, N, KV, k_type_eff, v_type_eff, f32acc, qk_ratio, use_kv_rows);
++
+     // cm2 dense is fast, so it needs a larger reduction to win.
+     // With quantized K/V, sparse only breaks even around 16x (measured on RDNA3/RDNA4).
+     const int64_t min_ratio = tuning_params.path == FA_COOPMAT2 ? 4 : (kv_f16 ? 2 : 16);
+-- 
+2.43.0
+

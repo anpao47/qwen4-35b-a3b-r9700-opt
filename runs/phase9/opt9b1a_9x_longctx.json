@@ -1,0 +1,61 @@
+{
+  "label": "opt9b1a_9x_longctx",
+  "suite": "phase6_suite",
+  "wall_s": 51.02,
+  "gpu_energy_wh": 2.6531,
+  "peak_hotspot_c": 86.0,
+  "peak_vram_c": 72.0,
+  "min_free_vram_mib": 5311.3,
+  "peak_added_gtt_mib": 68.2,
+  "min_ram_avail_mib": 35266.2,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "results": {
+    "long_context": {
+      "ctx_32k": {
+        "wall_s": 12.623,
+        "ttft_any_s": 11.105,
+        "ttft_content_s": 11.105,
+        "reasoning_chars": 0,
+        "prompt_n": 32611,
+        "prompt_ms": 11098.23,
+        "prompt_per_sec": 2938.4,
+        "predicted_n": 217,
+        "predicted_ms": 1517.8,
+        "predicted_per_sec": 142.31,
+        "draft_n": 206,
+        "draft_n_accepted": 113,
+        "draft_accept_pct": 54.85,
+        "n_steps": 104,
+        "tok_per_step": 2.087,
+        "step_wall_ms": 14.594,
+        "passed": true,
+        "expected_code": "ALPHA-7391-ZETA",
+        "content_preview": "The authorized override verification key for sector 9 is **ALPHA-7391-ZETA**.\n\nDeterministic checksum auditing ensures that every data block written to distributed storage can be independently verified against a known-go"
+      },
+      "ctx_49k": {
+        "wall_s": 18.59,
+        "ttft_any_s": 17.195,
+        "ttft_content_s": 17.195,
+        "reasoning_chars": 0,
+        "prompt_n": 48906,
+        "prompt_ms": 17186.12,
+        "prompt_per_sec": 2845.67,
+        "predicted_n": 203,
+        "predicted_ms": 1394.95,
+        "predicted_per_sec": 144.81,
+        "draft_n": 196,
+        "draft_n_accepted": 104,
+        "draft_accept_pct": 53.06,
+        "n_steps": 99,
+        "tok_per_step": 2.051,
+        "step_wall_ms": 14.09,
+        "passed": true,
+        "expected_code": "OMEGA-9482-KILO",
+        "content_preview": "The authorized override verification key for sector 9 is **OMEGA-9482-KILO**.\n\nDeterministic checksum auditing ensures that every data block traversing a distributed storage subsystem can be independently verified agains"
+      }
+    }
+  },
+  "attribution": null
+}

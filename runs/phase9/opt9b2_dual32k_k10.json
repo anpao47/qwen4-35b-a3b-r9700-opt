@@ -1,0 +1,68 @@
+{
+  "label": "opt9b2_k10",
+  "suite": "phase6_suite",
+  "wall_s": 42.01,
+  "gpu_energy_wh": 1.9606,
+  "peak_hotspot_c": 83.0,
+  "peak_vram_c": 68.0,
+  "min_free_vram_mib": 5295.3,
+  "peak_added_gtt_mib": 68.2,
+  "min_ram_avail_mib": 35151.2,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "results": {
+    "dual_32k": {
+      "wall_s": 23.0,
+      "passed": 2,
+      "total": 2,
+      "slots": [
+        {
+          "wall_s": 14.239,
+          "ttft_any_s": 10.335,
+          "ttft_content_s": 10.335,
+          "reasoning_chars": 0,
+          "prompt_n": 31831,
+          "prompt_ms": 10329.16,
+          "prompt_per_sec": 3081.67,
+          "predicted_n": 200,
+          "predicted_ms": 3903.3,
+          "predicted_per_sec": 50.98,
+          "draft_n": 188,
+          "draft_n_accepted": 104,
+          "draft_accept_pct": 55.32,
+          "n_steps": 96,
+          "tok_per_step": 2.083,
+          "step_wall_ms": 40.659,
+          "slot_id": "slot1_32k",
+          "passed": true,
+          "expected_code": "COBALT-4418-DELTA",
+          "content_preview": "## Calibration Checksum ID\n\nThe exact calibration checksum ID for sensor bay 3 is:\n\n**COBALT-4418-DELTA**\n\n---\n\n## How Parity Stripes Protect Against Silent Corruption\n\nParity stri"
+        },
+        {
+          "wall_s": 22.997,
+          "ttft_any_s": 21.623,
+          "ttft_content_s": 21.623,
+          "reasoning_chars": 0,
+          "prompt_n": 31840,
+          "prompt_ms": 11716.4,
+          "prompt_per_sec": 2717.56,
+          "predicted_n": 194,
+          "predicted_ms": 1373.98,
+          "predicted_per_sec": 140.47,
+          "draft_n": 182,
+          "draft_n_accepted": 103,
+          "draft_accept_pct": 56.59,
+          "n_steps": 91,
+          "tok_per_step": 2.132,
+          "step_wall_ms": 15.099,
+          "slot_id": "slot2_32k",
+          "passed": true,
+          "expected_code": "AMBER-6159-SIGMA",
+          "content_preview": "## Calibration Checksum ID\n\nThe exact calibration checksum ID for sensor bay 4 is:\n\n**AMBER-6159-SIGMA**\n\n## How Parity Stripes Protect Against Silent Corruption\n\nParity stripes us"
+        }
+      ]
+    }
+  },
+  "attribution": null
+}

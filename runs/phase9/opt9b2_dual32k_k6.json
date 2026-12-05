@@ -1,0 +1,68 @@
+{
+  "label": "opt9b2_k6",
+  "suite": "phase6_suite",
+  "wall_s": 41.26,
+  "gpu_energy_wh": 1.9058,
+  "peak_hotspot_c": 82.0,
+  "peak_vram_c": 66.0,
+  "min_free_vram_mib": 5329.6,
+  "peak_added_gtt_mib": 68.2,
+  "min_ram_avail_mib": 35162.2,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "results": {
+    "dual_32k": {
+      "wall_s": 22.163,
+      "passed": 2,
+      "total": 2,
+      "slots": [
+        {
+          "wall_s": 22.161,
+          "ttft_any_s": 21.157,
+          "ttft_content_s": 21.157,
+          "reasoning_chars": 0,
+          "prompt_n": 31831,
+          "prompt_ms": 21150.01,
+          "prompt_per_sec": 1505.01,
+          "predicted_n": 135,
+          "predicted_ms": 1004.56,
+          "predicted_per_sec": 133.39,
+          "draft_n": 134,
+          "draft_n_accepted": 67,
+          "draft_accept_pct": 50.0,
+          "n_steps": 68,
+          "tok_per_step": 1.985,
+          "step_wall_ms": 14.773,
+          "slot_id": "slot1_32k",
+          "passed": true,
+          "expected_code": "COBALT-4418-DELTA",
+          "content_preview": "The calibration checksum ID for sensor bay 3 is **COBALT-4418-DELTA**.\n\nParity stripes protect against silent corruption by computing redundant XOR-based parity blocks across distr"
+        },
+        {
+          "wall_s": 14.711,
+          "ttft_any_s": 10.531,
+          "ttft_content_s": 10.531,
+          "reasoning_chars": 0,
+          "prompt_n": 31840,
+          "prompt_ms": 10524.87,
+          "prompt_per_sec": 3025.22,
+          "predicted_n": 141,
+          "predicted_ms": 4179.52,
+          "predicted_per_sec": 33.5,
+          "draft_n": 140,
+          "draft_n_accepted": 71,
+          "draft_accept_pct": 50.71,
+          "n_steps": 70,
+          "tok_per_step": 2.014,
+          "step_wall_ms": 59.707,
+          "slot_id": "slot2_32k",
+          "passed": true,
+          "expected_code": "AMBER-6159-SIGMA",
+          "content_preview": "The calibration checksum ID for sensor bay 4 is **AMBER-6159-SIGMA**.\n\nParity stripes protect against silent corruption by computing redundant XOR-based checksums across distribute"
+        }
+      ]
+    }
+  },
+  "attribution": null
+}

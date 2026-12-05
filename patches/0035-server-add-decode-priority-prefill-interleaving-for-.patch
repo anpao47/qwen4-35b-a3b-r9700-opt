@@ -1,0 +1,70 @@
+From 401a13e024f64b468576ae4dbb7792e5358e4909 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 09:15:29 -0500
+Subject: [PATCH 35/35] server: add decode-priority prefill interleaving for
+ concurrent long prompts
+
+---
+ tools/server/server-context.cpp | 38 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 4a6c3c8e3..91ea89992 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1331,6 +1331,8 @@ public:
+     mtmd_helper_init_opt init_opt = mtmd_helper_init_opt_default();
+     const llama_vocab * vocab = nullptr;
+ 
++    int32_t decode_prio_steps = 0;
++
+     // prompt of the "asr" chat template, for live ASR
+     llama_tokens asr_prompt;
+ 
+@@ -4276,8 +4278,42 @@ private:
+         auto & alora_scale       = batch.alora_scale;
+         auto & alora_disabled_id = batch.alora_disabled_id;
+ 
++        // Decode-priority prefill interleaving: when at least one slot is actively decoding
++        // and another slot has a large pending prompt, let decoding slots run K pure decode
++        // steps per prefill chunk so streaming decode is not stalled by multi-second prefills.
++        static const int32_t decode_prio_k = []() {
++            const char * e = getenv("LLAMA_SERVER_DECODE_PRIO_STEPS");
++            return e ? std::max(0, atoi(e)) : 16;
++        }();
++
++        const bool has_decoding_slots = batch.size() > 0;
++        bool allow_prompt_batching = params_base.cont_batching || !has_decoding_slots;
++        if (allow_prompt_batching) {
++            if (!has_decoding_slots || decode_prio_k <= 0) {
++                decode_prio_steps = 0;
++            } else {
++                bool has_long_prompt = false;
++                for (const auto & slot : slots) {
++                    if (slot.is_processing() &&
++                        (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_STARTED) &&
++                        slot.task && slot.task->n_tokens() - slot.prompt.n_tokens() > n_batch / 2) {
++                        has_long_prompt = true;
++                        break;
++                    }
++                }
++                if (!has_long_prompt) {
++                    decode_prio_steps = 0;
++                } else if (decode_prio_steps < decode_prio_k) {
++                    ++decode_prio_steps;
++                    allow_prompt_batching = false;
++                } else {
++                    decode_prio_steps = 0;
++                }
++            }
++        }
++
+         // next, batch any pending prompts without exceeding n_batch
+-        if (params_base.cont_batching || batch.size() == 0) {
++        if (allow_prompt_batching) {
+             bool add_ok = true; // false means the batch is full, skip remaining slots
+ 
+             iterate(slots, [&](server_slot & slot) {
+-- 
+2.43.0
+

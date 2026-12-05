@@ -1,0 +1,68 @@
+{
+  "label": "opt9b2_k16",
+  "suite": "phase6_suite",
+  "wall_s": 41.26,
+  "gpu_energy_wh": 1.9203,
+  "peak_hotspot_c": 83.0,
+  "peak_vram_c": 68.0,
+  "min_free_vram_mib": 5329.8,
+  "peak_added_gtt_mib": 68.2,
+  "min_ram_avail_mib": 35219.2,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "results": {
+    "dual_32k": {
+      "wall_s": 22.322,
+      "passed": 2,
+      "total": 2,
+      "slots": [
+        {
+          "wall_s": 22.32,
+          "ttft_any_s": 21.177,
+          "ttft_content_s": 21.177,
+          "reasoning_chars": 0,
+          "prompt_n": 31831,
+          "prompt_ms": 21169.96,
+          "prompt_per_sec": 1503.59,
+          "predicted_n": 161,
+          "predicted_ms": 1143.14,
+          "predicted_per_sec": 139.96,
+          "draft_n": 154,
+          "draft_n_accepted": 83,
+          "draft_accept_pct": 53.9,
+          "n_steps": 78,
+          "tok_per_step": 2.064,
+          "step_wall_ms": 14.656,
+          "slot_id": "slot1_32k",
+          "passed": true,
+          "expected_code": "COBALT-4418-DELTA",
+          "content_preview": "**Calibration Checksum ID for Sensor Bay 3:** COBALT-4418-DELTA\n\n**How Parity Stripes Protect Against Silent Corruption (3 Sentences):**\n\nParity stripes distribute computed parity "
+        },
+        {
+          "wall_s": 12.931,
+          "ttft_any_s": 10.542,
+          "ttft_content_s": 10.542,
+          "reasoning_chars": 0,
+          "prompt_n": 31840,
+          "prompt_ms": 10536.36,
+          "prompt_per_sec": 3021.92,
+          "predicted_n": 155,
+          "predicted_ms": 2388.61,
+          "predicted_per_sec": 64.47,
+          "draft_n": 154,
+          "draft_n_accepted": 78,
+          "draft_accept_pct": 50.65,
+          "n_steps": 77,
+          "tok_per_step": 2.013,
+          "step_wall_ms": 31.021,
+          "slot_id": "slot2_32k",
+          "passed": true,
+          "expected_code": "AMBER-6159-SIGMA",
+          "content_preview": "The calibration checksum ID for sensor bay 4 is **AMBER-6159-SIGMA**.\n\nParity stripes protect against silent corruption by computing redundant XOR-based checksums across distribute"
+        }
+      ]
+    }
+  },
+  "attribution": null
+}

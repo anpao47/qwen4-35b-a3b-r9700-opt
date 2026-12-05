@@ -1,0 +1,305 @@
+From 0383cf9f89efa0e6c817fcf53421d6cab9196666 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 09:06:30 -0500
+Subject: [PATCH 34/35] vulkan: fuse MoE expert weighting MUL + VIEW +
+ MULTI_ADD into moe_weighted_sum
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |  14 ++
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   2 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 125 +++++++++++++++++-
+ .../vulkan-shaders/moe_weighted_sum.comp      |  39 ++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   1 +
+ 5 files changed, 180 insertions(+), 1 deletion(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/moe_weighted_sum.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 9c3f578fa..83da7ef65 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -651,6 +651,20 @@ static_assert(sizeof(vk_op_concat_push_constants) == sizeof(vk_op_binary_push_co
+ 
+ static_assert(std::is_standard_layout_v<vk_op_concat_push_constants>);
+ 
++struct vk_op_moe_weighted_sum_push_constants {
++    uint32_t ne0_v4;
++    uint32_t n_exp;
++    uint32_t n_tokens;
++    uint32_t x_nb1_v4;
++    uint32_t x_nb2_v4;
++    uint32_t w_nb1;
++    uint32_t w_nb2;
++    uint32_t d_nb1_v4;
++    uint32_t x_off_v4;
++    uint32_t w_off;
++    uint32_t d_off_v4;
++};
++
+ struct vk_op_multi_add_push_constants {
+     // shape for dst
+     uint32_t ne20; uint32_t ne21; uint32_t ne22; uint32_t ne23;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 749b11aa1..8ddbb4032 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1066,6 +1066,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_sigmoid_mul_add_f32;
+     vk_pipeline pipeline_add_softplus_mul_f32;
+     vk_pipeline pipeline_qwen4_ple_gate_f32;
++    vk_pipeline pipeline_moe_weighted_sum_f32;
+     vk_pipeline pipeline_top_k_mask_f16;
+     vk_pipeline pipeline_top_k_mask_f32;
+     std::map<vk_solve_tri_pipeline_state, vk_pipeline> pipeline_solve_tri_f32;
+@@ -1479,6 +1480,7 @@ struct ggml_backend_vk_context {
+     bool fused_rms_norm_scale_pair {};
+     bool fused_gdn_beta_gate_prep {};
+     bool fused_qwen4_ple_gate {};
++    bool fused_moe_weighted_sum {};
+     enum inkling2_fusion_mode {
+         INKLING2_NONE = 0,
+         INKLING2_SITU,
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 0c86c7f07..e7ddb6093 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4421,6 +4421,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_sigmoid_mul_add_f32,          "sigmoid_mul_add_f32",          sigmoid_mul_add_f32_len,          sigmoid_mul_add_f32_data,          "main", 4, sizeof(vk_sigmoid_mul_add_push_constants),           {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_add_softplus_mul_f32,         "add_softplus_mul_f32",         add_softplus_mul_f32_len,         add_softplus_mul_f32_data,         "main", 4, sizeof(vk_add_softplus_mul_push_constants),          {256, 1, 1}, {}, 1);
++    ggml_vk_create_pipeline(device, device->pipeline_moe_weighted_sum_f32,         "moe_weighted_sum_f32",         moe_weighted_sum_f32_len,         moe_weighted_sum_f32_data,         "main", 3, sizeof(vk_op_moe_weighted_sum_push_constants),       {256, 1, 1}, {}, 1);
+     if (device->subgroup_arithmetic && device->subgroup_require_full_support) {
+         const bool can_w32 = device->subgroup_size_control && device->subgroup_min_size <= 32u && device->subgroup_max_size >= 32u;
+         const bool can_w64 = device->subgroup_size == 64u || (device->subgroup_size_control && device->subgroup_min_size <= 64u && device->subgroup_max_size >= 64u);
+@@ -13242,6 +13243,8 @@ static void ggml_vk_qwen4_ple_gate(ggml_backend_vk_context * ctx, vk_context& su
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { d_K, d_Q, d_V, d_D }, pc, { (uint32_t)dst->ne[1], (uint32_t)dst->ne[2], 1u });
+ }
+ 
++static void ggml_vk_moe_weighted_sum(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx);
++
+ void ggml_vk_div(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+     const uint32_t src0_type_size = ggml_type_size(src0->type);
+     const uint32_t src1_type_size = ggml_type_size(src1->type);
+@@ -17322,7 +17325,9 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+ 
+         break;
+     case GGML_OP_MUL:
+-        if (ctx->fused_inkling2_mode == ggml_backend_vk_context::INKLING2_L2_CLIP) {
++        if (ctx->fused_moe_weighted_sum) {
++            ggml_vk_moe_weighted_sum(ctx, compute_ctx, cgraph, node_idx);
++        } else if (ctx->fused_inkling2_mode == ggml_backend_vk_context::INKLING2_L2_CLIP) {
+             ggml_vk_inkling2_l2_clip(ctx, compute_ctx, cgraph, node_idx);
+         } else if (ctx->num_additional_fused_ops) {
+             ggml_vk_snake_dispatch_fused(ctx, compute_ctx, cgraph, node_idx);
+@@ -19069,6 +19074,114 @@ static void ggml_vk_gdn_beta_gate_prep(ggml_backend_vk_context * ctx, vk_context
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipe, { d_A, d_B, d_C, d_BS, d_DG, d_DB }, pc, { std::max(ne_g, ne_s), 1u, 1u });
+ }
+ 
++static int ggml_vk_can_fuse_moe_weighted_sum(const ggml_backend_vk_context * ctx, const struct ggml_cgraph * cgraph, int node_idx, bool check_buffers = true) {
++    if (ctx->device->pipeline_moe_weighted_sum_f32 == nullptr || node_idx >= cgraph->n_nodes) {
++        return 0;
++    }
++    const ggml_tensor * mul = cgraph->nodes[node_idx];
++    if (mul->op != GGML_OP_MUL || mul->type != GGML_TYPE_F32 || mul->ne[3] != 1 ||
++        (mul->ne[0] % 4) != 0 || mul->ne[1] < 2 || mul->ne[1] > 15 ||
++        mul->ne[2] < 1 || mul->ne[2] > 65535 || !ggml_is_contiguous(mul)) {
++        return 0;
++    }
++    const int n_exp = (int)mul->ne[1];
++    const int n_total = 2 * n_exp;
++    if (node_idx + n_total > cgraph->n_nodes) {
++        return 0;
++    }
++
++    const ggml_tensor * x = mul->src[0];
++    const ggml_tensor * w = mul->src[1];
++    if (!x || !w) {
++        return 0;
++    }
++    if (x->ne[0] == 1 && w->ne[0] == mul->ne[0]) {
++        std::swap(x, w);
++    }
++    if (x->type != GGML_TYPE_F32 || w->type != GGML_TYPE_F32 ||
++        x->ne[0] != mul->ne[0] || x->ne[1] != mul->ne[1] || x->ne[2] != mul->ne[2] || x->ne[3] != 1 ||
++        w->ne[0] != 1          || w->ne[1] != mul->ne[1] || w->ne[2] != mul->ne[2] || w->ne[3] != 1 ||
++        x->nb[0] != sizeof(float) || (x->nb[1] % 16) != 0 || (x->nb[2] % 16) != 0 ||
++        w->nb[0] != sizeof(float) || (w->nb[1] % 4) != 0  || (w->nb[2] % 4) != 0) {
++        return 0;
++    }
++
++    ggml_op ops[32];
++    ops[0] = GGML_OP_MUL;
++    for (int k = 0; k < n_exp; ++k) {
++        const ggml_tensor * v = cgraph->nodes[node_idx + 1 + k];
++        if (v->op != GGML_OP_VIEW || v->type != GGML_TYPE_F32 || v->view_src != mul ||
++            v->ne[0] != mul->ne[0] || v->ne[1] != mul->ne[2] || v->ne[2] != 1 || v->ne[3] != 1 ||
++            v->nb[0] != sizeof(float) || v->nb[1] != mul->nb[2] ||
++            v->view_offs != (size_t)k * mul->nb[1]) {
++            return 0;
++        }
++        ops[1 + k] = GGML_OP_VIEW;
++    }
++    for (int k = 1; k < n_exp; ++k) {
++        const ggml_tensor * a = cgraph->nodes[node_idx + n_exp + k];
++        const ggml_tensor * prev = (k == 1) ? cgraph->nodes[node_idx + 1] : cgraph->nodes[node_idx + n_exp + k - 1];
++        const ggml_tensor * cur_v = cgraph->nodes[node_idx + 1 + k];
++        if (a->op != GGML_OP_ADD || a->type != GGML_TYPE_F32 ||
++            a->ne[0] != mul->ne[0] || a->ne[1] != mul->ne[2] || a->ne[2] != 1 || a->ne[3] != 1 ||
++            a->nb[0] != sizeof(float) || (a->nb[1] % 16) != 0 ||
++            !((a->src[0] == prev && a->src[1] == cur_v) || (a->src[0] == cur_v && a->src[1] == prev))) {
++            return 0;
++        }
++        ops[n_exp + k] = GGML_OP_ADD;
++    }
++
++    const int out_idx = node_idx + n_total - 1;
++    if (!ggml_can_fuse_subgraph(cgraph, node_idx, n_total, ops, &out_idx, 1)) {
++        return 0;
++    }
++
++    const ggml_tensor * dst = cgraph->nodes[out_idx];
++    if (check_buffers &&
++        ((get_misalign_bytes(ctx, x) % 16) != 0 ||
++         (get_misalign_bytes(ctx, w) % 4) != 0 ||
++         (get_misalign_bytes(ctx, dst) % 16) != 0)) {
++        return 0;
++    }
++    return n_total;
++}
++
++static void ggml_vk_moe_weighted_sum(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
++    const ggml_tensor * mul = cgraph->nodes[node_idx];
++    const int n_exp = (int)mul->ne[1];
++    ggml_tensor * dst = cgraph->nodes[node_idx + 2 * n_exp - 1];
++
++    const ggml_tensor * x = mul->src[0];
++    const ggml_tensor * w = mul->src[1];
++    if (x->ne[0] == 1 && w->ne[0] == mul->ne[0]) {
++        std::swap(x, w);
++    }
++
++    vk_pipeline pipeline = ctx->device->pipeline_moe_weighted_sum_f32;
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    vk_subbuffer d_X = ggml_vk_tensor_subbuffer(ctx, x, true);
++    vk_subbuffer d_W = ggml_vk_tensor_subbuffer(ctx, w, true);
++    vk_subbuffer d_D = ggml_vk_tensor_subbuffer(ctx, dst, true);
++
++    const uint32_t ne0_v4   = (uint32_t)(mul->ne[0] / 4);
++    const uint32_t n_tokens = (uint32_t)mul->ne[2];
++    const vk_op_moe_weighted_sum_push_constants pc = {
++        ne0_v4,
++        (uint32_t)n_exp,
++        n_tokens,
++        (uint32_t)(x->nb[1] / 16),
++        (uint32_t)(x->nb[2] / 16),
++        (uint32_t)(w->nb[1] / 4),
++        (uint32_t)(w->nb[2] / 4),
++        (uint32_t)(dst->nb[1] / 16),
++        get_misalign_bytes(ctx, x) / 16u,
++        get_misalign_bytes(ctx, w) / 4u,
++        get_misalign_bytes(ctx, dst) / 16u,
++    };
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { d_X, d_W, d_D }, pc, { ne0_v4, n_tokens, 1u });
++}
++
+ static bool ggml_vk_can_fuse_qwen4_ple_gate(const ggml_backend_vk_context * ctx, const struct ggml_cgraph * cgraph, int node_idx, bool check_buffers = true) {
+     if (ctx->device->pipeline_qwen4_ple_gate_f32 == nullptr || node_idx + 10 >= cgraph->n_nodes) {
+         return false;
+@@ -20447,6 +20560,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->fused_rms_norm_scale_pair = false;
+         ctx->fused_gdn_beta_gate_prep = false;
+         ctx->fused_qwen4_ple_gate = false;
++        ctx->fused_moe_weighted_sum = false;
+         ctx->fused_inkling2_mode = ggml_backend_vk_context::INKLING2_NONE;
+         ctx->fused_gdn_mode = ggml_backend_vk_context::GDN_FUSE_NONE;
+         ctx->fused_rms_norm_mode = RMS_NORM_COUNT;
+@@ -20662,6 +20776,11 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 fusion_string = "RMS_NORM_SCALE";
+                 op_srcs_fused_elementwise[0] = true;
+                 op_srcs_fused_elementwise[1] = true;
++            } else if (int n_mws = ggml_vk_can_fuse_moe_weighted_sum(ctx, cgraph, i, /*check_buffers=*/true); n_mws > 0) {
++                ctx->num_additional_fused_ops = n_mws - 1;
++                ctx->fused_moe_weighted_sum = true;
++                fusion_string = "MOE_WEIGHTED_SUM";
++                std::fill_n(op_srcs_fused_elementwise, n_mws, false);
+             } else if (ggml_vk_can_fuse_qwen4_ple_gate(ctx, cgraph, i, /*check_buffers=*/true)) {
+                 ctx->num_additional_fused_ops = 10;
+                 ctx->fused_qwen4_ple_gate = true;
+@@ -20864,6 +20983,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->fused_rms_norm_scale_pair = false;
+         ctx->fused_gdn_beta_gate_prep = false;
+         ctx->fused_qwen4_ple_gate = false;
++        ctx->fused_moe_weighted_sum = false;
+         ctx->fused_inkling2_mode = ggml_backend_vk_context::INKLING2_NONE;
+         ctx->fused_gdn_mode = ggml_backend_vk_context::GDN_FUSE_NONE;
+                 ctx->fused_rms_norm_mode = RMS_NORM_COUNT;
+@@ -21071,6 +21191,9 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+         } else if (ggml_vk_can_fuse_mmid_glu(ctx, graph, gi, /*check_buffers=*/false)) {
+             n_ik = 3;
+             need_alloc_dep = true;
++        } else if (int n_mws = ggml_vk_can_fuse_moe_weighted_sum(ctx, graph, gi, /*check_buffers=*/false); n_mws > 0) {
++            n_ik = n_mws;
++            need_alloc_dep = true;
+         } else if (ggml_vk_can_fuse_qwen4_ple_gate(ctx, graph, gi, /*check_buffers=*/false)) {
+             n_ik = 11;
+             need_alloc_dep = true;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/moe_weighted_sum.comp b/ggml/src/ggml-vulkan/vulkan-shaders/moe_weighted_sum.comp
+new file mode 100644
+index 000000000..ddcc07de9
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/moe_weighted_sum.comp
+@@ -0,0 +1,39 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++
++layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0, std430) readonly  buffer XBuf { vec4  x[]; };
++layout(binding = 1, std430) readonly  buffer WBuf { float w[]; };
++layout(binding = 2, std430) writeonly buffer DBuf { vec4  d[]; };
++
++layout(push_constant) uniform PushConstants {
++    uint ne0_v4;
++    uint n_exp;
++    uint n_tokens;
++    uint x_nb1_v4;
++    uint x_nb2_v4;
++    uint w_nb1;
++    uint w_nb2;
++    uint d_nb1_v4;
++    uint x_off_v4;
++    uint w_off;
++    uint d_off_v4;
++} p;
++
++void main() {
++    const uint col = gl_GlobalInvocationID.x;
++    const uint tok = gl_GlobalInvocationID.y;
++    if (col >= p.ne0_v4 || tok >= p.n_tokens) {
++        return;
++    }
++
++    const uint x_base = p.x_off_v4 + tok * p.x_nb2_v4 + col;
++    const uint w_base = p.w_off + tok * p.w_nb2;
++    vec4 acc = vec4(0.0);
++    for (uint e = 0u; e < p.n_exp; ++e) {
++        acc += x[x_base + e * p.x_nb1_v4] * w[w_base + e * p.w_nb1];
++    }
++    d[p.d_off_v4 + tok * p.d_nb1_v4 + col] = acc;
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 18ccb048e..19be172a6 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1204,6 +1204,7 @@ void process_shaders() {
+     string_to_spv("lightning_indexer_f32", "lightning_indexer_cm1.comp", li_dict, true, true, false, false);
+ #endif
+     string_to_spv("lightning_indexer_decode_f32", "lightning_indexer_decode.comp", {});
++    string_to_spv("moe_weighted_sum_f32", "moe_weighted_sum.comp", {});
+ 
+     string_to_spv("rwkv_wkv7_f32", "wkv7.comp", merge_maps(base_dict, {{"A_TYPE", "float"}}));
+ 
+-- 
+2.43.0
+

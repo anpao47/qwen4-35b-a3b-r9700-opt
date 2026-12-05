@@ -1,0 +1,503 @@
+From a1e544d2f9414c397d9641de2af5fdfa537e1b4e Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 08:24:44 -0500
+Subject: [PATCH 31/35] qwen4-opt9a2: GPU-assisted lossless grammar sampling
+ with lazy single-row D2H, top-K greedy fallback, and pure-greedy chain
+ shortcut
+
+---
+ common/sampling.cpp   | 197 ++++++++++++++++++++++++++++++++++++++----
+ include/llama.h       |   3 +
+ src/llama-context.cpp |  65 +++++++++++++-
+ src/llama-context.h   |  14 +++
+ src/llama-sampler.cpp |   5 +-
+ 5 files changed, 263 insertions(+), 21 deletions(-)
+
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 3d79cbbe5..6954187a5 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -115,6 +115,7 @@ struct common_sampler {
+     struct llama_sampler * grmr;
+     struct llama_sampler * rbudget;
+     struct llama_sampler * chain;
++    bool                   is_pure_greedy = false;
+ 
+     ring_buffer<llama_token> prev;
+ 
+@@ -184,6 +185,102 @@ struct common_sampler {
+         cur_p = { cur.data(), cur.size(), -1, false };
+     }
+ 
++    void set_logits_raw(struct llama_context * ctx, int idx) {
++        const llama_model * model = llama_get_model(ctx);
++        const llama_vocab * vocab = llama_model_get_vocab(model);
++
++        const int n_vocab = llama_vocab_n_tokens(vocab);
++        const int32_t lcols   = llama_get_logits_cols(ctx);
++        const int32_t d_vocab = llama_model_mtp_draft_vocab_size(model);
++        const bool    use_dvm = (d_vocab > 0 && lcols > 0 && lcols <= d_vocab && lcols < n_vocab);
++        const llama_token * d_ids = use_dvm ? llama_model_mtp_draft_vocab_ids(model) : nullptr;
++
++        const auto * logits = llama_get_raw_logits_ith(ctx, idx);
++        GGML_ASSERT(logits != nullptr);
++        if (d_ids) {
++            cur.resize(lcols);
++            for (int32_t i = 0; i < lcols; ++i) {
++                cur[i] = llama_token_data{d_ids[i], logits[i], 0.0f};
++            }
++        } else {
++            cur.resize(n_vocab);
++            for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
++                cur[token_id] = llama_token_data{token_id, logits[token_id], 0.0f};
++            }
++        }
++        cur_p = { cur.data(), cur.size(), -1, false };
++    }
++
++    // Exact lossless top-K speculative greedy grammar search:
++    // Scans raw logits once for the top K candidates, runs grammar only on those K,
++    // and accepts the highest-logit valid token iff strictly above the K-th boundary
++    // (mathematically guaranteed identical to full-vocab grammar + greedy argmax).
++    bool sample_greedy_grammar_topk(struct llama_context * ctx, int idx, llama_token & out_id) {
++        const llama_model * model = llama_get_model(ctx);
++        const llama_vocab * vocab = llama_model_get_vocab(model);
++
++        const int32_t n_vocab = llama_vocab_n_tokens(vocab);
++        const int32_t lcols   = llama_get_logits_cols(ctx);
++        const int32_t d_vocab = llama_model_mtp_draft_vocab_size(model);
++        const bool    use_dvm = (d_vocab > 0 && lcols > 0 && lcols <= d_vocab && lcols < n_vocab);
++        const llama_token * d_ids = use_dvm ? llama_model_mtp_draft_vocab_ids(model) : nullptr;
++        const int32_t n_cols  = use_dvm ? lcols : n_vocab;
++
++        const float * logits = llama_get_raw_logits_ith(ctx, idx);
++        if (!logits || n_cols <= 0) {
++            return false;
++        }
++
++        auto min_heap_cmp = [](const llama_token_data & a, const llama_token_data & b) {
++            return (a.logit > b.logit) || (a.logit == b.logit && a.id < b.id);
++        };
++
++        for (int32_t K : { 128, 1024 }) {
++            if (K >= n_cols) {
++                return false;
++            }
++            std::vector<llama_token_data> top;
++            top.reserve(K);
++            for (int32_t i = 0; i < K; ++i) {
++                top.push_back(llama_token_data{ d_ids ? d_ids[i] : (llama_token) i, logits[i], 0.0f });
++            }
++            std::make_heap(top.begin(), top.end(), min_heap_cmp);
++
++            float min_logit = top[0].logit;
++            for (int32_t i = K; i < n_cols; ++i) {
++                const float v = logits[i];
++                if (v > min_logit) {
++                    std::pop_heap(top.begin(), top.end(), min_heap_cmp);
++                    top.back() = llama_token_data{ d_ids ? d_ids[i] : (llama_token) i, v, 0.0f };
++                    std::push_heap(top.begin(), top.end(), min_heap_cmp);
++                    min_logit = top[0].logit;
++                }
++            }
++
++            const float boundary = min_logit;
++            std::sort(top.begin(), top.end(), [](const llama_token_data & a, const llama_token_data & b) {
++                return (a.logit > b.logit) || (a.logit == b.logit && a.id < b.id);
++            });
++
++            llama_token_data_array top_arr = { top.data(), top.size(), -1, true };
++            llama_sampler_apply(grmr, &top_arr);
++
++            for (size_t j = 0; j < top_arr.size; ++j) {
++                if (top_arr.data[j].logit != -INFINITY) {
++                    if (top_arr.data[j].logit > boundary) {
++                        out_id = top_arr.data[j].id;
++                        cur.resize(1);
++                        cur[0] = llama_token_data{ out_id, top_arr.data[j].logit, 1.0f };
++                        cur_p = { cur.data(), 1, 0, true };
++                        return true;
++                    }
++                    break;
++                }
++            }
++        }
++        return false;
++    }
++
+     common_time_meas tm() {
+         return common_time_meas(t_total_us, params.no_perf);
+     }
+@@ -354,6 +451,7 @@ struct common_sampler * common_sampler_init(
+     }
+ 
+     // logit bias: user biases + model suppress tokens (-INFINITY)
++    bool has_logit_bias = false;
+     {
+         std::vector<llama_logit_bias> merged = params.logit_bias;
+ 
+@@ -364,11 +462,35 @@ struct common_sampler * common_sampler_init(
+         }
+ 
+         if (!merged.empty()) {
++            has_logit_bias = true;
+             samplers.push_back(llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), merged.size(), merged.data()));
+         }
+     }
+ 
+-    if (params.mirostat == 0) {
++    bool pure_greedy_shortcut = false;
++    if (params.mirostat == 0 && params.n_probs == 0 && !has_logit_bias &&
++        params.penalty_repeat == 1.0f && params.penalty_freq == 0.0f && params.penalty_present == 0.0f &&
++        params.dry_multiplier == 0.0f && params.xtc_probability == 0.0f &&
++        params.typ_p >= 1.0f && params.top_n_sigma < 0.0f &&
++        !params.samplers.empty() &&
++        ((params.samplers.back() == COMMON_SAMPLER_TYPE_TEMPERATURE && params.temp == 0.0f && params.dynatemp_range == 0.0f) ||
++         (params.samplers.back() == COMMON_SAMPLER_TYPE_TOP_K && params.top_k == 1))) {
++        bool has_incompatible = false;
++        for (const auto & cnstr : params.samplers) {
++            if (cnstr == COMMON_SAMPLER_TYPE_INFILL || cnstr == COMMON_SAMPLER_TYPE_ADAPTIVE_P) {
++                has_incompatible = true;
++                break;
++            }
++        }
++        if (!has_incompatible) {
++            pure_greedy_shortcut = true;
++            samplers.push_back(llama_sampler_init_greedy());
++        }
++    }
++
++    if (pure_greedy_shortcut) {
++        // single greedy argmax is mathematically identical to no-op filter chain + temp=0 + greedy
++    } else if (params.mirostat == 0) {
+ 
+         bool use_adaptive_p = false; // see below
+ 
+@@ -446,8 +568,8 @@ struct common_sampler * common_sampler_init(
+         llama_sampler_chain_add(chain, smpl);
+     }
+ 
+-    if (grmr && params.backend_sampling) {
+-        LOG_WRN("%s: backend sampling is not compatible with grammar, disabling\n", __func__);
++    if (grmr && params.backend_sampling && params.n_probs > 0) {
++        LOG_WRN("%s: backend sampling with grammar and n_probs > 0 is not supported, disabling\n", __func__);
+ 
+         params.backend_sampling = false;
+     }
+@@ -465,6 +587,7 @@ struct common_sampler * common_sampler_init(
+         /* .grmr    = */ grmr,
+         /* .rbudget = */ rbudget,
+         /* .chain   = */ chain,
++        /* .is_pure_greedy = */ pure_greedy_shortcut,
+         /* .prev    = */ ring_buffer<llama_token>(std::max(32, params.n_prev)),
+         /* .cur     = */ {},
+         /* .cur_p   = */ {},
+@@ -550,6 +673,7 @@ struct common_sampler * common_sampler_clone(common_sampler * gsmpl) {
+         /* .grmr    = */ llama_sampler_clone(gsmpl->grmr),
+         /* .rbudget = */ llama_sampler_clone(gsmpl->rbudget),
+         /* .chain   = */ llama_sampler_clone(gsmpl->chain),
++        /* .is_pure_greedy = */ gsmpl->is_pure_greedy,
+         /* .prev    = */ gsmpl->prev,
+         /* .cur     = */ gsmpl->cur,
+         /* .cur_p   = */ gsmpl->cur_p,
+@@ -645,10 +769,7 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+     auto & chain = gsmpl->chain;
+     auto & cur_p = gsmpl->cur_p; // initialized by set_logits
+ 
+-    gsmpl->set_logits(ctx, idx);
+-
+-    // Check if a backend sampler has already sampled a token in which case we
+-    // return that token id directly.
++    // Check if a backend sampler has already sampled a token BEFORE copying full-vocab logits.
+     {
+         id = llama_get_sampled_token_ith(ctx, idx);
+ 
+@@ -664,27 +785,71 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+                     id = d_ids[id];
+                 }
+             }
+-            LOG_DBG("%s: Backend sampler selected token: '%d'. Will not run any CPU samplers\n", __func__, id);
++            LOG_DBG("%s: Backend sampler selected token: %d. Will not run any CPU samplers\n", __func__, id);
+ 
+-            GGML_ASSERT(!gsmpl->grmr    && "using grammar in combination with backend sampling is not supported");
+-            if (gsmpl->rbudget) {
+-                const llama_token forced = common_reasoning_budget_get_forced_token(gsmpl->rbudget);
++            if (rbudget) {
++                const llama_token forced = common_reasoning_budget_get_forced_token(rbudget);
+                 if (forced != LLAMA_TOKEN_NULL) {
+                     id = forced;
+                 }
+             }
+ 
+-            for (size_t i = 0; i < cur_p.size; ++i) {
+-                if (cur_p.data[i].id == id) {
+-                    cur_p.selected = i;
+-                    break;
++            const bool need_grmr = grammar_should_apply(gsmpl);
++            bool accept_backend = !need_grmr;
++            if (need_grmr && !grammar_first) {
++                llama_token_data       single_token_data       = { id, 1.0f, 0.0f };
++                llama_token_data_array single_token_data_array = { &single_token_data, 1, -1, false };
++                llama_sampler_apply(grmr, &single_token_data_array);
++                accept_backend = (single_token_data_array.data[0].logit != -INFINITY);
++            }
++
++            if (accept_backend) {
++                const float * sampled_probs  = llama_get_sampled_probs_ith (ctx, idx);
++                const float * sampled_logits = llama_get_sampled_logits_ith(ctx, idx);
++                if (sampled_probs || sampled_logits) {
++                    gsmpl->set_logits(ctx, idx);
++                    for (size_t i = 0; i < cur_p.size; ++i) {
++                        if (cur_p.data[i].id == id) {
++                            cur_p.selected = i;
++                            break;
++                        }
++                    }
++                } else {
++                    gsmpl->cur.resize(1);
++                    gsmpl->cur[0] = llama_token_data{ id, 0.0f, 1.0f };
++                    cur_p = { gsmpl->cur.data(), 1, 0, true };
+                 }
++                return id;
+             }
+ 
+-            return id;
++            // Grammar rejected the backend-sampled token (or grammar_first=true):
++            // Run exact lossless fallback via lazy single-row D2H from GPU t_logits.
++            const bool is_pure_greedy =
++                gsmpl->is_pure_greedy &&
++                (!rbudget || common_reasoning_budget_get_forced_token(rbudget) == LLAMA_TOKEN_NULL);
++
++            if (is_pure_greedy) {
++                llama_token topk_id = LLAMA_TOKEN_NULL;
++                if (gsmpl->sample_greedy_grammar_topk(ctx, idx, topk_id)) {
++                    return topk_id;
++                }
++            }
++
++            gsmpl->set_logits_raw(ctx, idx);
++            llama_sampler_apply(rbudget, &cur_p);
++            if (need_grmr) {
++                llama_sampler_apply(grmr, &cur_p);
++            }
++            for (int i = 0; i < llama_sampler_chain_n(chain); ++i) {
++                llama_sampler_apply(llama_sampler_chain_get(chain, i), &cur_p);
++            }
++            GGML_ASSERT(cur_p.selected != -1 && "no selected token during sampling - check your sampling configuration");
++            return cur_p.data[cur_p.selected].id;
+         }
+     }
+ 
++    gsmpl->set_logits(ctx, idx);
++
+     // apply reasoning budget first
+     llama_sampler_apply(rbudget, &cur_p);
+ 
+diff --git a/include/llama.h b/include/llama.h
+index 6780a7911..8705c3472 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1155,6 +1155,9 @@ extern "C" {
+     // Negative indices can be used to access logits in reverse order, -1 is the last logit.
+     // returns NULL for invalid ids.
+     LLAMA_API float * llama_get_logits_ith(struct llama_context * ctx, int32_t i);
++
++    // Always returns raw (pre-sampling) logits for the ith token, lazily fetching from device if backend sampling skipped eager D2H.
++    LLAMA_API float * llama_get_raw_logits_ith(struct llama_context * ctx, int32_t i);
+     LLAMA_API int32_t llama_get_logits_cols(const struct llama_context * ctx);
+     LLAMA_API int32_t llama_model_mtp_draft_vocab_size(const struct llama_model * model);
+     LLAMA_API const llama_token * llama_model_mtp_draft_vocab_ids(const struct llama_model * model);
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 09f965541..ca14c65a6 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1089,9 +1089,33 @@ enum llama_pooling_type llama_context::pooling_type() const {
+     return cparams.pooling_type;
+ }
+ 
++void llama_context::ensure_raw_logits_row(int64_t j) {
++    if (j < 0 || (size_t) j >= raw_logits_fetched.size() || raw_logits_fetched[j]) {
++        return;
++    }
++    if (raw_logits_dev_tensor == nullptr || raw_logits_dev_backend == nullptr || logits.data == nullptr) {
++        return;
++    }
++    const int64_t dev_row = raw_logits_dev_row_map[j];
++    const int64_t lcols   = (last_logits_cols > 0) ? (int64_t) last_logits_cols : (int64_t) model.vocab.n_tokens();
++    const size_t  row_bytes = (size_t) lcols * sizeof(float);
++    ggml_backend_tensor_get(
++            raw_logits_dev_tensor,
++            logits.data + (size_t) j * lcols,
++            (size_t) dev_row * row_bytes,
++            row_bytes);
++    raw_logits_fetched[j] = 1;
++}
++
+ float * llama_context::get_logits() {
+     output_reorder();
+ 
++    if (!raw_logits_fetched.empty()) {
++        for (int64_t j = 0; j < (int64_t) raw_logits_fetched.size(); ++j) {
++            ensure_raw_logits_row(j);
++        }
++    }
++
+     return logits.data;
+ }
+ 
+@@ -1133,6 +1157,7 @@ float * llama_context::get_logits_ith(int32_t i) {
+         }
+ 
+         const int64_t j = output_resolve_row(i);
++        ensure_raw_logits_row(j);
+         const int64_t lcols = (last_logits_cols > 0) ? (int64_t) last_logits_cols : (int64_t) model.vocab.n_tokens();
+         return logits.data + j*lcols;
+     } catch (const std::exception & err) {
+@@ -1721,6 +1746,7 @@ bool llama_context::get_causal_attn() const {
+ }
+ 
+ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
++    clear_raw_logits_dev();
+     if (!sampler && sampling.samplers.count(seq_id) == 0) {
+         return true;
+     }
+@@ -2331,6 +2357,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+         return -1;
+     }
+ 
++    clear_raw_logits_dev();
++    bool raw_logits_copied_eager = false;
++
+     const uint32_t n_tokens_all  = balloc->get_n_tokens();
+     const uint32_t n_outputs_all = balloc->get_n_outputs();
+ 
+@@ -2556,19 +2585,26 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+         auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
+ 
+         // extract logits
+-        if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
++        if (logits.data && t_logits && n_outputs > 0) {
++            const bool single_ubatch_outputs = (n_outputs_prev == 0 && n_outputs == n_outputs_all);
++            const bool need_raw = needs_raw_logits(ubatch, sampling.samplers);
+             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(get_active_sched(), t_logits);
+             GGML_ASSERT(backend_res != nullptr);
+             GGML_ASSERT(logits.data != nullptr);
+ 
+             const int64_t logits_cols = t_logits->ne[0];
+             last_logits_cols = (int32_t) logits_cols;
+-            float * logits_out = logits.data + n_outputs_prev*logits_cols;
+ 
+-            if (n_outputs) {
++            if (need_raw || !single_ubatch_outputs) {
++                float * logits_out = logits.data + n_outputs_prev*logits_cols;
+                 GGML_ASSERT( n_outputs_prev + n_outputs <= n_outputs_all);
+                 GGML_ASSERT((n_outputs_prev + n_outputs)*logits_cols <= (int64_t) logits.size);
+                 ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*logits_cols*sizeof(float));
++                raw_logits_copied_eager = true;
++            } else {
++                // Defer raw logits D2H: t_logits stays resident on device until next decode() for rare grammar-rejection fallback
++                raw_logits_dev_tensor  = t_logits;
++                raw_logits_dev_backend = backend_res;
+             }
+         }
+ 
+@@ -2706,6 +2742,16 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+     // set to total number of outputs in the batch, for use in llama_get_logits_ith
+     n_outputs = n_outputs_all;
+ 
++    if (n_outputs > 0 && raw_logits_dev_tensor != nullptr && !raw_logits_copied_eager) {
++        raw_logits_dev_row_map.resize(n_outputs);
++        for (uint32_t k = 0; k < n_outputs; ++k) {
++            raw_logits_dev_row_map[k] = k;
++        }
++        raw_logits_fetched.assign(n_outputs, 0);
++    } else {
++        clear_raw_logits_dev();
++    }
++
+     // set output mappings
+     if (n_outputs > 0) {
+         bool sorted_output = true;
+@@ -2764,6 +2810,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+ //
+ 
+ uint32_t llama_context::output_reserve(int32_t n_outputs) {
++    clear_raw_logits_dev();
+     const auto & hparams = model.hparams;
+     const auto & vocab   = model.vocab;
+ 
+@@ -2970,12 +3017,16 @@ void llama_context::output_reorder() {
+         const uint64_t i0 = output_swaps[s].i0;
+         const uint64_t i1 = output_swaps[s].i1;
+ 
+-        if (logits.size > 0) {
++        if (logits.size > 0 && (raw_logits_fetched.empty() || raw_logits_fetched[i0] || raw_logits_fetched[i1])) {
+             const uint64_t lcols = (last_logits_cols > 0) ? (uint64_t) last_logits_cols : n_vocab;
+             for (uint64_t k = 0; k < lcols; k++) {
+                 std::swap(logits.data[i0*lcols + k], logits.data[i1*lcols + k]);
+             }
+         }
++        if (!raw_logits_dev_row_map.empty()) {
++            std::swap(raw_logits_dev_row_map[i0], raw_logits_dev_row_map[i1]);
++            std::swap(raw_logits_fetched[i0],     raw_logits_fetched[i1]);
++        }
+ 
+         if (embd.size > 0) {
+             for (uint64_t k = 0; k < n_embd_out; k++) {
+@@ -4860,6 +4911,12 @@ float * llama_get_logits_ith(llama_context * ctx, int32_t i) {
+     return res;
+ }
+ 
++float * llama_get_raw_logits_ith(llama_context * ctx, int32_t i) {
++    ctx->synchronize();
++
++    return ctx->get_logits_ith(i);
++}
++
+ float * llama_get_embeddings(llama_context * ctx) {
+     ctx->synchronize();
+ 
+diff --git a/src/llama-context.h b/src/llama-context.h
+index c8f013eed..1f685d3f3 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -409,6 +409,20 @@ private:
+     uint32_t n_outputs = 0; // number of actually-used outputs in the current ubatch or last logical batch
+     int32_t  last_logits_cols = 0; // column count of the most recent t_logits tensor (supports pruned MTP draft head)
+ 
++    // Lazy on-device raw logits fallback for backend sampling + grammar rejection
++    ggml_tensor *        raw_logits_dev_tensor  = nullptr;
++    ggml_backend_t       raw_logits_dev_backend = nullptr;
++    std::vector<int64_t> raw_logits_dev_row_map;
++    std::vector<uint8_t> raw_logits_fetched;
++
++    void clear_raw_logits_dev() {
++        raw_logits_dev_tensor  = nullptr;
++        raw_logits_dev_backend = nullptr;
++        raw_logits_dev_row_map.clear();
++        raw_logits_fetched.clear();
++    }
++    void ensure_raw_logits_row(int64_t j);
++
+     std::vector<int32_t> output_ids; // map batch token positions to ids of the logits and embd buffers
+ 
+     struct swap_info {
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+index d8cd441a5..ed789f9b3 100644
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -1093,7 +1093,10 @@ static void llama_sampler_greedy_backend_apply(
+         ggml_set_name(curl, "greedy_sampled_token");
+     }
+ 
+-    data->sampled = curl;
++    data->logits     = nullptr;
++    data->probs      = nullptr;
++    data->candidates = nullptr;
++    data->sampled    = curl;
+ }
+ 
+ static struct llama_sampler_i llama_sampler_greedy_i = {
+-- 
+2.43.0
+
