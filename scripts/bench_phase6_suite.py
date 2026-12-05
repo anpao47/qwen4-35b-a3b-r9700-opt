@@ -378,10 +378,10 @@ def main() -> int:
             ]
             def run_slot(spec: Tuple[str, str, int]) -> Dict[str, Any]:
                 sid, code, sidx = spec
-                needle = f"The backup recovery token for vault {sidx} is {code}."
+                needle = f"The calibration checksum ID for sensor bay {sidx} is {code}."
                 hay = make_haystack(32000, needle, needle_pos_frac=0.48, seed_idx=sidx)
                 prompt = (
-                    f"{hay}\n\nQuestion: Quote the exact backup recovery token for vault {sidx} from the CRITICAL AUDIT RECORD, "
+                    f"{hay}\n\nQuestion: Quote the exact calibration checksum ID for sensor bay {sidx} from the CRITICAL AUDIT RECORD, "
                     "and summarize in 3 sentences how parity stripes protect against silent corruption."
                 )
                 r = stream_chat(

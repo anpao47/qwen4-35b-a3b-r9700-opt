@@ -1,0 +1,330 @@
+From b40d6b3316fa959371d25793a781eaeb9d21c47c Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 18:59:49 -0500
+Subject: [PATCH 25/25] qwen4-opt7c2: hardware DP4A Q8_0_HC_PRE_GATED (vec4 B,
+ 4x stream reuse) and coalesced vec4 DSV4_HC_POST
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  | 18 ++++++
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |  1 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 53 +++++++++++++++---
+ .../vulkan-shaders/dsv4_hc_post_v4.comp       | 52 ++++++++++++++++++
+ .../vulkan-shaders/q8_0_hc_pre_gated.comp     | 55 ++++++++++---------
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |  3 +-
+ 6 files changed, 148 insertions(+), 34 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/dsv4_hc_post_v4.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 61535ad22..d54d6eb49 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -975,6 +975,24 @@ struct vk_op_gated_delta_net_push_constants {
+     uint32_t state_dst_s3;     // fused direct state store: stride per seq in floats (0 = disabled)
+ };
+ 
++struct vk_op_dsv4_hc_post_v4_push_constants {
++    uint32_t n_embd_v4;
++    uint32_t nbx1_v4;
++    uint32_t nbr1_v4;
++    uint32_t nbr2_v4;
++    uint32_t nbp0;
++    uint32_t nbp1;
++    uint32_t nbd1_v4;
++    uint32_t nbd2_v4;
++    uint32_t x_off_v4;
++    uint32_t r_off_v4;
++    uint32_t p_off;
++    uint32_t d_off_v4;
++    uint32_t gate;
++    float    gate_scale_in;
++    float    gate_scale_out;
++};
++
+ struct vk_op_rms_norm_vec4_push_constants {
+     uint32_t n_rows;
+     uint32_t ne01;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 58f1583a7..39b553fd4 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1030,6 +1030,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_dsv4_hc_pre_gated_f32;
+     vk_pipeline pipeline_dsv4_hc_post_f32;
+     vk_pipeline pipeline_dsv4_hc_post_nocomb_f32;
++    vk_pipeline pipeline_dsv4_hc_post_v4_f32;
+     vk_pipeline pipeline_inkling2_situ_f32;
+     vk_pipeline pipeline_inkling2_l2_clip_f32;
+     vk_pipeline pipeline_inkling2_depth_mix_f32;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 5f738b222..7d9649583 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4332,6 +4332,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_pre_f32,        "dsv4_hc_pre_f32",        dsv4_hc_pre_f32_len,  dsv4_hc_pre_f32_data,  "main", 3, sizeof(vk_op_dsv4_hc_pre_push_constants),  {256, 1, 1}, { 256, 0 }, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_pre_gated_f32,  "dsv4_hc_pre_gated_f32",  dsv4_hc_pre_f32_len,  dsv4_hc_pre_f32_data,  "main", 3, sizeof(vk_op_dsv4_hc_pre_push_constants),  {256, 1, 1}, { 256, 1 }, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_post_f32,       "dsv4_hc_post_f32",       dsv4_hc_post_f32_len, dsv4_hc_post_f32_data, "main", 5, sizeof(vk_op_dsv4_hc_post_push_constants), {256, 1, 1}, { 256, 1 }, 1);
++    ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_post_v4_f32, "dsv4_hc_post_v4_f32", dsv4_hc_post_v4_f32_len, dsv4_hc_post_v4_f32_data, "main", 4, sizeof(vk_op_dsv4_hc_post_v4_push_constants), {1, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_post_nocomb_f32,"dsv4_hc_post_nocomb_f32",dsv4_hc_post_f32_len, dsv4_hc_post_f32_data, "main", 5, sizeof(vk_op_dsv4_hc_post_push_constants), {256, 1, 1}, { 256, 0 }, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_inkling2_situ_f32,           "inkling2_situ_f32",           inkling2_situ_f32_len,           inkling2_situ_f32_data,           "main", 3, sizeof(vk_op_inkling2_situ_push_constants),           {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_inkling2_l2_clip_f32,        "inkling2_l2_clip_f32",        inkling2_l2_clip_f32_len,        inkling2_l2_clip_f32_data,        "main", 4, sizeof(vk_op_inkling2_l2_clip_push_constants),        {1, 1, 1},   {}, 1);
+@@ -4346,11 +4347,6 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     if (device->subgroup_arithmetic && device->subgroup_require_full_support &&
+         ((device->subgroup_size_control && device->subgroup_min_size <= 32 && device->subgroup_max_size >= 32) || device->subgroup_size == 32)) {
+         for (uint32_t c = 0; c < 4; ++c) {
+-            ggml_vk_create_pipeline(device, device->pipeline_q8_0_hc_pre_gated_f32[c],
+-                ("q8_0_hc_pre_gated_f32_n" + std::to_string(c + 1)).c_str(),
+-                q8_0_hc_pre_gated_f32_len, q8_0_hc_pre_gated_f32_data,
+-                "main", 4, sizeof(vk_op_q8_0_hc_pre_gated_push_constants),
+-                {4, 1, 1}, {c + 1}, 1, true, true, 32);
+             if (device->subgroup_shuffle) {
+                 ggml_vk_create_pipeline(device, device->pipeline_router_topk_moe_f32[c],
+                     ("router_topk_moe_f32_n" + std::to_string(c + 1)).c_str(),
+@@ -4360,6 +4356,11 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+             }
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+             if (device->integer_dot_signed && device->subgroup_shuffle) {
++                ggml_vk_create_pipeline(device, device->pipeline_q8_0_hc_pre_gated_f32[c],
++                    ("q8_0_hc_pre_gated_f32_n" + std::to_string(c + 1)).c_str(),
++                    q8_0_hc_pre_gated_f32_len, q8_0_hc_pre_gated_f32_data,
++                    "main", 4, sizeof(vk_op_q8_0_hc_pre_gated_push_constants),
++                    {4, 1, 1}, {c + 1}, 1, true, true, 32);
+                 ggml_vk_create_pipeline(device, device->pipeline_q8_0_hc_down_silu_f32[c],
+                     ("q8_0_hc_down_silu_f32_n" + std::to_string(c + 1)).c_str(),
+                     q8_0_hc_down_silu_f32_len, q8_0_hc_down_silu_f32_data,
+@@ -8708,6 +8709,44 @@ void ggml_vk_dsv4_hc_pre(ggml_backend_vk_context * ctx, vk_context& subctx, cons
+ void ggml_vk_dsv4_hc_post(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * x, const ggml_tensor * residual, const ggml_tensor * post, const ggml_tensor * comb, ggml_tensor * dst, const ggml_tensor * gate_scale_in) {
+     VK_LOG_DEBUG("ggml_vk_dsv4_hc_post(" << x << ", " << residual << ", " << post << ", " << comb << ", " << dst << ")");
+ 
++    const ggml_tensor * p_src_v4 = gate_scale_in ? gate_scale_in->src[0] : post;
++    if (!comb && ctx->device->pipeline_dsv4_hc_post_v4_f32 &&
++        x->type == GGML_TYPE_F32 && residual->type == GGML_TYPE_F32 && p_src_v4->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
++        (x->ne[0] % 4) == 0 && x->ne[0] >= 4 && x->nb[0] == sizeof(float) && (x->nb[1] % 16) == 0 &&
++        residual->nb[0] == sizeof(float) && (residual->nb[1] % 16) == 0 && (residual->nb[2] % 16) == 0 &&
++        dst->nb[0] == sizeof(float) && (dst->nb[1] % 16) == 0 && (dst->nb[2] % 16) == 0 &&
++        (get_misalign_bytes(ctx, x) % 16) == 0 && (get_misalign_bytes(ctx, residual) % 16) == 0 &&
++        (get_misalign_bytes(ctx, p_src_v4) % sizeof(float)) == 0 && (get_misalign_bytes(ctx, dst) % 16) == 0) {
++        vk_pipeline pipeline = ctx->device->pipeline_dsv4_hc_post_v4_f32;
++        ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++        const uint32_t n_embd_v4 = (uint32_t)(x->ne[0] / 4);
++        const uint32_t n_tokens  = (uint32_t)x->ne[1];
++        const vk_op_dsv4_hc_post_v4_push_constants pc = {
++            n_embd_v4,
++            (uint32_t)(x->nb[1] / 16u),
++            (uint32_t)(residual->nb[1] / 16u),
++            (uint32_t)(residual->nb[2] / 16u),
++            ggml_vk_nb_elem(p_src_v4, 0),
++            ggml_vk_nb_elem(p_src_v4, 1),
++            (uint32_t)(dst->nb[1] / 16u),
++            (uint32_t)(dst->nb[2] / 16u),
++            (uint32_t)(get_misalign_bytes(ctx, x) / 16u),
++            (uint32_t)(get_misalign_bytes(ctx, residual) / 16u),
++            (uint32_t)(get_misalign_bytes(ctx, p_src_v4) / sizeof(float)),
++            (uint32_t)(get_misalign_bytes(ctx, dst) / 16u),
++            gate_scale_in ? 1u : 0u,
++            (gate_scale_in && gate_scale_in->op == GGML_OP_SCALE) ? ggml_get_op_params_f32(gate_scale_in, 0) : 1.0f,
++            gate_scale_in ? ggml_get_op_params_f32(post, 0) : 1.0f,
++        };
++        ggml_vk_dispatch_pipeline(ctx, subctx, pipeline,
++            { ggml_vk_tensor_subbuffer(ctx, x, true),
++              ggml_vk_tensor_subbuffer(ctx, residual, true),
++              ggml_vk_tensor_subbuffer(ctx, p_src_v4, true),
++              ggml_vk_tensor_subbuffer(ctx, dst, true) },
++            pc, { (n_embd_v4 + 127u) / 128u, n_tokens, 1u });
++        return;
++    }
++
+     vk_pipeline pipeline = comb ? ctx->device->pipeline_dsv4_hc_post_f32 : ctx->device->pipeline_dsv4_hc_post_nocomb_f32;
+     GGML_ASSERT(pipeline != nullptr);
+ 
+@@ -13995,7 +14034,7 @@ static bool ggml_vk_parse_q8_0_hc_pre_gated(const ggml_backend_vk_context * ctx,
+     if (!ctx->device->pipeline_q8_0_hc_pre_gated_f32[b->ne[1] - 1]) {
+         return false;
+     }
+-    if (!ggml_is_contiguous(a) || b->nb[0] != sizeof(float) || (b->nb[1] % sizeof(float)) != 0) {
++    if (!ggml_is_contiguous(a) || b->nb[0] != sizeof(float) || (b->nb[1] % (4 * sizeof(float))) != 0) {
+         return false;
+     }
+     if (ggml_node_get_use_count(cgraph, i) != 1) {
+@@ -14051,7 +14090,7 @@ static bool ggml_vk_parse_q8_0_hc_pre_gated(const ggml_backend_vk_context * ctx,
+     if (check_alloc) {
+         if (!a->buffer || !b->buffer || !x->buffer || !hc->buffer) return false;
+         if (get_misalign_bytes(ctx, a) != 0) return false;
+-        if ((get_misalign_bytes(ctx, b) % sizeof(float)) != 0 ||
++        if ((get_misalign_bytes(ctx, b) % (4 * sizeof(float))) != 0 ||
+             (get_misalign_bytes(ctx, x) % sizeof(float)) != 0 ||
+             (get_misalign_bytes(ctx, hc) % sizeof(float)) != 0) {
+             return false;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/dsv4_hc_post_v4.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dsv4_hc_post_v4.comp
+new file mode 100644
+index 000000000..593ea1c96
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dsv4_hc_post_v4.comp
+@@ -0,0 +1,52 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++
++// Coalesced vec4 fast path for DSV4_HC_POST (HAS_COMB == 0, contiguous dim 0, n_embd % 4 == 0).
++layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
++
++layout(push_constant) uniform parameter {
++    uint n_embd_v4;
++    uint nbx1_v4;
++    uint nbr1_v4;
++    uint nbr2_v4;
++    uint nbp0;
++    uint nbp1;
++    uint nbd1_v4;
++    uint nbd2_v4;
++    uint x_off_v4;
++    uint r_off_v4;
++    uint p_off;
++    uint d_off_v4;
++    uint gate;
++    float gate_scale_in;
++    float gate_scale_out;
++} p;
++
++layout(binding = 0, std430) readonly  buffer X { vec4  data_x[]; };
++layout(binding = 1, std430) readonly  buffer R { vec4  data_r[]; };
++layout(binding = 2, std430) readonly  buffer P { float data_p[]; };
++layout(binding = 3, std430) writeonly buffer D { vec4  data_d[]; };
++
++shared float post_s[4];
++
++void main() {
++    const uint tid = gl_LocalInvocationID.x;
++    const uint it  = gl_WorkGroupID.y;
++    if (tid < 4u) {
++        const float pv = data_p[p.p_off + tid * p.nbp0 + it * p.nbp1];
++        post_s[tid] = (p.gate != 0u) ? (1.0f / (1.0f + exp(-(pv * p.gate_scale_in)))) * p.gate_scale_out : pv;
++    }
++    barrier();
++
++    const uint i_v4 = gl_WorkGroupID.x * 128u + tid;
++    if (i_v4 >= p.n_embd_v4) {
++        return;
++    }
++    const vec4 xv = data_x[p.x_off_v4 + it * p.nbx1_v4 + i_v4];
++    const uint rb = p.r_off_v4 + it * p.nbr2_v4 + i_v4;
++    const uint db = p.d_off_v4 + it * p.nbd2_v4 + i_v4;
++    [[unroll]] for (uint idst = 0u; idst < 4u; ++idst) {
++        data_d[db + idst * p.nbd1_v4] = fma(xv, vec4(post_s[idst]), data_r[rb + idst * p.nbr1_v4]);
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp
+index 9adda1eeb..40531dece 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated.comp
+@@ -3,18 +3,22 @@
+ #extension GL_EXT_control_flow_attributes : require
+ #extension GL_EXT_shader_16bit_storage : require
+ #extension GL_EXT_shader_explicit_arithmetic_types : require
++#extension GL_EXT_integer_dot_product : require
+ #extension GL_KHR_shader_subgroup_basic : require
+ #extension GL_KHR_shader_subgroup_arithmetic : require
++#extension GL_KHR_shader_subgroup_shuffle : require
+ 
+ #include "types.glsl"
+ 
+ layout(constant_id = 0) const uint NUM_COLS = 1;
+ 
+-// 4 Wave32 subgroups per workgroup -> 4 channels i0 per workgroup; each Wave32 covers k=256 (8 Q8_0 blocks x 4 lanes/block)
++// 4 Wave32 subgroups per workgroup -> 4 channels i0 per workgroup;
++// each Wave32 covers k=256 (8 Q8_0 blocks x 4 lanes/block) with vec4 B loads,
++// 4-lane in-register Q8_1 quantization reused across all 4 HC streams, and DP4A (dotPacked4x8EXT).
+ layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+ 
+ layout(binding = 0, std430) readonly  buffer A { block_q8_0_packed16 data_a[]; };
+-layout(binding = 1, std430) readonly  buffer B { float data_b[]; };
++layout(binding = 1, std430) readonly  buffer B { vec4 data_b[]; };
+ layout(binding = 2, std430) readonly  buffer X { float data_x[]; };
+ layout(binding = 3, std430) writeonly buffer D { float data_d[]; };
+ 
+@@ -41,17 +45,27 @@ void main() {
+         return;
+     }
+ 
+-    const uint blk    = lane >> 2u;       // 0..7
+-    const uint sub    = lane & 3u;        // 0..3
+-    const uint k_base = blk * 32u + sub * 8u;
+-    const uint q_idx  = sub * 4u;
++    const uint blk       = lane >> 2u;       // 0..7
++    const uint sub       = lane & 3u;        // 0..3
++    const uint k_base_v4 = blk * 8u + sub * 2u;
++    const uint q_idx     = sub * 4u;
++    const uint b_off_v4  = p.b_off >> 2u;
++    const uint nbb1_v4   = p.nbb1 >> 2u;
+ 
+-    vec4 b0[NUM_COLS];
+-    vec4 b1[NUM_COLS];
++    int32_t bq[NUM_COLS][2];
++    float   db[NUM_COLS];
+     [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+-        const uint bb = p.b_off + c * p.nbb1 + k_base;
+-        b0[c] = vec4(data_b[bb + 0u], data_b[bb + 1u], data_b[bb + 2u], data_b[bb + 3u]);
+-        b1[c] = vec4(data_b[bb + 4u], data_b[bb + 5u], data_b[bb + 6u], data_b[bb + 7u]);
++        const uint bb = b_off_v4 + c * nbb1_v4 + k_base_v4;
++        const vec4 x0 = data_b[bb];
++        const vec4 x1 = data_b[bb + 1u];
++        const vec4 ax = max(abs(x0), abs(x1));
++        float amax = max(max(ax.x, ax.y), max(ax.z, ax.w));
++        amax = max(amax, subgroupShuffleXor(amax, 1u));
++        amax = max(amax, subgroupShuffleXor(amax, 2u));
++        db[c] = amax * (1.0f / 127.0f);
++        const float inv_amax = amax > 0.0f ? (1.0f / amax) : 0.0f;
++        bq[c][0] = int32_t(packSnorm4x8(x0 * inv_amax));
++        bq[c][1] = int32_t(packSnorm4x8(x1 * inv_amax));
+     }
+ 
+     float mixed[NUM_COLS];
+@@ -63,23 +77,12 @@ void main() {
+         const uint row  = ih * p.n_embd + i0;
+         const uint bidx = row * 8u + blk;
+         const float da  = float(data_a[bidx].d);
+-        const int q0 = int(data_a[bidx].qs[q_idx + 0u]);
+-        const int q1 = int(data_a[bidx].qs[q_idx + 1u]);
+-        const int q2 = int(data_a[bidx].qs[q_idx + 2u]);
+-        const int q3 = int(data_a[bidx].qs[q_idx + 3u]);
+-
+-        const vec4 a0 = vec4(
+-            float(bitfieldExtract(q0, 0, 8)), float(bitfieldExtract(q0, 8, 8)),
+-            float(bitfieldExtract(q1, 0, 8)), float(bitfieldExtract(q1, 8, 8))
+-        );
+-        const vec4 a1 = vec4(
+-            float(bitfieldExtract(q2, 0, 8)), float(bitfieldExtract(q2, 8, 8)),
+-            float(bitfieldExtract(q3, 0, 8)), float(bitfieldExtract(q3, 8, 8))
+-        );
++        const int32_t a0 = pack32(i16vec2(data_a[bidx].qs[q_idx     ], data_a[bidx].qs[q_idx + 1u]));
++        const int32_t a1 = pack32(i16vec2(data_a[bidx].qs[q_idx + 2u], data_a[bidx].qs[q_idx + 3u]));
+ 
+         [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+-            const float partial = da * (dot(a0, b0[c]) + dot(a1, b1[c]));
+-            const float g = subgroupAdd(partial);
++            const int32_t qsum = dotPacked4x8EXT(a0, bq[c][0]) + dotPacked4x8EXT(a1, bq[c][1]);
++            const float g = subgroupAdd((da * db[c]) * float(qsum));
+             if (lane == 0u) {
+                 const float xv = data_x[p.x_off + i0 * p.nbx0 + ih * p.nbx1 + c * p.nbx2];
+                 mixed[c] = fma(xv, 1.0f / (1.0f + exp(-g)), mixed[c]);
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 8f1346ea1..3c7309342 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1137,12 +1137,13 @@ void process_shaders() {
+     string_to_spv("mul_mat_vec_bf16_v4",         "mul_mat_vec_bf16_v4.comp", {});
+     string_to_spv("gdn_replay_gather3_f32",      "gdn_replay_gather3.comp", {});
+     string_to_spv("gdn_conv_replay_silu_f32",    "gdn_conv_replay_silu.comp", {});
+-    string_to_spv("q8_0_hc_pre_gated_f32",       "q8_0_hc_pre_gated.comp", {});
+     string_to_spv("router_topk_moe_f32",         "router_topk_moe.comp", {});
+     string_to_spv("dot_sigmoid_mul_add_f32",     "dot_sigmoid_mul_add.comp", {});
+     string_to_spv("rms_norm_vec4_128_f32",       "rms_norm_vec4_128.comp", {});
+     string_to_spv("rms_norm_vec4_2048_f32",      "rms_norm_vec4_2048.comp", {});
++    string_to_spv("dsv4_hc_post_v4_f32",         "dsv4_hc_post_v4.comp", {});
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
++    string_to_spv("q8_0_hc_pre_gated_f32",       "q8_0_hc_pre_gated.comp", {});
+     string_to_spv("q8_0_hc_down_silu_f32",       "q8_0_hc_down_silu.comp", {});
+     string_to_spv("q8_0_gate_up_silu_f32",       "q8_0_gate_up_silu.comp", {});
+ #endif
+-- 
+2.43.0
+

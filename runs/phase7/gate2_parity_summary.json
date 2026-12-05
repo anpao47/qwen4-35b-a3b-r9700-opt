@@ -1,0 +1,9 @@
+{
+  "gate": "gate2_vulkan1_parity",
+  "build": "qwen4-opt7-rc1",
+  "commit": "b40d6b331",
+  "backend": "Vulkan1 (AMD Radeon AI PRO R9700, gfx1201)",
+  "tests_passed": 25721,
+  "tests_total": 25721,
+  "passed": true
+}

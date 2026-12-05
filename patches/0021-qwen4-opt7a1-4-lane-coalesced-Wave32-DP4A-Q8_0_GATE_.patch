@@ -1,0 +1,365 @@
+From d29d84ad0287ed6a7570c2b01698547e92a604bc Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 18:06:53 -0500
+Subject: [PATCH 21/25] qwen4-opt7a1: 4-lane coalesced Wave32 DP4A
+ Q8_0_GATE_UP_SILU fusion (-80 dispatches, -491 us/step)
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |   9 ++
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   2 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 128 ++++++++++++++++++
+ .../vulkan-shaders/q8_0_gate_up_silu.comp     | 105 ++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   1 +
+ 5 files changed, 245 insertions(+)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/q8_0_gate_up_silu.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 4197cb71d..20696a54e 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -975,6 +975,15 @@ struct vk_op_gated_delta_net_push_constants {
+     uint32_t state_dst_s3;     // fused direct state store: stride per seq in floats (0 = disabled)
+ };
+ 
++struct vk_op_q8_0_gate_up_silu_push_constants {
++    uint32_t m;
++    uint32_t n_blocks;
++    uint32_t nbb1;
++    uint32_t nbd1;
++    uint32_t b_off;
++    uint32_t d_off;
++};
++
+ struct vk_op_q8_0_hc_down_silu_push_constants {
+     uint32_t m;
+     uint32_t n_lo;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 4bb67774d..dd9620cf2 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1052,6 +1052,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_gdn_conv_replay_silu_f32;
+     vk_pipeline pipeline_q8_0_hc_pre_gated_f32[4];
+     vk_pipeline pipeline_q8_0_hc_down_silu_f32[4];
++    vk_pipeline pipeline_q8_0_gate_up_silu_f32[4];
+     vk_pipeline pipeline_gdn_store_pend4_f32;
+     vk_pipeline pipeline_sigmoid_mul_add_f32;
+     vk_pipeline pipeline_add_softplus_mul_f32;
+@@ -1454,6 +1455,7 @@ struct ggml_backend_vk_context {
+     bool fused_hc_post_gate {};
+     bool fused_q8_0_hc_pre_gated {};
+     bool fused_q8_0_hc_down_silu {};
++    bool fused_q8_0_gate_up_silu {};
+     bool fused_get_rows_lightning_indexer {};
+     bool fused_scale_silu {};
+     bool fused_sigmoid_mul_add {};
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 08b8eb2b1..2a7ec05ec 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4352,6 +4352,11 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+                     q8_0_hc_down_silu_f32_len, q8_0_hc_down_silu_f32_data,
+                     "main", 4, sizeof(vk_op_q8_0_hc_down_silu_push_constants),
+                     {1, 1, 1}, {c + 1}, 1, true, true, 32);
++                ggml_vk_create_pipeline(device, device->pipeline_q8_0_gate_up_silu_f32[c],
++                    ("q8_0_gate_up_silu_f32_n" + std::to_string(c + 1)).c_str(),
++                    q8_0_gate_up_silu_f32_len, q8_0_gate_up_silu_f32_data,
++                    "main", 4, sizeof(vk_op_q8_0_gate_up_silu_push_constants),
++                    {1, 1, 1}, {c + 1}, 1, true, true, 32);
+             }
+ #endif
+         }
+@@ -13534,6 +13539,115 @@ static bool ggml_vk_tensor_aligned_for_fusion(const ggml_backend_vk_context * ct
+ 
+ 
+ 
++
++struct vk_q8_0_gate_up_silu_info {
++    const ggml_tensor * a_gate;
++    const ggml_tensor * a_up;
++    const ggml_tensor * b;
++    const ggml_tensor * dst;
++    uint32_t m;
++    uint32_t n_blocks;
++    uint32_t n_tokens;
++    int      n_extra;
++};
++
++static bool ggml_vk_parse_q8_0_gate_up_silu(const ggml_backend_vk_context * ctx, const ggml_cgraph * cgraph, int i, bool check_alloc, vk_q8_0_gate_up_silu_info & info) {
++    static const bool disabled = std::getenv("GGML_VK_DISABLE_Q8_0_GATE_UP_SILU") != nullptr;
++    if (disabled || ctx->device->disable_fusion || i + 2 >= cgraph->n_nodes) {
++        return false;
++    }
++    const ggml_tensor * n0  = cgraph->nodes[i];
++    const ggml_tensor * n1  = cgraph->nodes[i + 1];
++    const ggml_tensor * glu = cgraph->nodes[i + 2];
++    if (n0->op != GGML_OP_MUL_MAT || n1->op != GGML_OP_MUL_MAT || glu->op != GGML_OP_GLU) {
++        return false;
++    }
++    if (ggml_get_glu_op(glu) != GGML_GLU_OP_SWIGLU || !glu->src[0] || !glu->src[1]) {
++        return false;
++    }
++    if (!((glu->src[0] == n0 && glu->src[1] == n1) || (glu->src[0] == n1 && glu->src[1] == n0))) {
++        return false;
++    }
++    static const ggml_op ops[3] = { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_GLU };
++    const int out_idx = i + 2;
++    if (!ggml_can_fuse_subgraph(cgraph, i, 3, ops, &out_idx, 1)) {
++        return false;
++    }
++    const bool swapped = (bool) glu->op_params[1];
++    const ggml_tensor * mm_gate = swapped ? glu->src[1] : glu->src[0];
++    const ggml_tensor * mm_up   = swapped ? glu->src[0] : glu->src[1];
++    if (!mm_gate->src[0] || !mm_gate->src[1] || !mm_up->src[0] || !mm_up->src[1]) {
++        return false;
++    }
++    if (mm_gate->src[1] != mm_up->src[1]) {
++        return false;
++    }
++    const ggml_tensor * ag = mm_gate->src[0];
++    const ggml_tensor * au = mm_up->src[0];
++    const ggml_tensor * b  = mm_gate->src[1];
++    if (ag->type != GGML_TYPE_Q8_0 || au->type != GGML_TYPE_Q8_0 || b->type != GGML_TYPE_F32 || glu->type != GGML_TYPE_F32) {
++        return false;
++    }
++    const int64_t k = ag->ne[0];
++    const int64_t m = ag->ne[1];
++    const int64_t nt = b->ne[1];
++    if ((k % 32) != 0 || k < 32 || m < 1 || m > 262140 || au->ne[0] != k || au->ne[1] != m) {
++        return false;
++    }
++    if (ag->ne[2] != 1 || ag->ne[3] != 1 || au->ne[2] != 1 || au->ne[3] != 1 ||
++        b->ne[0] != k || nt < 1 || nt > 4 || b->ne[2] != 1 || b->ne[3] != 1 ||
++        glu->ne[0] != m || glu->ne[1] != nt || glu->ne[2] != 1 || glu->ne[3] != 1) {
++        return false;
++    }
++    if (!ctx->device->pipeline_q8_0_gate_up_silu_f32[nt - 1]) {
++        return false;
++    }
++    if (!ggml_is_contiguous(ag) || !ggml_is_contiguous(au) || !ggml_is_contiguous(glu) ||
++        b->nb[0] != sizeof(float) || (b->nb[1] % 16) != 0) {
++        return false;
++    }
++    if (check_alloc) {
++        if (get_misalign_bytes(ctx, ag) != 0 || get_misalign_bytes(ctx, au) != 0 ||
++            (get_misalign_bytes(ctx, b) % 16) != 0 || (get_misalign_bytes(ctx, glu) % sizeof(float)) != 0) {
++            return false;
++        }
++    }
++    info.a_gate   = ag;
++    info.a_up     = au;
++    info.b        = b;
++    info.dst      = glu;
++    info.m        = (uint32_t) m;
++    info.n_blocks = (uint32_t) (k / 32);
++    info.n_tokens = (uint32_t) nt;
++    info.n_extra  = 2;
++    return true;
++}
++
++static void ggml_vk_q8_0_gate_up_silu(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_cgraph * cgraph, int node_idx) {
++    vk_q8_0_gate_up_silu_info info {};
++    const bool ok = ggml_vk_parse_q8_0_gate_up_silu(ctx, cgraph, node_idx, true, info);
++    GGML_ASSERT(ok);
++
++    vk_pipeline pipeline = ctx->device->pipeline_q8_0_gate_up_silu_f32[info.n_tokens - 1];
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    vk_subbuffer ag_buf = ggml_vk_tensor_subbuffer(ctx, info.a_gate, true);
++    vk_subbuffer au_buf = ggml_vk_tensor_subbuffer(ctx, info.a_up, true);
++    vk_subbuffer b_buf  = ggml_vk_tensor_subbuffer(ctx, info.b, true);
++    vk_subbuffer d_buf  = ggml_vk_tensor_subbuffer(ctx, info.dst, true);
++
++    const vk_op_q8_0_gate_up_silu_push_constants pc = {
++        info.m,
++        info.n_blocks,
++        (uint32_t)(info.b->nb[1] / sizeof(float)),
++        (uint32_t)(info.dst->nb[1] / sizeof(float)),
++        (uint32_t)(get_misalign_bytes(ctx, info.b) / sizeof(float)),
++        (uint32_t)(get_misalign_bytes(ctx, info.dst) / sizeof(float)),
++    };
++
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { ag_buf, au_buf, b_buf, d_buf }, pc, { (info.m + 3u) / 4u, 1u, 1u });
++}
++
+ struct vk_q8_0_hc_down_silu_info {
+     const ggml_tensor * a;
+     const ggml_tensor * b;
+@@ -17229,6 +17343,8 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+             ggml_vk_q8_0_hc_pre_gated(ctx, compute_ctx, cgraph, node_idx);
+         } else if (ctx->fused_q8_0_hc_down_silu) {
+             ggml_vk_q8_0_hc_down_silu(ctx, compute_ctx, cgraph, node_idx);
++        } else if (ctx->fused_q8_0_gate_up_silu) {
++            ggml_vk_q8_0_gate_up_silu(ctx, compute_ctx, cgraph, node_idx);
+         } else {
+             ggml_vk_mul_mat(ctx, compute_ctx, cgraph, node_idx);
+         }
+@@ -19383,6 +19499,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->fused_hc_post_gate = false;
+         ctx->fused_q8_0_hc_pre_gated = false;
+         ctx->fused_q8_0_hc_down_silu = false;
++        ctx->fused_q8_0_gate_up_silu = false;
+         ctx->fused_get_rows_lightning_indexer = false;
+         ctx->fused_scale_silu = false;
+         ctx->fused_sigmoid_mul_add = false;
+@@ -19493,6 +19610,11 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_q8_0_hc_down_silu = true;
+                 fusion_string = "Q8_0_HC_DOWN_SILU";
+                 std::fill_n(op_srcs_fused_elementwise, qhd_info.n_extra + 1, false);
++            } else if (vk_q8_0_gate_up_silu_info qgu_info {}; ggml_vk_parse_q8_0_gate_up_silu(ctx, cgraph, i, true, qgu_info)) {
++                ctx->num_additional_fused_ops = qgu_info.n_extra;
++                ctx->fused_q8_0_gate_up_silu = true;
++                fusion_string = "Q8_0_GATE_UP_SILU";
++                std::fill_n(op_srcs_fused_elementwise, qgu_info.n_extra + 1, false);
+             } else if (vk_q8_0_hc_pre_gated_info qhc_info {}; ggml_vk_parse_q8_0_hc_pre_gated(ctx, cgraph, i, true, qhc_info)) {
+                 ctx->num_additional_fused_ops = qhc_info.n_extra;
+                 ctx->fused_q8_0_hc_pre_gated = true;
+@@ -19749,9 +19871,12 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_hc_post_gate = false;
+                 ctx->fused_q8_0_hc_pre_gated = false;
+                 ctx->fused_q8_0_hc_down_silu = false;
++                ctx->fused_q8_0_gate_up_silu = false;
++        ctx->fused_q8_0_gate_up_silu = false;
+                 ctx->fused_get_rows_lightning_indexer = false;
+         ctx->fused_q8_0_hc_pre_gated = false;
+         ctx->fused_q8_0_hc_down_silu = false;
++        ctx->fused_q8_0_gate_up_silu = false;
+         ctx->fused_get_rows_lightning_indexer = false;
+         ctx->fused_scale_silu = false;
+         ctx->fused_sigmoid_mul_add = false;
+@@ -19937,6 +20062,9 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+         } else if (vk_q8_0_hc_down_silu_info qhd_tmp {}; ggml_vk_parse_q8_0_hc_down_silu(ctx, graph, gi, false, qhd_tmp)) {
+             n_ik = qhd_tmp.n_extra + 1;
+             need_alloc_dep = true;
++        } else if (vk_q8_0_gate_up_silu_info qgu_tmp {}; ggml_vk_parse_q8_0_gate_up_silu(ctx, graph, gi, false, qgu_tmp)) {
++            n_ik = qgu_tmp.n_extra + 1;
++            need_alloc_dep = true;
+         } else if (vk_q8_0_hc_pre_gated_info qhc_tmp {}; ggml_vk_parse_q8_0_hc_pre_gated(ctx, graph, gi, false, qhc_tmp)) {
+             n_ik = qhc_tmp.n_extra + 1;
+             need_alloc_dep = true;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_gate_up_silu.comp b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_gate_up_silu.comp
+new file mode 100644
+index 000000000..01165a5c1
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_gate_up_silu.comp
+@@ -0,0 +1,105 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types : require
++#extension GL_EXT_integer_dot_product : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_arithmetic : require
++#extension GL_KHR_shader_subgroup_shuffle : require
++
++#include "types.glsl"
++
++layout(constant_id = 0) const uint NUM_COLS = 1;
++
++// 4 rows per WG (2 Wave32s, 2 rows per Wave32 -> 64 threads/WG, 128 WGs = 256 waves for m=512;
++// wait: 4 Wave32s x 1 row/Wave32 -> 128 threads/WG, 128 WGs = 512 waves = 8 waves/CU).
++// 4 consecutive lanes share 1 Q8_0 block (8 floats = 2 vec4s per lane, 100% coalesced loads,
++// 2-op butterfly max across 4 lanes, ~28 VGPRs, zero shared memory, zero barriers).
++layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0, std430) readonly  buffer AG { block_q8_0_packed16 data_ag[]; };
++layout(binding = 1, std430) readonly  buffer AU { block_q8_0_packed16 data_au[]; };
++layout(binding = 2, std430) readonly  buffer B  { vec4 data_b[]; };
++layout(binding = 3, std430) writeonly buffer D  { float data_d[]; };
++
++layout(push_constant) uniform parameter {
++    uint m;
++    uint n_blocks; // k / 32
++    uint nbb1;     // in floats (divisible by 4)
++    uint nbd1;     // in floats
++    uint b_off;    // in floats (divisible by 4)
++    uint d_off;    // in floats
++} p;
++
++void main() {
++    const uint row = gl_WorkGroupID.x * 4u + gl_SubgroupID;
++    if (row >= p.m) {
++        return;
++    }
++    const uint lane     = gl_SubgroupInvocationID;
++    const uint blk0     = lane >> 2u;   // 0..7 (8 blocks per wave per iter)
++    const uint q4       = lane & 3u;    // 0..3 (quarter-block = 8 elements = 2 vec4s)
++    const uint b_off_v4 = p.b_off >> 2u;
++    const uint nbb1_v4  = p.nbb1 >> 2u;
++
++    float acc_g[NUM_COLS];
++    float acc_u[NUM_COLS];
++    [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++        acc_g[c] = 0.0f;
++        acc_u[c] = 0.0f;
++    }
++
++    const uint row_base = row * p.n_blocks;
++    for (uint blk = blk0; blk < p.n_blocks; blk += 8u) {
++        // Coalesced load & 4-lane quantized B (only 6 VGPRs for bq[3][2]!)
++        int32_t bq[NUM_COLS][2];
++        float   db[NUM_COLS];
++        [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++            const uint b_idx = b_off_v4 + c * nbb1_v4 + blk * 8u + q4 * 2u;
++            const vec4 x0 = data_b[b_idx];
++            const vec4 x1 = data_b[b_idx + 1u];
++            const vec4 ax = max(abs(x0), abs(x1));
++            float amax = max(max(ax.x, ax.y), max(ax.z, ax.w));
++            amax = max(amax, subgroupShuffleXor(amax, 1u));
++            amax = max(amax, subgroupShuffleXor(amax, 2u));
++            db[c] = amax * (1.0f / 127.0f);
++            const float inv_amax = amax > 0.0f ? (1.0f / amax) : 0.0f;
++            bq[c][0] = int32_t(packSnorm4x8(x0 * inv_amax));
++            bq[c][1] = int32_t(packSnorm4x8(x1 * inv_amax));
++        }
++
++        const uint bidx = row_base + blk;
++        const uint q_off = q4 * 4u;
++
++        // Gate row
++        {
++            const float dag = float(data_ag[bidx].d);
++            const int32_t ag0 = pack32(i16vec2(data_ag[bidx].qs[q_off     ], data_ag[bidx].qs[q_off + 1u]));
++            const int32_t ag1 = pack32(i16vec2(data_ag[bidx].qs[q_off + 2u], data_ag[bidx].qs[q_off + 3u]));
++            [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++                const int32_t qg = dotPacked4x8EXT(ag0, bq[c][0]) + dotPacked4x8EXT(ag1, bq[c][1]);
++                acc_g[c] = fma(dag * db[c], float(qg), acc_g[c]);
++            }
++        }
++        // Up row
++        {
++            const float dau = float(data_au[bidx].d);
++            const int32_t au0 = pack32(i16vec2(data_au[bidx].qs[q_off     ], data_au[bidx].qs[q_off + 1u]));
++            const int32_t au1 = pack32(i16vec2(data_au[bidx].qs[q_off + 2u], data_au[bidx].qs[q_off + 3u]));
++            [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++                const int32_t qu = dotPacked4x8EXT(au0, bq[c][0]) + dotPacked4x8EXT(au1, bq[c][1]);
++                acc_u[c] = fma(dau * db[c], float(qu), acc_u[c]);
++            }
++        }
++    }
++
++    [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
++        const float vg = subgroupAdd(acc_g[c]);
++        const float vu = subgroupAdd(acc_u[c]);
++        if (lane == 0u) {
++            const float sg = vg / (1.0f + exp(-vg));
++            data_d[p.d_off + c * p.nbd1 + row] = sg * vu;
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index c75e4d330..197e77b45 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1140,6 +1140,7 @@ void process_shaders() {
+     string_to_spv("q8_0_hc_pre_gated_f32",       "q8_0_hc_pre_gated.comp", {});
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+     string_to_spv("q8_0_hc_down_silu_f32",       "q8_0_hc_down_silu.comp", {});
++    string_to_spv("q8_0_gate_up_silu_f32",       "q8_0_gate_up_silu.comp", {});
+ #endif
+     string_to_spv("gdn_store_pend4_f32",         "gdn_store_pend4.comp", {});
+     string_to_spv("sigmoid_mul_add_f32",         "sigmoid_mul_add.comp", {});
+-- 
+2.43.0
+

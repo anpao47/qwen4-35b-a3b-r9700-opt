@@ -1,0 +1,231 @@
+{
+  "label": "qwen4_opt7_rc1",
+  "suite": "phase6_suite",
+  "wall_s": 150.95,
+  "gpu_energy_wh": 6.3889,
+  "peak_hotspot_c": 87.0,
+  "peak_vram_c": 76.0,
+  "min_free_vram_mib": 5339.5,
+  "peak_added_gtt_mib": 71.1,
+  "min_ram_avail_mib": 35315.8,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "results": {
+    "long_context": {
+      "ctx_32k": {
+        "wall_s": 12.858,
+        "ttft_any_s": 11.466,
+        "ttft_content_s": 11.466,
+        "reasoning_chars": 0,
+        "prompt_n": 32611,
+        "prompt_ms": 11460.18,
+        "prompt_per_sec": 2845.59,
+        "predicted_n": 177,
+        "predicted_ms": 1391.75,
+        "predicted_per_sec": 126.46,
+        "draft_n": 176,
+        "draft_n_accepted": 89,
+        "draft_accept_pct": 50.57,
+        "n_steps": 88,
+        "tok_per_step": 2.011,
+        "step_wall_ms": 15.815,
+        "passed": true,
+        "expected_code": "ALPHA-7391-ZETA",
+        "content_preview": "The authorized override verification key for sector 9 is **ALPHA-7391-ZETA**.\n\nDeterministic checksum auditing ensures that every data block written to distributed storage can be independently verified against a known-go"
+      },
+      "ctx_49k": {
+        "wall_s": 20.08,
+        "ttft_any_s": 18.577,
+        "ttft_content_s": 18.577,
+        "reasoning_chars": 0,
+        "prompt_n": 48906,
+        "prompt_ms": 18568.39,
+        "prompt_per_sec": 2633.83,
+        "predicted_n": 203,
+        "predicted_ms": 1502.72,
+        "predicted_per_sec": 134.42,
+        "draft_n": 200,
+        "draft_n_accepted": 103,
+        "draft_accept_pct": 51.5,
+        "n_steps": 100,
+        "tok_per_step": 2.03,
+        "step_wall_ms": 15.027,
+        "passed": true,
+        "expected_code": "OMEGA-9482-KILO",
+        "content_preview": "The authorized override verification key for sector 9 is **OMEGA-9482-KILO**.\n\nDeterministic checksum auditing ensures that every data block traversing distributed storage tiers can be independently verified against a kn"
+      }
+    },
+    "dual_32k": {
+      "wall_s": 25.215,
+      "passed": 2,
+      "total": 2,
+      "slots": [
+        {
+          "wall_s": 25.187,
+          "ttft_any_s": 23.434,
+          "ttft_content_s": 23.434,
+          "reasoning_chars": 0,
+          "prompt_n": 31831,
+          "prompt_ms": 12455.11,
+          "prompt_per_sec": 2555.66,
+          "predicted_n": 182,
+          "predicted_ms": 1752.87,
+          "predicted_per_sec": 103.26,
+          "draft_n": 172,
+          "draft_n_accepted": 96,
+          "draft_accept_pct": 55.81,
+          "n_steps": 86,
+          "tok_per_step": 2.116,
+          "step_wall_ms": 20.382,
+          "slot_id": "slot1_32k",
+          "passed": true,
+          "expected_code": "COBALT-4418-DELTA",
+          "content_preview": "## Calibration Checksum ID\n\nThe exact calibration checksum ID for sensor bay 3 is: **COBALT-4418-DELTA**\n\n## How Parity Stripes Protect Against Silent Corruption\n\nParity stripes di"
+        },
+        {
+          "wall_s": 24.649,
+          "ttft_any_s": 11.456,
+          "ttft_content_s": 11.456,
+          "reasoning_chars": 0,
+          "prompt_n": 31840,
+          "prompt_ms": 11450.0,
+          "prompt_per_sec": 2780.79,
+          "predicted_n": 182,
+          "predicted_ms": 13192.78,
+          "predicted_per_sec": 13.72,
+          "draft_n": 170,
+          "draft_n_accepted": 96,
+          "draft_accept_pct": 56.47,
+          "n_steps": 86,
+          "tok_per_step": 2.116,
+          "step_wall_ms": 153.404,
+          "slot_id": "slot2_32k",
+          "passed": true,
+          "expected_code": "AMBER-6159-SIGMA",
+          "content_preview": "## Calibration Checksum ID\n\nThe exact calibration checksum ID for sensor bay 4 is: **AMBER-6159-SIGMA**\n\n## How Parity Stripes Protect Against Silent Corruption\n\nParity stripes use"
+        }
+      ]
+    },
+    "official_thinking": {
+      "passed": 1,
+      "total": 2,
+      "mean_tg": 170.49,
+      "tasks": [
+        {
+          "wall_s": 8.939,
+          "ttft_any_s": 0.134,
+          "ttft_content_s": 6.018,
+          "reasoning_chars": 1819,
+          "prompt_n": 139,
+          "prompt_ms": 133.39,
+          "prompt_per_sec": 1042.03,
+          "predicted_n": 1536,
+          "predicted_ms": 8803.9,
+          "predicted_per_sec": 174.35,
+          "draft_n": 1256,
+          "draft_n_accepted": 907,
+          "draft_accept_pct": 72.21,
+          "n_steps": 629,
+          "tok_per_step": 2.442,
+          "step_wall_ms": 13.997,
+          "id": "think_scheduling",
+          "passed": false,
+          "content_preview": "26 (26)\n- Sum = 4 + 11 + 20 + 26 = **61**\n\n**4. B, A, D, C**\n- B: 0\u21924 (4), A: 4\u219211 (11), D: 11\u219217 (17), C: 17\u219226 (26)\n- Sum = 4 + 11 + 17 + 26 = **58**\n\n**5. A, C, B, D**\n- A: 0\u21927 (7), C: 7\u219216 (16), B: 16\u219220 (20), D: 20\u2192"
+        },
+        {
+          "wall_s": 7.878,
+          "ttft_any_s": 0.131,
+          "ttft_content_s": 4.089,
+          "reasoning_chars": 1639,
+          "prompt_n": 100,
+          "prompt_ms": 129.6,
+          "prompt_per_sec": 771.6,
+          "predicted_n": 1292,
+          "predicted_ms": 7747.55,
+          "predicted_per_sec": 166.63,
+          "draft_n": 1118,
+          "draft_n_accepted": 732,
+          "draft_accept_pct": 65.47,
+          "n_steps": 560,
+          "tok_per_step": 2.307,
+          "step_wall_ms": 13.835,
+          "id": "think_combinatorics",
+          "passed": true,
+          "content_preview": "n, and odd endings $5,7,9$ give $\\binom{4}{4}=1$, $\\binom{6}{4}=15$, $\\binom{8}{4}=70$.)\n\n**Sanity check on the full partition:** $1 + 5 + 15 + 35 + 70 = 126 = \\binom{9}{5}$ \u2713\n\n## Total\n\n$$0 + 0 + 5 + 35 = 40$$\n\nCOUNT=40"
+        }
+      ]
+    },
+    "sustained_json": {
+      "wall_s": 3.61,
+      "ttft_any_s": 0.151,
+      "ttft_content_s": 0.151,
+      "reasoning_chars": 0,
+      "prompt_n": 79,
+      "prompt_ms": 149.26,
+      "prompt_per_sec": 529.28,
+      "predicted_n": 573,
+      "predicted_ms": 3459.39,
+      "predicted_per_sec": 165.35,
+      "draft_n": 456,
+      "draft_n_accepted": 344,
+      "draft_accept_pct": 75.44,
+      "n_steps": 229,
+      "tok_per_step": 2.502,
+      "step_wall_ms": 15.107,
+      "passed": true,
+      "n_nodes": 8,
+      "content_preview": "{\n  \"cluster\": \"prod-east-01\",\n  \"nodes\": [\n    {\n      \"id\": 1,\n      \"hostname\": \"pe01-gw-alpha\",\n      \"role\": \"gateway\",\n      \"latency_ms\": 0.7,\n      \"healthy\": true,\n      \"notes\": \"Primary ing"
+    }
+  },
+  "attribution": {
+    "wall_bench": {
+      "p3_n0_d4": {
+        "avg_ts": 175.2,
+        "step_wall_ms": 17.124
+      },
+      "p4_n0_d4": {
+        "avg_ts": 235.9,
+        "step_wall_ms": 16.956
+      },
+      "p0_n32_d4": {
+        "avg_ts": 93.55,
+        "step_wall_ms": 10.69
+      },
+      "p3_n0_d32768": {
+        "avg_ts": 155.25,
+        "step_wall_ms": 19.324
+      },
+      "p4_n0_d32768": {
+        "avg_ts": 150.89,
+        "step_wall_ms": 26.509
+      },
+      "p0_n32_d32768": {
+        "avg_ts": 85.94,
+        "step_wall_ms": 11.636
+      }
+    },
+    "vk_perf": {
+      "p3_d4": {
+        "vk_kernel_ms_per_step": 15.661,
+        "dispatches_per_step": 1287
+      },
+      "tg1_d4": {
+        "vk_kernel_ms_per_step": 15.076,
+        "dispatches_per_step": 1248
+      }
+    },
+    "host_submit_and_engram_delta_ms": {
+      "tg1_d4": -4.386,
+      "p3_d4": 1.463
+    },
+    "server_vs_bench": {
+      "json_step_wall_ms": 15.107,
+      "json_residual_vs_p3_ms": -2.017,
+      "thinking_step_wall_ms": 13.916,
+      "thinking_residual_vs_p3_ms": -3.208,
+      "ctx32k_step_wall_ms": 15.815,
+      "ctx32k_residual_vs_p3_32k_ms": -3.509
+    }
+  }
+}

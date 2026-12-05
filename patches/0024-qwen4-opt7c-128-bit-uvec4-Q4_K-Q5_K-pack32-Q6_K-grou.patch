@@ -1,0 +1,148 @@
+From ac6c2c827268803b3d7524025026f23399e29e33 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Fri, 4 Dec 2026 18:48:36 -0500
+Subject: [PATCH 24/25] qwen4-opt7c: 128-bit uvec4 Q4_K/Q5_K & pack32 Q6_K
+ grouped MoE and n=1 default ROUTER_TOPK_MOE
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  3 +-
+ .../mul_mat_vec_id_grouped_qk_q8_1.comp       | 66 ++++++++++---------
+ 2 files changed, 37 insertions(+), 32 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 323b7ba49..5f738b222 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -19571,7 +19571,8 @@ static bool ggml_vk_parse_router_topk_moe(ggml_backend_vk_context * ctx, const g
+     const int64_t k         = w->ne[0];
+     const int64_t n_experts = w->ne[1];
+     const int64_t n_rows    = x->ne[1];
+-    if ((k % 4) != 0 || k < 64 || n_experts < 4 || n_experts > 256 || n_rows < 1 || n_rows > 4) {
++    static const int max_n = []() { const char * e = std::getenv("GGML_VK_ROUTER_MAX_N"); return (e && e[0]) ? std::atoi(e) : 1; }();
++    if ((k % 4) != 0 || k < 64 || n_experts < 4 || n_experts > 256 || n_rows < 1 || n_rows > max_n || n_rows > 4) {
+         return false;
+     }
+     if (w->ne[2] != 1 || w->ne[3] != 1 || x->ne[0] != k || x->ne[2] != 1 || x->ne[3] != 1 ||
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+index aa626ed08..384dbac27 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+@@ -20,14 +20,14 @@ layout(constant_id = 0) const uint BLOCK_SIZE = 32;
+ layout(constant_id = 1) const uint NUM_ROWS   = 4;
+ 
+ #if defined(DATA_A_Q4_K)
+-layout (binding = 0) readonly buffer A_PACKED32 { block_q4_K_packed32 data_a_p32[]; };
++layout (binding = 0) readonly buffer A_PACKED128 { block_q4_K_packed128 data_a_p128[]; };
+ #if defined(FUSED_SWIGLU)
+-layout (binding = 4) readonly buffer A_UP_PACKED32 { block_q4_K_packed32 data_a_up_p32[]; };
++layout (binding = 4) readonly buffer A_UP_PACKED128 { block_q4_K_packed128 data_a_up_p128[]; };
+ #endif
+ #elif defined(DATA_A_Q5_K)
+-layout (binding = 0) readonly buffer A_PACKED32 { block_q5_K_packed32 data_a_p32[]; };
++layout (binding = 0) readonly buffer A_PACKED128 { block_q5_K_packed128 data_a_p128[]; };
+ #if defined(FUSED_SWIGLU)
+-layout (binding = 4) readonly buffer A_UP_PACKED32 { block_q5_K_packed32 data_a_up_p32[]; };
++layout (binding = 4) readonly buffer A_UP_PACKED128 { block_q5_K_packed128 data_a_up_p128[]; };
+ #endif
+ #elif defined(DATA_A_Q6_K)
+ layout (binding = 0) readonly buffer A_PACKED16 { block_q6_K_packed16 data_a_p16[]; };
+@@ -81,41 +81,45 @@ vec2 decode_dm_scale_qk(const uvec3 scales, const f16vec2 dm, const uint is) {
+ #if defined(DATA_A_Q4_K)
+ #define PROC_UNPACK_AND_ACC(C, BUF, ACC) \
+     { \
+-        const uint qs_idx   = (iqs_k >> 4) * 8u + (iqs_k & 7u); \
++        const uint qs_v4    = 1u + ((iqs_k >> 4) * 2u + ((iqs_k & 7u) >> 2)); \
+         const uint qs_shift = ((iqs_k & 15u) >> 3) * 4u; \
+-        const uvec3 scales  = uvec3(BUF[row_blk].scales[0], BUF[row_blk].scales[1], BUF[row_blk].scales[2]); \
+-        const vec2 dm_scale = decode_dm_scale_qk(scales, BUF[row_blk].dm, iqs_k >> 3); \
+-        a0 = int32_t((BUF[row_blk].qs[qs_idx    ] >> qs_shift) & 0x0F0F0F0Fu); \
+-        a1 = int32_t((BUF[row_blk].qs[qs_idx + 1] >> qs_shift) & 0x0F0F0F0Fu); \
+-        a2 = int32_t((BUF[row_blk].qs[qs_idx + 2] >> qs_shift) & 0x0F0F0F0Fu); \
+-        a3 = int32_t((BUF[row_blk].qs[qs_idx + 3] >> qs_shift) & 0x0F0F0F0Fu); \
++        const uvec4 hdr     = BUF[row_blk].q4k[0]; \
++        const uvec4 qsv     = (BUF[row_blk].q4k[qs_v4] >> qs_shift) & 0x0F0F0F0Fu; \
++        const vec2 dm_scale = decode_dm_scale_qk(hdr.yzw, f16vec2(unpackHalf2x16(hdr.x)), iqs_k >> 3); \
++        a0 = int32_t(qsv.x); \
++        a1 = int32_t(qsv.y); \
++        a2 = int32_t(qsv.z); \
++        a3 = int32_t(qsv.w); \
+         [[unroll]] for (uint c = 0; c < C; ++c) { \
+             const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
+                                 + dotPacked4x8EXT(a1, b_qs[c].y) \
+                                 + dotPacked4x8EXT(a2, b_qs[c].z) \
+                                 + dotPacked4x8EXT(a3, b_qs[c].w); \
+-            ACC[c][n] += b_ds[c].x * dm_scale.x * float(q_sum) - dm_scale.y * (b_ds[c].y * 0.5f); \
++            ACC[c][n] = fma(b_ds[c].x * dm_scale.x, float(q_sum), fma(-dm_scale.y, b_ds[c].y * 0.5f, ACC[c][n])); \
+         } \
+     }
+ #elif defined(DATA_A_Q5_K)
+ #define PROC_UNPACK_AND_ACC(C, BUF, ACC) \
+     { \
+-        const uint qs_idx   = (iqs_k >> 4) * 8u + (iqs_k & 7u); \
++        const uint qs_v4    = 3u + ((iqs_k >> 4) * 2u + ((iqs_k & 7u) >> 2)); \
+         const uint qs_shift = ((iqs_k & 15u) >> 3) * 4u; \
+-        const uint qh_idx   = b_half * 4u; \
++        const uint qh_v4    = 1u + b_half; \
+         const uint qh_shift = iqs_k >> 3; \
+-        const uvec3 scales  = uvec3(BUF[row_blk].scales[0], BUF[row_blk].scales[1], BUF[row_blk].scales[2]); \
+-        const vec2 dm_scale = decode_dm_scale_qk(scales, BUF[row_blk].dm, qh_shift); \
+-        a0 = int32_t(((BUF[row_blk].qs[qs_idx    ] >> qs_shift) & 0x0F0F0F0Fu) | (((BUF[row_blk].qh[qh_idx    ] >> qh_shift) & 0x01010101u) << 4)); \
+-        a1 = int32_t(((BUF[row_blk].qs[qs_idx + 1] >> qs_shift) & 0x0F0F0F0Fu) | (((BUF[row_blk].qh[qh_idx + 1] >> qh_shift) & 0x01010101u) << 4)); \
+-        a2 = int32_t(((BUF[row_blk].qs[qs_idx + 2] >> qs_shift) & 0x0F0F0F0Fu) | (((BUF[row_blk].qh[qh_idx + 2] >> qh_shift) & 0x01010101u) << 4)); \
+-        a3 = int32_t(((BUF[row_blk].qs[qs_idx + 3] >> qs_shift) & 0x0F0F0F0Fu) | (((BUF[row_blk].qh[qh_idx + 3] >> qh_shift) & 0x01010101u) << 4)); \
++        const uvec4 hdr     = BUF[row_blk].q5k[0]; \
++        const uvec4 qhv     = BUF[row_blk].q5k[qh_v4]; \
++        const uvec4 qsv     = BUF[row_blk].q5k[qs_v4]; \
++        const vec2 dm_scale = decode_dm_scale_qk(hdr.yzw, f16vec2(unpackHalf2x16(hdr.x)), qh_shift); \
++        const uvec4 av      = ((qsv >> qs_shift) & 0x0F0F0F0Fu) | (((qhv >> qh_shift) & 0x01010101u) << 4); \
++        a0 = int32_t(av.x); \
++        a1 = int32_t(av.y); \
++        a2 = int32_t(av.z); \
++        a3 = int32_t(av.w); \
+         [[unroll]] for (uint c = 0; c < C; ++c) { \
+             const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
+                                 + dotPacked4x8EXT(a1, b_qs[c].y) \
+                                 + dotPacked4x8EXT(a2, b_qs[c].z) \
+                                 + dotPacked4x8EXT(a3, b_qs[c].w); \
+-            ACC[c][n] += b_ds[c].x * dm_scale.x * float(q_sum) - dm_scale.y * (b_ds[c].y * 0.5f); \
++            ACC[c][n] = fma(b_ds[c].x * dm_scale.x, float(q_sum), fma(-dm_scale.y, b_ds[c].y * 0.5f, ACC[c][n])); \
+         } \
+     }
+ #elif defined(DATA_A_Q6_K)
+@@ -128,14 +132,14 @@ vec2 decode_dm_scale_qk(const uvec3 scales, const f16vec2 dm, const uint is) {
+         const uint sc_idx   = iqs_k >> 2; \
+         const int  scale_i  = bitfieldExtract(int(BUF[row_blk].scales[sc_idx >> 1]), int((sc_idx & 1u) * 8u), 8); \
+         const float d_scale = float(BUF[row_blk].d) * float(scale_i); \
+-        const uint ql0 = uint(BUF[row_blk].ql[ql_idx * 2u     ]) | (uint(BUF[row_blk].ql[ql_idx * 2u + 1u]) << 16); \
+-        const uint ql1 = uint(BUF[row_blk].ql[ql_idx * 2u + 2u]) | (uint(BUF[row_blk].ql[ql_idx * 2u + 3u]) << 16); \
+-        const uint ql2 = uint(BUF[row_blk].ql[ql_idx * 2u + 4u]) | (uint(BUF[row_blk].ql[ql_idx * 2u + 5u]) << 16); \
+-        const uint ql3 = uint(BUF[row_blk].ql[ql_idx * 2u + 6u]) | (uint(BUF[row_blk].ql[ql_idx * 2u + 7u]) << 16); \
+-        const uint qh0 = uint(BUF[row_blk].qh[qh_idx * 2u     ]) | (uint(BUF[row_blk].qh[qh_idx * 2u + 1u]) << 16); \
+-        const uint qh1 = uint(BUF[row_blk].qh[qh_idx * 2u + 2u]) | (uint(BUF[row_blk].qh[qh_idx * 2u + 3u]) << 16); \
+-        const uint qh2 = uint(BUF[row_blk].qh[qh_idx * 2u + 4u]) | (uint(BUF[row_blk].qh[qh_idx * 2u + 5u]) << 16); \
+-        const uint qh3 = uint(BUF[row_blk].qh[qh_idx * 2u + 6u]) | (uint(BUF[row_blk].qh[qh_idx * 2u + 7u]) << 16); \
++        const uint ql0 = pack32(u16vec2(BUF[row_blk].ql[ql_idx * 2u     ], BUF[row_blk].ql[ql_idx * 2u + 1u])); \
++        const uint ql1 = pack32(u16vec2(BUF[row_blk].ql[ql_idx * 2u + 2u], BUF[row_blk].ql[ql_idx * 2u + 3u])); \
++        const uint ql2 = pack32(u16vec2(BUF[row_blk].ql[ql_idx * 2u + 4u], BUF[row_blk].ql[ql_idx * 2u + 5u])); \
++        const uint ql3 = pack32(u16vec2(BUF[row_blk].ql[ql_idx * 2u + 6u], BUF[row_blk].ql[ql_idx * 2u + 7u])); \
++        const uint qh0 = pack32(u16vec2(BUF[row_blk].qh[qh_idx * 2u     ], BUF[row_blk].qh[qh_idx * 2u + 1u])); \
++        const uint qh1 = pack32(u16vec2(BUF[row_blk].qh[qh_idx * 2u + 2u], BUF[row_blk].qh[qh_idx * 2u + 3u])); \
++        const uint qh2 = pack32(u16vec2(BUF[row_blk].qh[qh_idx * 2u + 4u], BUF[row_blk].qh[qh_idx * 2u + 5u])); \
++        const uint qh3 = pack32(u16vec2(BUF[row_blk].qh[qh_idx * 2u + 6u], BUF[row_blk].qh[qh_idx * 2u + 7u])); \
+         const uint v0 = ((ql0 >> ql_shift) & 0x0F0F0F0Fu) | (((qh0 >> qh_shift) & 0x03030303u) << 4); \
+         const uint v1 = ((ql1 >> ql_shift) & 0x0F0F0F0Fu) | (((qh1 >> qh_shift) & 0x03030303u) << 4); \
+         const uint v2 = ((ql2 >> ql_shift) & 0x0F0F0F0Fu) | (((qh2 >> qh_shift) & 0x03030303u) << 4); \
+@@ -158,8 +162,8 @@ vec2 decode_dm_scale_qk(const uvec3 scales, const f16vec2 dm, const uint is) {
+ #define DATA_A_BUF    data_a_p16
+ #define DATA_A_UP_BUF data_a_up_p16
+ #else
+-#define DATA_A_BUF    data_a_p32
+-#define DATA_A_UP_BUF data_a_up_p32
++#define DATA_A_BUF    data_a_p128
++#define DATA_A_UP_BUF data_a_up_p128
+ #endif
+ 
+ #if defined(FUSED_SWIGLU)
+-- 
+2.43.0
+
