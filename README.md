@@ -77,7 +77,8 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 ├── handoff/phase8-opt8-handoff/        # Phase 8 (qwen4-opt8) roadmap & /goal handoff package
 ├── handoff/phase9-opt9-handoff/        # Phase 9 (qwen4-opt9, Tracks 1–3 + Hermes cutover) handoff package
 ├── handoff/phase10-opt10-handoff/      # Phase 10 (qwen4-opt10, WMMA MUL_MAT_ID + Hermes cache + Thinking sampler) handoff package
-└── runs/                               # Structured JSON/JSONL evidence across Phases 1–10
+├── handoff/phase12-opt12-handoff/      # Phase 12 (qwen4-opt12, KV split + WMMA HC + dynamic depth + Q5_K_M/Vision) handoff package
+└── runs/                               # Structured JSON/JSONL evidence across Phases 1–11
 ```
 
 ---
