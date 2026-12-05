@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–10 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–11 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -33,6 +33,23 @@ Configuration: `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0 -
 
 ---
 
+## Phase 11 (`qwen4-opt11-rc1`): Opt-In Recurrent-Depth Looping (`Looped-Qwen4-35B-A3B`)
+
+Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapter <gguf>`, `--loop-depth`, `--loop-cd-omega`) for [`sliderforthewin/Looped-Qwen4-35B-A3B`](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) (`22.5–22.8 MiB` zero-LoRA BF16 sidecar converted via `scripts/convert_loop_adapter_gguf.py`, looping `L12..27` with isolated virtual per-pass QSA KV/indexer/GDN states `L41..72`). When `--loop-adapter` is omitted (`T=1`), `qwen4-opt11-rc1` matches `qwen4-opt10-rc1` with **0% regression** (`tg128 @ d=0`: `114.29 → 114.36` `+0.07%`).
+
+| Metric (Same `UD-Q4_K_XL` + `engram-Q8_0` + Stock `Q5_K` MTP `D=2`) | `T=1` (`qwen4-opt11-rc1`, `2×64K`) | **`T=2 + LoopCD (ω=0.20)` (`2×64K`, 4-Gate Certified)** | `T=3` (`2×48K`, Gate 1 Certified) |
+|---|---:|---:|---:|
+| **24-Problem 8K Eval (10 Hard Coding + 8 Math + 6 Agentic)** | `18/24` (`code 4/10`, `math 8/8`, `agent 6/6`) | **`22/24` (`code 8/10` `+40 pp`, `+4/-0` paired)** | **`22/24` (`code 8/10` `+40 pp`, `+4/-0` paired)** |
+| **Stock `Q5_K` MTP Acceptance (`24`-prob suite)** | `67.32%` (`178.20 tok/s`) | **`70.46%` (`+3.14 pp`, `137.81 tok/s`, `-3.4%` tok)** | **`70.31%` (`+2.99 pp`, `111.67 tok/s`)** |
+| **`qualify10` Mean / Peak / `qualify12` Peak MT Decode** | `183.50` / `198.45` / `200.69 tok/s` | **`139.83` / `148.78` / `151.58 tok/s` (`22/22` + `3/3` smokes)** | — |
+| **Server `32K` / `49K` TTFT & Decode (`phase6_suite`)** | `9.46 s` / `14.50 s` (`135.1` / `141.2 tok/s`) | **`13.02 s` / `20.00 s` (`101.3` / `109.1 tok/s`, `2/2` PASS)** | `17.84 s` `32K` (`89.8 tok/s`) |
+| **Official Thinking / Sustained JSON (`phase6_suite`)** | `174.12` / `192.63 tok/s` | **`133.31` / `143.70 tok/s` (`2.47 tok/step` JSON)** | — |
+| **Hermes Multi-Turn Cache (Warm Non-Think / Think / Sys-Mut / Aux-Iso)** | `63.5` / `70.3 ms` / `93.8%` / `99.8%` | **`51.8` / `72.0 ms` / `93.75%` (`240 ms`) / `99.83%` (`56 ms`)** | — |
+| **Gate 1 Idle D3cold (`18 s`, Free VRAM / GTT / RAM / Wake)** | `7,140 MiB` / `68 MiB` / `34.5 GiB` / `0.126 s` | **`4,663 MiB` / `95.3 MiB` / `34.3 GiB` / `0.178 s` (`0 MiB` swap)** | **`5,370 MiB` / `122.4 MiB` / `34.2 GiB` / `0.233 s`** |
+| **Gate 4 60-Minute Guarded Soak** | `1,662/1,662` (`163.22→163.26`, `+0.02%`) | **`1,217/1,217` (`123.02→123.14 tok/s`, `+0.10%`, `0.0 MiB` swap, `98.2 MiB` locked GTT)** | — |
+
+---
+
 ## Repository Layout
 
 ```text
@@ -42,10 +59,10 @@ Configuration: `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0 -
 ├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–10 engineering report, profiles, and results
 ├── GOAL_STARTING_PROMPT.md             # Campaign specification and invariants
 ├── model_manifest.json                 # Exact HF commit & SHA-256 checksums for weights
-├── patches/                            # Unified git patch series (0001..0039) on llama.cpp 78ab1ed22
+├── patches/                            # Unified git patch series (0001..0040) on llama.cpp 78ab1ed22
 ├── profiles/                           # Qwen4 DVM2 (64K/128K) and DVM3 (32K/64K/128K) draft vocab maps
 ├── harness/                            # Standalone Linux amdgpu hardware guard + qualification/soak harness
-├── scripts/                            # ABBA llama-bench runner, Phase 6–10 suite, Hermes cache bench, DVM3 builder
+├── scripts/                            # ABBA llama-bench runner, Phase 6–11 suites, loop sidecar converter, DVM3 builder
 ├── builds/qwen4-opt-rc1/SHA256SUMS     # Certified Phase 4 release binary checksums
 ├── builds/qwen4-opt5-rc1/SHA256SUMS    # Certified Phase 5 release binary checksums
 ├── builds/qwen4-opt6-rc1/SHA256SUMS    # Certified Phase 6 release binary checksums
@@ -53,6 +70,7 @@ Configuration: `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0 -
 ├── builds/qwen4-opt8-rc1/SHA256SUMS    # Certified Phase 8 release binary checksums
 ├── builds/qwen4-opt9-rc1/SHA256SUMS    # Certified Phase 9 release binary checksums
 ├── builds/qwen4-opt10-rc1/SHA256SUMS   # Certified Phase 10 release binary checksums
+├── builds/qwen4-opt11-rc1/SHA256SUMS   # Certified Phase 11 release binary checksums (+ opt-in recurrent depth)
 ├── handoff/phase5-opt5-handoff/        # Phase 5 (qwen4-opt5) specification & handoff package
 ├── handoff/phase6-opt6-handoff/        # Phase 6 (qwen4-opt6) roadmap & /goal handoff package
 ├── handoff/phase7-opt7-handoff/        # Phase 7 (qwen4-opt7) roadmap & /goal handoff package
@@ -119,6 +137,7 @@ cmake --build build-opt10-rc1 --target llama-server llama-bench llama-cli test-b
 - `0037`: **Phase 10A-2** — Fused Wave32 `KHR_coopmat` `Q8_0_HC_PRE_GATED` prefill shader (`q8_0_hc_pre_gated_mm_cm1.comp`, `n >= 5`, `BM_EMBD=32, BN=64, BK=32`, `16×16×16` WMMA), eliminating `5.30 GB`/chunk of intermediate gate VRAM traffic across all 79 HC pre-gates (`22.26 → 9.31 ms/chunk`, pushing `p2048 @ d=0` to **`4,954.6 tok/s`**, `p8192 @ d=0` to **`4,707.6 tok/s`** (`+9.0%`), `ctx_32k` TTFT to **`9.455 s`**, `ctx_49k` TTFT to **`14.500 s`**).
 - `0038`: **Phase 10B** — Multi-turn Hermes prefix caching & GDN checkpoint latency (`tools/server/server-context.cpp`): gate trailing `n_last = 4` batch split and `is_done_prompt` checkpoint writes on `n_tokens > last_ckpt + 256` (`LLAMA_SERVER_FAST_CKPT_TAIL_STEP`), add automatic static system+tools prefix anchor checkpoint for `>= 4K` prompts while preserving `checkpoints.front()` under `--ctx-checkpoints 2`, and promote `--slot-prompt-similarity 0.50` (`--cache-ram 0` retained per Gate 1 ablation). Cuts warm Non-Thinking turn TTFT from `87.2 → 47.3 ms` min (`63.5 ms` mean), accelerates late system-prompt mutation **`8.4×`** (`0% → 93.75%` cache hit, `2,095 → 250.5 ms`), and eliminates `41`-tok auxiliary-request eviction (**`78.0×` faster**, `99.84%` hit, `58.2 ms`).
 - `0039`: **Phase 10C-1** — Fused single-WG Vulkan probabilistic sampler (`fused_prob_sampler.comp`, `k <= 64`, registered in `ggml_vk_graph_optimize` to keep per-row MTP sampling chains contiguous) collapsing 23–30 post-`TOP_K` ops (`top_p + [min_p] + [temp] + dist`) per row (`69–90` ops/step across `n=3`) into `3 × 2.96 us = 8.88 us` (`47×` GPU op reduction, `-0.18..0.28 ms/step` on Official Thinking, **100% bit-exact parity** on `min_p=0.0` and `min_p=0.05`).
+- `0040`: **Phase 11 (`qwen4-opt11-rc1`)** — Opt-in recurrent-depth sidecar adapter (`--loop-adapter`, `--loop-depth`, `--loop-cd-omega` / `LLAMA_LOOP_*`) for `Looped-Qwen4-35B-A3B`: allocates isolated virtual per-pass QSA KV, indexer `kpool`, and GDN recurrent/conv caches (`L41..72`) reusing physical `L12..27` weights with zero weight duplication, wires 4-stream `HCWorkspaceEntry`, 4× `HCCrossPassMixer` (`delta_rms_match=true`), and `LoopCD-Hidden` (`~269 us/step` total bridge cost, zero `T=1` overhead when disabled). Doubles hard algorithmic coding accuracy on `UD-Q4_K_XL` (`4/10 → 8/10`, `+4/-0` paired wins) while lifting stock `Q5_K` MTP acceptance (`67.3% → 70.5%`), certified across Gates 1–4 (`1,217/1,217` 60-min soak at `123.1 tok/s`, `+0.10%` drift, `0.0 MiB` swap).
 
 ---
 

@@ -1,0 +1,10 @@
+{
+  "gate": "gate2_vulkan1_parity",
+  "build": "qwen4-opt11-rc1",
+  "commit": "a59a65af0",
+  "returncode": 1,
+  "passed_tests": 25720,
+  "total_tests": 25721,
+  "wall_s": 269.98,
+  "passed": false
+}
