@@ -7,45 +7,46 @@
 **Phase 4 Certified Anchor**: `qwen4-opt-rc1` (commit `231766e15`, patches `0001..0009`)  
 **Phase 5 Certified Anchor**: `qwen4-opt5-rc1` (commit `34ae294e1`, patches `0001..0013`)  
 **Phase 6 Certified Anchor**: `qwen4-opt6-rc1` (commit `60735ffd9`, patches `0001..0020`)  
-**Phase 7 Release Candidate**: **`qwen4-opt7-rc1`** (commit `b40d6b331`, 25-patch series `0001..0025`)  
-**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,585/1,585` 60-min soak)**
+**Phase 7 Certified Anchor**: `qwen4-opt7-rc1` (commit `b40d6b331`, patches `0001..0025`)  
+**Phase 8 Release Candidate**: **`qwen4-opt8-rc1`** (commit `027f293ac`, 29-patch series `0001..0029`)  
+**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,550/1,550` 60-min soak)**
 
 ---
 
 ## 1. Executive Summary
 
-We executed a seven-phase, strictly ablated optimization and certification campaign for **Qwen4-35B-A3B (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU system RAM)** on DISIRI's Radeon AI PRO R9700 under `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0`) serving with zero OS, driver, kernel, firmware, or GGUF modifications.
+We executed an eight-phase, strictly ablated optimization and certification campaign for **Qwen4-35B-A3B (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU system RAM)** on DISIRI's Radeon AI PRO R9700 under `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0`) serving with zero OS, driver, kernel, firmware, or GGUF modifications.
 
-In **Phase 7 (`qwen4-opt7-rc1`)**, we drove dispatch count down a further `160` dispatches/step (`1,408 → 1,248` at `tg1_d4`, `1,408 → 1,287` at `p3_d4`) and closed in on the R9700's physical GDDR6 bandwidth roofline (`~78–80%` of `640 GB/s` at bare decode):
-- **Phase 7A**: 4-lane coalesced Wave32 DP4A `Q8_0_GATE_UP_SILU` (`-80` dispatches, shared-expert cluster `985 → 353 us` / `198 us` warm), 32-WG fused `ROUTER_TOPK_MOE`, and Wave32 `DOT_SIGMOID_MUL_ADD` (`-40` dispatches, `465 → 210 us`).
-- **Phase 7B**: Single-pass Wave32 `rms_norm_vec4_128` (4 rows/WG, zero barriers, `-53%`) and `rms_norm_vec4_2048` (2 `vec4`/thread in registers, `-55%`, `-658 us/step` total on `RMS_NORM`), `pack32(i16vec2)` in `q8_0_hc_down_silu`, and RDNA 4 `Q8_0`/`Q5_K`/`Q6_K` `NUM_ROWS=2` in `mul_mat_vecq`.
-- **Phase 7C**: 128-bit `uvec4` `Q4_K`/`Q5_K` + `pack32(u16vec2)` `Q6_K` grouped MoE tightening, `n=1`-scoped `ROUTER_TOPK_MOE`, hardware INT8 DP4A upgrade to `Q8_0_HC_PRE_GATED` (`vec4` B reused 4× across HC streams), and coalesced `vec4` `DSV4_HC_POST`.
-- **Phase 7D**: Rigorously swept confidence-gated `D=2↔3` MTP (`τ ∈ {0.75..0.92}`) and cleanly reverted it after proving `batch=3↔4` graph realloc thrash (3× reallocs) and low 24–29% draft-3 acceptance on Qwen4's single MTP head (`n_mtp_layers=1`) regressed all thresholds.
+In **Phase 8 (`qwen4-opt8-rc1`)**, we pushed live `qualify10` mean decode past **`180 tok/s`** (`173.17 → 180.93 tok/s`, **`+4.5%`** over Phase 7, **`+35.8%`** over best stock, **`+109.7%`** over default `mmap`) and lifted server `32K / 49K` long-context decode to **`133.9 / 137.7 tok/s`** (`+5.9% / +2.4%`):
+- **Phase 8A (`0026`)**: Dedicated coalesced 4-lane-per-block Wave32 DP4A `Q8_0` MatVec shader (`q8_0_matvec_dp4a.comp`, `NUM_ROWS=4, WAVES_PER_WG=8`, bypassing `quantize_q8_1` + barrier) dispatched strictly for `n == 4` (`p4 @ d=8K` `+1.3%` in ABBA, `+1.5%–6.1%` warm steady-state; `n=1..3` and `Q8_0_HC_DOWN_SILU` variants were ablated and reverted after proving hoisted-A F32 already sits at R9700 GDDR6 steady-state ceiling).
+- **Phase 8B (`0027`)**: Collapsed `90` GDN dispatches/step via `RMS_NORM_MUL_SIGMOID_MUL` (`-30` `SIGMOID_MUL`), `GDN_BETA_GATE_PREP` (`-30` standalone `SIGMOID`, leaving `0` standalone `SIGMOID` ops), and `RMS_NORM_SCALE_PAIR` (`-30` back-to-back `q_conv`/`k_conv` L2-norm pairs), lifting live `qualify10` from `170.96 → 177.46 tok/s` (`+3.8%`) and `tg128` `+1.3–1.7%`.
+- **Phase 8C (`0028`, `0029`)**: Implemented a **zero-realloc multi-size small-batch `ggml_cgraph` cache** in `llama_context` (`SMALL_GRAPH_CACHE_MAX = 4`, `n_tokens <= 8`, ~25 MiB VRAM overhead), eliminating per-step `ctx_dft` draft (`n=1`) ↔ catch-up (`n=3`) graph rebuilds/reallocations (`qualify10` `177.46 → 180.93 tok/s`, peak `194.64 tok/s`, `14.01 s` wall). With zero changed-size reallocs active, both confidence-gated `D=2↔3` (`148.6–175.2 tok/s`) and lossless hybrid suffix N-gram (`130.9–134.1 tok/s`) still trailed fixed `D=2` and were cleanly reverted. Gate 3 dual-slot concurrent testing also exposed and fixed a latent upstream-class bug in `ggml_gallocr_needs_realloc()` (`0029`) where unconsumed input leaves (`pool_mask` in `kv_only`) were skipped during realloc validation.
+- **Phase 8D (Audited & Conditionally Skipped)**: Microsecond wall profiling of `draft_mtp` (`n=650` steps) measured `d0 = 823–857 us`, `d1 = 778–805 us`, `catchup = 91 us` async, `accept_copy = 11 us` avg — leaving only `~110–140 us/step` recoverable from GPU-resident draft-1→draft-2 chaining (below the `150 us/step` complexity gate); `dual_32k` already achieves full GPU saturation (`25.27 s`, `2/2` PASS).
 
-### Headline Certified Results (`qwen4-opt7-rc1` vs Phase 6 `qwen4-opt6-rc1` vs Stock `v1.1.1`)
+### Headline Certified Results (`qwen4-opt8-rc1` vs Phase 7 `qwen4-opt7-rc1` vs Stock `v1.1.1`)
 
-| Metric | Stock Default (`mmap`, `D=2`) | Stock Best (`--load-mode none`, `D=2`) | Phase 6 `qwen4-opt6-rc1` | **Phase 7 `qwen4-opt7-rc1`** | Gain vs Phase 6 | Gain vs Best Stock | Gain vs Default `mmap` |
+| Metric | Stock Default (`mmap`, `D=2`) | Stock Best (`--load-mode none`, `D=2`) | Phase 7 `qwen4-opt7-rc1` | **Phase 8 `qwen4-opt8-rc1`** | Gain vs Phase 7 | Gain vs Best Stock | Gain vs Default `mmap` |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **`qualify10` Mean Decode** | `86.29 tok/s` | `133.20 tok/s` | `169.99 tok/s` | **`173.17 tok/s`** | **`+1.9%`** | **`+30.0%`** | **`+100.7%`** |
-| **`qualify10` Aggregate Decode** | `82.19 tok/s` | `130.47 tok/s` | `168.35 tok/s` | **`171.98 tok/s`** | **`+2.2%`** | **`+31.8%`** | **`+109.2%`** |
-| **`qualify10` Peak / Multi-Turn Decode** | `102.71 tok/s` | `149.26 tok/s` | `183.45` / `185.12` | **`186.36` / `191.77 tok/s`** | **`+1.6%` / `+3.6%`** | **`+24.9%`** | **`+81.4%`** |
-| **12K Context Prefill (`long_1`)** | `2,337.2 tok/s` | `2,717.3 tok/s` | `3,184.2 tok/s` | **`3,187.8 tok/s`** | **`+0.1%`** | **`+17.3%`** | **`+36.4%`** |
-| **12K Context Decode (`long_1`)** | `102.71 tok/s` | `128.49 tok/s` | `167.10 tok/s` | **`166.33 tok/s`** | `-0.5%` | **`+29.4%`** | **`+61.9%`** |
-| **Server `32K` / `49K` Context Decode (`step_wall`)** | — | — | `130.1` / `130.2` (`15.97`/`15.36 ms`) | **`126.5` / `134.4 tok/s` (`15.82`/`15.03 ms`)** | **`-1.0%` / `-2.2%` step** | — | — |
-| **Official Thinking / Sustained JSON (`phase6_suite`)** | — | — | `166.61` / `138.09` | **`170.49` / `165.35 tok/s`** | **`+2.3%` / `+19.7%`** | — | — |
-| **Official Smokes (`Think` / `Non-Think` / `JSON`)** | — | — | `167.54 / 154.61 / 153.44` | **`163.40 / 161.72 / 135.09`** (`3/3` PASS) | `+4.6%` Non-Think | — | — |
-| **`qualify10` Total Wall Time** | `34.31 s` | `21.67 s` | `15.67 s` | **`14.54 s`** | **`-7.2%`** | **`-32.9%`** | **`-57.6%`** |
-| **`qualify10` GPU Energy** | `1.750 Wh` | `1.858 Wh` | `1.287 Wh` | **`1.256 Wh`** | **`-2.4%`** | **`-32.4%`** | **`-28.2%`** |
-| **`qualify12` Extended Wall Time** | — | `36.67 s` | `28.67 s` | **`28.16 s`** | **`-1.8%`** | **`-23.2%`** | — |
-| **`qualify12` Wave1 Dual-12K / Wave2 16K** | — | `10.92 s` / `7.80 s` | `8.90 s` / `6.42 s` | **`8.83 s` / `6.39 s`** | **`-0.8%` / `-0.5%`** | **`-19.1%` / `-18.1%`** | — |
-| **Raw ABBA `tg128` (`d=0` / `d=8192`)** | — | `91.65` / `87.34` | `108.81` / `103.77` | **`113.47` / `106.93 tok/s`** (`113.40`/`107.07` vs opt6) | **`+4.2%` / `+3.2%`** | **`+23.8%` / `+22.4%`** | — |
-| **Raw ABBA `p3` (`d=0` / `d=8192`)** | — | `172.51` / `160.89` | `198.84` / `193.37` | **`194.50` / `200.63 tok/s`** | `-2.2%` / **`+3.8%`** | **`+12.8%` / `+23.6%`** | — |
-| **Raw ABBA `p4` (`d=0` / `d=8192`)** | — | `209.38` / `178.26` | `244.85` / `212.50` | **`250.13` / `222.83 tok/s`** | **`+1.9%` / `+4.9%`** | **`+19.5%` / `+21.5%`** | — |
-| **Raw ABBA `p8192` (`d=0` / `d=8192`)** | — | `3,509.3` / `3,106.8` | `4,044.2` / `3,539.6` | **`4,058.5` / `3,544.8 tok/s`** | `+0.3%` / `+0.2%` | **`+15.7%` / `+14.1%`** | — |
-| **Long-Context `tg128` (`32K` / `49K` depth)** | — | — | `101.05` / `100.45` | **`105.14` / `102.92 tok/s`** | **`+4.0%` / `+2.5%`** | — | — |
+| **`qualify10` Mean Decode** | `86.29 tok/s` | `133.20 tok/s` | `173.17 tok/s` | **`180.93 tok/s`** | **`+4.5%`** | **`+35.8%`** | **`+109.7%`** |
+| **`qualify10` Aggregate Decode** | `82.19 tok/s` | `130.47 tok/s` | `171.98 tok/s` | **`176.82 tok/s`** | **`+2.8%`** | **`+35.5%`** | **`+115.1%`** |
+| **`qualify10` Peak / Multi-Turn Decode** | `102.71 tok/s` | `149.26 tok/s` | `186.36` / `191.77` | **`194.64` / `192.33 tok/s`** | **`+4.4%` / `+0.3%`** | **`+30.4%`** | **`+89.5%`** |
+| **12K Context Prefill (`long_1`)** | `2,337.2 tok/s` | `2,717.3 tok/s` | `3,187.8 tok/s` | **`3,190.8 tok/s`** | **`+0.1%`** | **`+17.4%`** | **`+36.5%`** |
+| **12K Context Decode (`long_1`)** | `102.71 tok/s` | `128.49 tok/s` | `166.33 tok/s` | **`167.33 tok/s`** | **`+0.6%`** | **`+30.2%`** | **`+62.9%`** |
+| **Server `32K` / `49K` Context Decode (`step_wall`)** | — | — | `126.5` / `134.4` (`15.82`/`15.03 ms`) | **`133.9` / `137.7 tok/s` (`15.33`/`14.60 ms`)** | **`+5.9%` / `+2.4%`** | — | — |
+| **Official Thinking / Sustained JSON (`phase6_suite`)** | — | — | `170.49` / `165.35` | **`169.08` (`13.94 ms/step`) / `140.93 tok/s`** (`8/8` PASS) | `0.0%` Think step | — | — |
+| **Official Smokes (`Think` / `Non-Think` / `JSON`)** | — | — | `163.40 / 161.72 / 135.09` | **`172.99 / 182.50 / 131.82`** (`3/3` PASS) | **`+5.9%` / `+12.8%`** | — | — |
+| **`qualify10` Total Wall Time** | `34.31 s` | `21.67 s` | `14.54 s` | **`14.01 s`** | **`-3.6%`** | **`-35.3%`** | **`-59.2%`** |
+| **`qualify10` GPU Energy** | `1.750 Wh` | `1.858 Wh` | `1.256 Wh` | **`1.512 Wh`** | `+0.256 Wh` (full-clock load) | **`-18.6%`** | **`-13.6%`** |
+| **`qualify12` Extended Wall Time** | — | `36.67 s` | `28.16 s` | **`29.43 s`** (`12/12` PASS) | `+4.5%` (`0.0 MiB` swap) | **`-19.8%`** | — |
+| **`qualify12` Wave1 Dual-12K / Wave2 16K / Wave3 MT** | — | `10.92` / `7.80` / `2.18 s` | `8.83` / `6.39` / `1.84 s` | **`9.03` / `6.62` / `1.75 s`** | **`-4.9%` Wave3** | **`-17.3%` / `-15.1%`** | — |
+| **Raw ABBA `tg128` (`d=0` / `d=8192`)** | — | `91.80` / `87.49` | `114.35` / `107.03` | **`115.83` / `108.80 tok/s`** (`115.22`/`108.81` vs stock) | **`+1.3%` / `+1.7%`** | **`+25.5%` / `+24.4%`** | — |
+| **Raw ABBA `p3` (`d=0` / `d=8192`)** | — | `157.78` / `158.72` | `215.24` / `199.24` | **`199.23` / `195.84 tok/s`** (`197.90`/`198.17` vs opt7) | `-0.5%` at `8K` | **`+26.3%` / `+23.4%`** | — |
+| **Raw ABBA `p4` (`d=0` / `d=8192`)** | — | `196.23` / `170.09` | `261.14` / `223.22` | **`256.28` / `229.57 tok/s`** (`255.92`/`226.17` vs opt7) | **`+1.3%` at `8K`** | **`+30.6%` / `+35.0%`** | — |
+| **Raw ABBA `p8192` (`d=0` / `d=8192`)** | — | `3,507.5` / `3,107.7` | `4,054.7` / `3,546.3` | **`4,056.5` / `3,550.1 tok/s`** | `+0.04%` / `+0.11%` | **`+15.8%` / `+14.3%`** | — |
+| **Long-Context `tg128` (`32K` / `49K` depth)** | — | — | `105.14` / `102.92` | **`106.49` / `104.61 tok/s`** | **`+1.3%` / `+1.6%`** | `93.1%` retention at `49K` | — |
 | **Held-Out Qualification** | `10/10` | `22/22` | `22/22` + `3/3` smokes | **`22/22` (`0` hall.) + `3/3` smokes** | Parity | Parity | Parity |
 | **Vulkan1 `test-backend-ops` Parity** | — | — | `25,721 / 25,721` | **`25,721 / 25,721` (`100%`)** | Full suite certified | 100% | 100% |
-| **60-Minute Guarded Soak** | — | — | `1,550 / 1,550` (`143.4 tok/s`, `-0.27%`) | **`1,585 / 1,585` (`145.4 tok/s`, `+0.06%`)** | **`+2.3%` tasks / `+1.4%` tok/s** | Certified | Certified |
+| **60-Minute Guarded Soak** | — | — | `1,585/1,585` (`145.4 tok/s`, `+0.06%`) | **`1,550/1,550` (`145.73→146.59 tok/s`, `+0.59%`, `273.4 Wh`)** | **`+0.8%` Q4 tok/s** | Certified | Certified |
 
 ---
 
@@ -70,7 +71,7 @@ All weights were downloaded from `unsloth/Qwen4-35B-A3B-GGUF` (`85a51187d937d87d
 
 ---
 
-## 3. Phase-by-Phase Optimization Progression (Phases 1–7)
+## 3. Phase-by-Phase Optimization Progression (Phases 1–8)
 
 ### `qualify10` Progression (`2 × 64K`, `q8_0` KV, `--load-mode none --lazy-mode off` except row 1)
 
@@ -89,6 +90,10 @@ All weights were downloaded from `unsloth/Qwen4-35B-A3B-GGUF` (`85a51187d937d87d
 | Phase 7C-2 (`qwen4-opt7c2`) | Hardware DP4A `Q8_0_HC_PRE_GATED` (4× stream reuse) + `vec4` `DSV4_HC_POST` | 10/10 | `14.61` | `170.44` | `172.23` | `3,193.8` | `164.52` | `1.171 Wh` | `80°C` |
 | Phase 7D (MTP `D=2↔3` sweep) | `τ ∈ {0.75, 0.82, 0.88, 0.92}`: `127.1–147.0 tok/s` vs `D=2` `172.65` → **reverted** | 10/10 | — | — | `172.65` | — | — | — | — |
 | **Phase 7E (`qwen4-opt7-rc1`)** | **Clean Release RC (`b40d6b331`, portable AVX2, SDK 1.4.363, `-DGGML_CCACHE=OFF`)** | **10/10** | **`14.54`** | **`171.98`** | **`173.17`** | **`3,187.8`** | **`166.33`** | **`1.256 Wh`** | **`75°C`** |
+| Phase 8B (`qwen4-opt8b`) | `q8_0_matvec_dp4a` (`n=4`) + 3 GDN fusions (`-90` dispatches/step) | 10/10 | `14.23` | `172.56` | `177.46` | `3,194.2` | `165.40` | `1.391 Wh` | `81°C` |
+| Phase 8C (`qwen4-opt8c`) | Zero-realloc multi-size small-batch `ggml_cgraph` cache (`n_tokens <= 8`) | 10/10 | `14.01` | `177.13` | `181.36` | `3,189.5` | `167.50` | `1.384 Wh` | `80°C` |
+| Phase 8C Ablations (reverted) | Confidence `D=2↔3` (`148.6–175.2`) & Suffix N-gram (`130.9–134.1`) vs `D=2` `180.90` → **reverted** | 10/10 | — | — | `180.90` | — | — | — | — |
+| **Phase 8E (`qwen4-opt8-rc1`)** | **Clean Release RC (`027f293ac`, + `ggml_gallocr_needs_realloc` leaf fix, portable AVX2, SDK 1.4.363)** | **10/10** | **`14.01`** | **`176.82`** | **`180.93`** | **`3,190.8`** | **`167.33`** | **`1.512 Wh`** | **`82°C`** |
 
 ### `qualify12` Extended Suite (6 Multi-Turn + 3 Concurrent 2-Slot Waves)
 
@@ -98,7 +103,8 @@ All weights were downloaded from `unsloth/Qwen4-35B-A3B-GGUF` (`85a51187d937d87d
 | Phase 4 (`qwen4-opt-rc1`) | 12/12 | `31.67` | `9.09` | `7.16` | `1.88` | `2.261 Wh` | `5,405.2 MiB` | `85°C` |
 | Phase 5 (`qwen4-opt5-rc1`) | 12/12 | `29.73` | `9.06` | `6.80` | `1.92` | `2.265 Wh` | `5,405.2 MiB` | `88°C` |
 | Phase 6 (`qwen4-opt6-rc1`) | 12/12 | `28.67` | `8.90` | `6.42` | `1.85` | `2.175 Wh` | `5,404.7 MiB` | `86°C` |
-| **Phase 7 (`qwen4-opt7-rc1`)** | **12/12** | **`28.16`** | **`8.83`** | **`6.39`** | **`1.84`** | **`2.120 Wh`** | **`5,396.3 MiB`** | **`82°C`** |
+| Phase 7 (`qwen4-opt7-rc1`) | 12/12 | `28.16` | `8.83` | `6.39` | `1.84` | `2.120 Wh` | `5,396.3 MiB` | `82°C` |
+| **Phase 8 (`qwen4-opt8-rc1`)** | **12/12** | **`29.43`** | **`9.03`** | **`6.62`** | **`1.75`** | **`2.213 Wh`** | **`5,347.5 MiB`** | **`85°C`** |
 
 ---
 
@@ -292,30 +298,121 @@ All weights were downloaded from `unsloth/Qwen4-35B-A3B-GGUF` (`85a51187d937d87d
 
 ---
 
-## 8. Deliverables, Patch Manifest & Cutover Commands
+## 8. Technical Deep Dive: Phase 8 Optimizations (`0026..0029`)
+
+1. **Phase 8A — Coalesced 4-Lane Wave32 DP4A `Q8_0` MatVec (`0026`) & Clock-Distortion Finding**:
+   - **Measurement Methodology Finding**: `GGML_VK_PERF_LOGGER=1` timestamp queries throttle R9700 clocks (~3.0 → ~2.2 GHz), making dense `Q8_0` `mul_mat_vec_q8_0_f32_f32` appear `~330 GB/s`, whereas at full steady-state 300 W clocks (`p512` warmup + `r=10`, discarding cold reps) the hoisted-A F32 `NUM_ROWS=1, Wave64, 4× unroll` shader already runs near the GDDR6 STREAM ceiling for `n = 1..3`.
+   - **Targeted `n == 4` Win (`0026`)**: Implemented `q8_0_matvec_dp4a.comp` (`NUM_COLS=4, NUM_ROWS=4, WAVES_PER_WG=8`, 256 threads = 32 rows/WG, coalesced 4-lane Wave32 DP4A bypassing `quantize_q8_1` + barrier) and routed strictly `n == 4` (`m >= 1024, k >= 256, k % 32 == 0`), achieving `2,897/2,897` `MUL_MAT` parity and `+1.16%` (`d=0`) / `+1.50%–6.11%` (`d=8192`) warm steady-state gain on `p4` with `0%` regression on `n = 1..3`.
+   - **Reverted Ablations**: `q8_0_matvec_dp4a` for `n = 1..3`, `mul_mat_vec_q8_0_f32_f32` `NUM_ROWS=2/4` / `Wave32`, and 4-lane coalesced `q8_0_hc_down_silu_v4` (`hc1..hc3`) all regressed under warm steady-state / ABBA testing and were cleanly reverted.
+
+2. **Phase 8B — GDN Post-Recurrence & Gate Dispatch Collapse (`0027`, `-90` Dispatches/Step)**:
+   - **`RMS_NORM_MUL_SIGMOID_MUL`** (`rms_norm_vec4_128_mul_sigmoid.comp`): Folded the `30×` GDN output `SIGMOID_MUL` directly into single-pass Wave32 `rms_norm_vec4_128`, eliminating `30` dispatches/step plus `30` intermediate `[128, 32, nt]` global VRAM write/read round-trips.
+   - **`GDN_BETA_GATE_PREP`** (`gdn_beta_gate_prep.comp`): Fused `ADD_SOFTPLUS_MUL(alpha, ssm_dt, ssm_a)` + `SIGMOID(beta)` into one Wave32 shader (`-30` dispatches/step, leaving `0` standalone `SIGMOID` dispatches).
+   - **`RMS_NORM_SCALE_PAIR`** (`rms_norm_vec4_128_scale_pair.comp`): Fused back-to-back `q_conv` + `k_conv` L2-norm `RMS_NORM(128)+SCALE` pairs into one dispatch (`-30` dispatches/step).
+   - Verified `563/563` `RMS_NORM,MUL,UNARY,SCALE,ADD,GATED_DELTA_NET` parity (`30/30` hits each on `p3 @ d=4`); live `qualify10` jumped from `170.96 → 177.46 tok/s` (`+3.8%`), beating `opt8b_no_scalepair` (`176.59`) on every task. Audited `SET_ROWS` (`44× = 262 us`, tiny 1–2 WG kernels at dispatch floor) and `GDN_REPLAY_GATHER3` (shared replay outputs) — kept untouched.
+
+3. **Phase 8C — Zero-Realloc Multi-Size Small-Batch `ggml_cgraph` Cache (`0028`, `0029`) & Speculation Re-Ablation**:
+   - **Graph Cache (`0028`)**: Added a 4-slot LRU `small_graph_cache` (`SMALL_GRAPH_CACHE_MAX = 4`, override via `LLAMA_GRAPH_CACHE_SLOTS`) in `llama_context` (`src/llama-context.h`, `src/llama-context.cpp`) for `gtype != LLM_GRAPH_TYPE_ENCODER && n_tokens ∈ [1..8] && !training && !embeddings`, forwarding `cparams.cb_eval` on hits. Even for fixed `D=2`, `ctx_dft` previously rebuilt/reallocated its graph twice per decode step alternating `n=1` (draft) ↔ `n=3` (catch-up); caching cut `qualify10` reallocs from `26/0 → 10/0` (`0` changed-size) at only ~25 MiB VRAM overhead and lifted live `qualify10` from **`177.46 → 180.93–181.36 tok/s`** (`194.64 tok/s` peak, `14.01 s` wall).
+   - **Latent Upstream `ggml-alloc.c` Bug Discovery & Fix (`0029`)**: Gate 3 `qualify12` dual-slot concurrent testing (`wave1_dual_12k_isolation`) caught a deterministic crash (`ggml_compute_forward_get_rows`: `0xfc00fc00` = two `FP16 -inf` values overwriting `inp->tokens`). Root cause: `ggml_gallocr_needs_realloc()` in `ggml/src/ggml-alloc.c` validated `graph->nodes` and `node->src`, but **never validated `graph->leafs[i]`**! When a cached `kv_only` graph held an unconsumed input leaf (`pool_mask`, `leaf_3`) whose `n_pool` grew (`3392 → 4160`, `40,704 → 49,920` B) across concurrent prefill+decode rebuilds, `ggml_gallocr` reused the stale `40,704`-byte offset and `set_input_kpool` overflowed across `inp->tokens`. Adding the 12-line `graph->leafs` validation loop in `ggml_gallocr_needs_realloc()` resolved it cleanly (`12/12` `qualify12` + `1,550/1,550` 60-min soak).
+   - **Reverted Speculation Ablations (with `0` Changed-Size Reallocs Active)**:
+     - Confidence-gated `D=2↔3` (`τ ∈ {0.88, 0.92, 0.95}`): `148.63 / 174.21 / 175.19 tok/s` (still trailed fixed `D=2` `180.90 tok/s` because ~40–45% 3rd-draft acceptance cannot amortize `+2.0 ms/step` extra draft + `batch=4` verify).
+     - Lossless hybrid suffix N-gram (`K=4, N=4/5`) + MTP: `130.94 / 134.13 tok/s` (suffix mismatches triggered slower `batch=5` verifies + MTP KV resync). Both were cleanly reverted.
+
+4. **Phase 8D — Conditional Audit (`draft_mtp` Chaining & `dual_32k` Fairness)**:
+   - Microsecond host wall profiling of `draft_mtp` (`qualify10`, `n=650` steps): `d0 = 823–857 us` wall (`~606 us` GPU), `d1 = 778–805 us` wall (`~607 us` GPU), `catchup = 91 us` wall (async), `accept_copy = 11 us` avg. Total recoverable mid-draft sync savings between `d0` and `d1` is only `~110–140 us/step` (`< 150 us/step` gate) with high risk to probabilistic `temp=1.0` sampling and multi-slot drafting → skipped per Phase 8D conditional criteria.
+   - `dual_32k` trace audit confirmed `slot2` finishes 32K prefill at `11.4 s` and decodes concurrently while `slot1` prefills (`12.4 s`), both completing together at `25.27 s` (`2/2` PASS, full GPU saturation).
+
+---
+
+## 9. Phase 8E Four-Gate Certification Evidence (`qwen4-opt8-rc1`, `027f293ac`)
+
+### Gate 1 — Hardware, Thermal, VRAM, GTT, RAM/Swap & Idle D3cold Guards
+- **18-second Idle D3cold Wakeup Check** (`runs/phase8/gate1_d3cold_check.json`): **PASS** (`warm_reply: WARM_OK`, `wake_reply: WAKE_OK`, `wake_latency_s: 0.129 s`, `min_free_vram_mib: 5,849.2 MiB`, `active_added_gtt_mib: 8.0 MiB`, `d3cold_evicted_gtt_mib: 68.2 MiB`, `d3cold_min_ram_avail_mib: 35,494.0 MiB >= 8 GiB`, `active_swap_delta_mib: 0.0 MiB`, `idle_recovered: true`).
+
+### Gate 2 — `100%` Full Vulkan1 `test-backend-ops` Parity (`runs/phase8/gate2_parity_summary.json`)
+- Executed the **entire** `test-backend-ops test -b Vulkan1` suite (`GGML_VK_MMVQ_W32_MIN_N=2`): **`25,721 / 25,721` tests PASSED (`100.000%`, `Backend Vulkan1: OK`, `266 s`)**.
+
+### Gate 3 — Dual Counterbalanced ABBA `llama-bench` + `0K–49K` Scaling + `22/22` Holdout + Phase 6–8 Server Suite
+
+#### Gate 3A-1: Counterbalanced ABBA vs Stock `v1.1.1` (`runs/phase8/gate3_abba_vs_stock.json`)
+(`A = stock v1.1.1 (78ab1ed22, ub=512)`, `B = qwen4-opt8-rc1 (027f293ac, ub=1024, W32_MIN_N=2)`)
+
+| Workload Case | Stock `A` (`tok/s`) | `qwen4-opt8-rc1` `B` (`tok/s`) | Delta |
+|---|---:|---:|---:|
+| `tg128 @ d=0` / `d=8192` | `91.80` / `87.49` | **`115.22` / `108.81`** | **`+25.50%` / `+24.37%`** |
+| `p2 @ d=0` / `d=8192` | `114.38` / `106.46` | **`155.77` / `119.54`** | **`+36.18%` / `+12.29%`** |
+| `p3 @ d=0` / `d=8192` (MTP D2 verify) | `157.78` / `158.72` | **`199.23` / `195.84`** | **`+26.27%` / `+23.38%`** |
+| `p4 @ d=0` / `d=8192` (MTP D3 verify) | `196.23` / `170.09` | **`256.28` / `229.57`** | **`+30.60%` / `+34.97%`** |
+| `p512 @ d=0` / `d=8192` | `2,933.72` / `2,716.00` | `2,750.09` / **`3,247.81`** | `-6.26%` (`ub=1024`) / **`+19.58%`** |
+| `p2048 @ d=0` / `d=8192` | `3,683.13` / `3,226.53` | **`4,286.44` / `3,685.87`** | **`+16.38%` / `+14.24%`** |
+| `p8192 @ d=0` / `d=8192` | `3,507.48` / `3,107.72` | **`4,062.05` / `3,550.72`** | **`+15.81%` / `+14.25%`** |
+
+#### Gate 3A-2: Counterbalanced ABBA vs Phase 7 `qwen4-opt7-rc1` (`runs/phase8/gate3_abba_vs_opt7.json`)
+(`A = qwen4-opt7-rc1 (b40d6b331, ub=1024, W32_MIN_N=2)`, `B = qwen4-opt8-rc1 (027f293ac, ub=1024, W32_MIN_N=2)`)
+
+| Workload Case | Phase 7 `qwen4-opt7-rc1` `A` (`tok/s`) | Phase 8 `qwen4-opt8-rc1` `B` (`tok/s`) | Delta |
+|---|---:|---:|---:|
+| `tg128 @ d=0` / `d=8192` | `114.35` / `107.03` | **`115.83` / `108.80`** | **`+1.30%` / `+1.66%`** |
+| `p4 @ d=8192` | `223.22` | **`226.17`** | **`+1.32%`** |
+| `p512 @ d=8192` | `2,932.55` | **`3,181.67`** | **`+8.50%`** |
+| `p2048 @ d=0` / `d=8192` | `4,275.91` / `3,689.44` | **`4,282.99` / `3,680.02`** | `+0.17%` / `-0.26%` |
+| `p8192 @ d=0` / `d=8192` | `4,054.74` / `3,546.26` | **`4,056.46` / `3,550.13`** | `+0.04%` / `+0.11%` |
+
+#### Gate 3B: `0K–49K` Long-Context Scaling (`runs/phase8/opt8_longctx_scaling.json`)
+
+| Context Depth `d` | `pp3` (`tok/s`) | `pp4` (`tok/s`) | Phase 7 `tg128` (`tok/s`) | **Phase 8 `tg128` (`tok/s`)** | Gain vs Phase 7 | Retention vs `d=0` |
+|---:|---:|---:|---:|---:|---:|---:|
+| `0` | `201.94` | `255.23` | `111.74` | **`112.40`** | **`+0.6%`** | `100.0%` |
+| `8,192` | `193.10` | `256.48` | `105.94` | **`108.11`** | **`+2.0%`** | `96.2%` |
+| `16,384` | `171.88` | `223.05` | `101.88` | **`104.81`** | **`+2.9%`** | `93.2%` |
+| `32,768` | `167.17` | `203.30` | `105.14` | **`106.49`** | **`+1.3%`** | `94.7%` |
+| `49,152` | `159.15` | `197.64` | `102.92` | **`104.61`** | **`+1.6%`** | **`93.1%`** |
+
+#### Gate 3C: `22/22` Held-Out Qualification, Official Smokes & Phase 6–8 Server Suite
+- **`qualify10`** (`runs/phase8/gate3_rc1_qualify10.json`): **`10/10`**, `0` unsupported/hallucinated claims, **`180.93 tok/s` mean** (`+4.48%` vs opt7), **`176.82 tok/s` agg** (`+2.81%`), peak **`194.64 tok/s`** (`+4.44%`), `12K` prefill **`3,190.8 tok/s`** / decode **`167.33 tok/s`**, **`14.012 s` wall** (`-3.63%`), `5,377.8 MiB` min free VRAM, **`0.0 MiB` swap delta**, `idle_recovered: true`.
+- **Sampling & Grammar Smokes (`3/3` PASS)**: Official Thinking **`172.99 tok/s`** (`+5.9%`), Official Non-Thinking **`182.50 tok/s`** (`+12.8%`), JSON Grammar **`131.82 tok/s`**.
+- **`qualify12`** (`runs/phase8/gate3_rc1_qualify12.json`): **`12/12`** (`6/6` multi-turn up to **`192.33 tok/s`**, `6/6` concurrent 2-slot waves), `29.426 s` wall, `5,347.5 MiB` min free VRAM, **`0.0 MiB` swap delta**, `idle_recovered: true`.
+- **Phase 6–8 Server Suite** (`runs/phase8/gate3_rc1_phase6_suite.json`):
+  - `ctx_32k` (`32,611` prompt): **PASS**, `2,846.3` pp / **`133.94 tok/s`** tg (**`15.329 ms/step`** vs opt7 `126.46 tok/s` / `15.815 ms/step`, **`+5.9%`**)
+  - `ctx_49k` (`48,906` prompt): **PASS**, `2,637.7` pp / **`137.69 tok/s`** tg (**`14.603 ms/step`** vs opt7 `134.42 tok/s` / `15.027 ms/step`, **`+2.4%`**)
+  - `dual_32k` (concurrent 2-slot 32K): **`2/2` PASS** (`wall=25.266 s`, `slot1=106.26` vs opt7 `103.26 tok/s`, **`+2.9%`**)
+  - Full-length Official Thinking (`temp=1.0, top_p=0.95, top_k=20`): **`169.08 tok/s`** mean (`165.91 / 172.25 tok/s`, **`13.940 ms/step`**)
+  - Sustained 8-node JSON Schema grammar: **PASS** (`8/8` nodes, `140.93 tok/s`, `16.367 ms/step` on shorter 460-token valid JSON output)
+
+### Gate 4 — 60-Minute Guarded Soak (`runs/phase8/soak_opt8_rc1_60m/soak_opt8_rc1_60m.summary.json`)
+- **Duration**: `3,601.96 s` (`387` full cycles)
+- **Correctness**: **`1,550 / 1,550` tasks passed (`100.0%`)**, **`0` failures**, **`0` HTTP errors**, **`0` guard trips**
+- **Memory & Swap Stability**: **`5,332.2 MiB` min free VRAM** (`+3.36 MiB` Q1→Q4 drift = zero leak), **`0.0 MiB` swap delta**, **`0.0 MiB` GTT drift** (`+68.2 MiB` locked across all 60 minutes), **`34,976.1 MiB` (`34.2 GiB`)** min free host RAM, **`100.0% → 100.0%`** engram residency
+- **Throughput Stability**: Q1 **`145.73 tok/s`** → Q4 **`146.59 tok/s`** (**`+0.59%` drift**, `< 1%` gate, peaking at `148.41 tok/s`)
+- **Thermals & Power**: Peak hotspot **`87.0°C`** (steady `77–84°C`), peak VRAM **`78.0°C`**, total GPU energy **`273.384 Wh`** (lower than Phase 7's `275.009 Wh`), **`idle_recovered: true`**.
+
+---
+
+## 10. Deliverables, Patch Manifest & Cutover Commands
 
 ### Unified Patch Series (`patches/` on top of `llama.cpp` `78ab1ed22`)
 1. `0001`–`0009`: Certified Phase 2–4 RDNA 4 foundation (`qwen4-opt-rc1`, `231766e15`)
 2. `0010`–`0013`: Certified Phase 5 kernels (`qwen4-opt5-rc1`, `34ae294e1`)
 3. `0014`–`0020`: Certified Phase 6 kernels (`qwen4-opt6-rc1`, `60735ffd9`)
-4. `0021-qwen4-opt7a1-4-lane-coalesced-Wave32-DP4A-Q8_0_GATE_.patch`
-5. `0022-qwen4-opt7a2-3-32-WG-fused-ROUTER_TOPK_MOE-and-Wave3.patch`
-6. `0023-qwen4-opt7b-single-pass-Wave32-rms_norm_vec4_128-204.patch`
-7. `0024-qwen4-opt7c-128-bit-uvec4-Q4_K-Q5_K-pack32-Q6_K-grou.patch`
-8. `0025-qwen4-opt7c2-hardware-DP4A-Q8_0_HC_PRE_GATED-vec4-B-.patch`
+4. `0021`–`0025`: Certified Phase 7 kernels (`qwen4-opt7-rc1`, `b40d6b331`)
+5. `0026-qwen4-opt8a-coalesced-4-lane-Wave32-DP4A-Q8_0-MatVec.patch`
+6. `0027-qwen4-opt8b-fuse-GDN-RMS_NORM_MUL_SIGMOID_MUL-GDN_BE.patch`
+7. `0028-qwen4-opt8c-zero-realloc-multi-size-small-batch-ggml.patch`
+8. `0029-qwen4-opt8c-validate-leaf-tensor-sizes-in-ggml_gallo.patch`
 
 ### Staged Release Builds & Profile Registry
-- Canonical Phase 7 build: `<repo-root>/builds/qwen4-opt7-rc1/` (`SHA256SUMS` tracked)
-- Space-free systemd mirror: `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/builds/qwen4-opt7-rc1/`
-- Registered profile in `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py`: **`qwen4_opt7_engram_q8`** (retaining `qwen4_opt6_engram_q8`, `qwen4_opt5_engram_q8`, and `qwen4_udq4_engram_q8` for instant rollback)
+- Canonical Phase 8 build: `<repo-root>/builds/qwen4-opt8-rc1/` (`SHA256SUMS` tracked)
+- Space-free systemd mirror: `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/builds/qwen4-opt8-rc1/`
+- Registered profile in `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py`: **`qwen4_opt8_engram_q8`** (retaining `qwen4_opt7_engram_q8`, `qwen4_opt6_engram_q8`, `qwen4_opt5_engram_q8`, and `qwen4_udq4_engram_q8` for instant rollback)
 - Live service status: **`disiri-llama-server.service` restored cleanly to `inkling_opt6_dspark`** (`127.0.0.1:8080`, `/health` OK).
 
 ### One-Command Cutover / Rollback (Whenever Desired)
 ```bash
-# Switch DISIRI live to certified Phase 7 Qwen4-35B-A3B (qwen4-opt7-rc1 + DVM3):
-python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt7_engram_q8
+# Switch DISIRI live to certified Phase 8 Qwen4-35B-A3B (qwen4-opt8-rc1 + DVM3):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt8_engram_q8
 
-# Instant rollback to Phase 6 Qwen4, Phase 5 Qwen4, or Inkling-2-Mini:
+# Instant rollback to Phase 7 Qwen4, Phase 6 Qwen4, Phase 5 Qwen4, or Inkling-2-Mini:
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt7_engram_q8
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt6_engram_q8
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt5_engram_q8
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch inkling_opt6_dspark

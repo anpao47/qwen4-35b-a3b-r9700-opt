@@ -1,0 +1,16 @@
+{
+  "gate": "gate1_d3cold_safety",
+  "build": "qwen4-opt8-rc1",
+  "commit": "027f293ac",
+  "idle_sleep_s": 18.0,
+  "warm_reply": "WARM_OK",
+  "wake_reply": "WAKE_OK",
+  "wake_latency_s": 0.129,
+  "min_free_vram_mib": 5849.2,
+  "active_added_gtt_mib": 8.0,
+  "d3cold_evicted_gtt_mib": 68.2,
+  "d3cold_min_ram_avail_mib": 35494.0,
+  "active_swap_delta_mib": 0.0,
+  "idle_recovered": true,
+  "passed": true
+}
