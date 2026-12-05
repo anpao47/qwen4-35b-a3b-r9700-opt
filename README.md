@@ -52,6 +52,7 @@ Configuration: `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0 -
 ├── handoff/phase6-opt6-handoff/        # Phase 6 (qwen4-opt6) roadmap & /goal handoff package
 ├── handoff/phase7-opt7-handoff/        # Phase 7 (qwen4-opt7) roadmap & /goal handoff package
 ├── handoff/phase8-opt8-handoff/        # Phase 8 (qwen4-opt8) roadmap & /goal handoff package
+├── handoff/phase9-opt9-handoff/        # Phase 9 (qwen4-opt9, Tracks 1–3 + Hermes cutover) handoff package
 └── runs/                               # Structured JSON/JSONL evidence across Phases 1–8
 ```
 
