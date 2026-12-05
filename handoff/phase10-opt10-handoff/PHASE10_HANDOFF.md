@@ -87,8 +87,9 @@ Running controlled multi-turn, tool-call, Thinking, and system-prompt-mutation p
    - Profile the exact `82.5 ms` breakdown on a 20-token warm append (`create_checkpoint` D2H time vs `16 + 4` split decode overhead).
    - Ablate skipping redundant trailing `n_last = 4` splits/checkpoints when `slot.prompt.n_tokens() - last_ckpt < min_tail_step` AND `enable_thinking == false` (or when `prompt_n` is tiny and a recent checkpoint already exists within `<= 256` tokens), while preserving exact checkpointing before Thinking generation (`reasoning_content` stripping) so Scenario B retains `99%+` cache hit!
    - Target: Warm 20-token multi-turn TTFT drops from `82–100 ms` to **`<= 25–35 ms`** with zero loss of Scenario A/B cache hit rate.
-2. **10B-2 (Slot Isolation & Bounded `--cache-ram` D3cold Gate 1 Ablation)**:
+2. **10B-2 (Slot Isolation, System-Prompt Prefix Checkpointing & Bounded `--cache-ram` Gate 1 Ablation)**:
    - Benchmark `--slot-prompt-similarity 0.50` in a reproducible 2-slot mixed Hermes + 41-token auxiliary-task harness script (`scripts/bench_hermes_cache.py`), proving `100%` retention of the `11K` main session (`cache_n >= 11,000` vs baseline `0`).
+   - Verify whether live Hermes sessions mutate any tokens inside the system prompt across turns (e.g., timestamps or ephemeral blocks), and ablate placing an automatic GDN checkpoint at the end of the static system+tools prefix (or at a fixed early token boundary inside `> 4K` system prompts) so late-system-prompt mutations retain `>= 90%` prefix reuse instead of wiping to `cache_n = 0`.
    - Ablate `--cache-ram 1024` (with `--cache-idle-slots`) vs `--cache-ram 0` under Gate 1's 18-second D3cold eviction test (`runs/phase10/gate1_cache_ram_ablation.json`). Promote `--cache-ram 1024` in the `disiri_model_ctl.py` profile **ONLY** if D3cold `MemAvailable >= 24 GiB`, `active_swap_delta_mib == 0.0`, and eviction/restore speeds up multi-session switching by `>= 10×`; otherwise keep `--cache-ram 0` and promote `--slot-prompt-similarity 0.50` alone.
 
 ### Phase 10C — Track 3: Fused Single-Pass Probabilistic Sampler & `LM_HEAD` Greedy Argmax
