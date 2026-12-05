@@ -1,0 +1,1335 @@
+{
+  "ppl": {
+    "t1_stock": {
+      "ppl": 1.8886,
+      "nll": 0.635836,
+      "wall_s": 23.75
+    },
+    "d1_ctrl": {
+      "ppl": 1.8886,
+      "nll": 0.635836,
+      "wall_s": 21.69
+    },
+    "t2_base": {
+      "ppl": 1.8878,
+      "nll": 0.635412,
+      "wall_s": 22.13
+    },
+    "t2_cd020": {
+      "ppl": 1.8894,
+      "nll": 0.636259,
+      "wall_s": 22.5
+    },
+    "t3_base": {
+      "ppl": 1.8904,
+      "nll": 0.636788,
+      "wall_s": 22.42
+    },
+    "t3_cd015": {
+      "ppl": 1.893,
+      "nll": 0.638163,
+      "wall_s": 22.41
+    }
+  },
+  "server": {
+    "t1_stock": {
+      "arm": "t1_stock",
+      "loop_adapter": null,
+      "loop_depth": 0,
+      "loop_omega": -1.0,
+      "ctx_size": 131072,
+      "parallel": 2,
+      "warm_reply": "WARM_OK",
+      "scores": {
+        "coding": "2/6",
+        "math": "5/5",
+        "agentic": "5/5",
+        "total": "12/16",
+        "total_int": 12
+      },
+      "mtp": {
+        "total_pred_n": 19219,
+        "agg_decode_tok_s": 183.21,
+        "draft_n": 16226,
+        "draft_accepted": 11089,
+        "accept_pct": 68.34,
+        "tokens_per_step": 2.364
+      },
+      "tasks": [
+        {
+          "id": "code_1_min_window_subseq",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'min_window_subseq' is not defined",
+          "pred_n": 3072,
+          "tok_s": 173.5,
+          "draft_n": 2743,
+          "draft_acc": 1698
+        },
+        {
+          "id": "code_2_max_profit_k_tx",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert max_profit_cooldown_k([1, 2, 3, 0, 2], 2) == 3\n           ^^^^^^^^^^^^^^^^^^^^^\nNameError: name 'max_profit_cooldown_k' is not defined",
+          "pred_n": 3072,
+          "tok_s": 179.57,
+          "draft_n": 2631,
+          "draft_acc": 1755
+        },
+        {
+          "id": "code_3_alien_order_lex_min",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1746,
+          "tok_s": 182.41,
+          "draft_n": 1488,
+          "draft_acc": 1001
+        },
+        {
+          "id": "code_4_count_subarrays_k_distinct_bounded",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 62, in <module>\n    assert count_subarrays([1, 2, 3], 2, -10, 10) == 3\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError",
+          "pred_n": 1919,
+          "tok_s": 182.61,
+          "draft_n": 1634,
+          "draft_acc": 1101
+        },
+        {
+          "id": "code_5_min_cost_connect_with_discounts",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1124,
+          "tok_s": 194.2,
+          "draft_n": 890,
+          "draft_acc": 678
+        },
+        {
+          "id": "code_6_expression_eval_precedence",
+          "cat": "coding",
+          "pass": false,
+          "err": "File \"<string>\", line 3\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 26)",
+          "pred_n": 3072,
+          "tok_s": 176.68,
+          "draft_n": 2680,
+          "draft_acc": 1730
+        },
+        {
+          "id": "math_1_mod_recurrence",
+          "cat": "math",
+          "pass": true,
+          "got": "377",
+          "want": "377",
+          "pred_n": 1380,
+          "tok_s": 200.11,
+          "draft_n": 1072,
+          "draft_acc": 843
+        },
+        {
+          "id": "math_2_grid_avoid",
+          "cat": "math",
+          "pass": true,
+          "got": "300",
+          "want": "300",
+          "pred_n": 536,
+          "tok_s": 200.08,
+          "draft_n": 420,
+          "draft_acc": 325
+        },
+        {
+          "id": "math_3_divisors_gcd",
+          "cat": "math",
+          "pass": true,
+          "got": "8",
+          "want": "8",
+          "pred_n": 793,
+          "tok_s": 183.76,
+          "draft_n": 644,
+          "draft_acc": 470
+        },
+        {
+          "id": "math_4_polynomial_roots",
+          "cat": "math",
+          "pass": true,
+          "got": "74",
+          "want": "74",
+          "pred_n": 473,
+          "tok_s": 203.61,
+          "draft_n": 364,
+          "draft_acc": 290
+        },
+        {
+          "id": "math_5_expected_dice",
+          "cat": "math",
+          "pass": true,
+          "got": "7",
+          "want": "7",
+          "pred_n": 629,
+          "tok_s": 185.61,
+          "draft_n": 540,
+          "draft_acc": 358
+        },
+        {
+          "id": "agent_1_topo_dag_schedule",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "makespan": 17,
+            "critical_path": [
+              "A",
+              "C",
+              "E",
+              "F"
+            ]
+          },
+          "pred_n": 205,
+          "tok_s": 186.37,
+          "draft_n": 166,
+          "draft_acc": 122
+        },
+        {
+          "id": "agent_2_state_machine_inventory",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "gpu": 0,
+            "nvme": 10,
+            "ram": 22,
+            "budget": 13650,
+            "skipped_orders": [
+              3
+            ]
+          },
+          "pred_n": 363,
+          "tok_s": 203.49,
+          "draft_n": 276,
+          "draft_acc": 224
+        },
+        {
+          "id": "agent_3_tool_call_routing",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "calls": [
+              {
+                "tool": "query_db",
+                "args": {
+                  "table": "auth_logs",
+                  "filter_col": "user_id",
+                  "value": "u_42"
+                }
+              },
+              {
+                "tool": "send_alert",
+                "args": {
+                  "channel": "#ops-payments",
+                  "severity": "critical",
+                  "message": "Pre-restart notice: payments service is about to be restarted (graceful) as requested. Auth log errors for user u_42 were queried separately."
+                }
+              },
+              {
+                "tool": "restart_service",
+                "args": {
+                  "name": "payments",
+                  "graceful": true
+                }
+              }
+            ]
+          },
+          "pred_n": 348,
+          "tok_s": 183.24,
+          "draft_n": 290,
+          "draft_acc": 202
+        },
+        {
+          "id": "agent_4_permission_matrix",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "decisions": [
+              "ALLOW",
+              "DENY",
+              "DENY",
+              "ALLOW"
+            ]
+          },
+          "pred_n": 226,
+          "tok_s": 178.74,
+          "draft_n": 190,
+          "draft_acc": 130
+        },
+        {
+          "id": "agent_5_semver_resolution",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "libA": "1.4.0",
+            "libB": "3.1.0"
+          },
+          "pred_n": 261,
+          "tok_s": 205.78,
+          "draft_n": 198,
+          "draft_acc": 162
+        }
+      ],
+      "ctx_32k": {
+        "pass": true,
+        "prompt_n": 31818,
+        "prefill_tok_s": 3438.9,
+        "ttft_s": 9.259,
+        "decode_tok_s": 159.86,
+        "accept_pct": 100.0
+      },
+      "guard": {
+        "min_free_vram_mib": 5353.0,
+        "peak_vram_used_mib": 27271.0,
+        "peak_gtt_mib": 83.0,
+        "active_swap_delta_mib": 0.0,
+        "min_ram_avail_mib": 34141.5,
+        "peak_hotspot_c": 89.0
+      }
+    },
+    "t2_base": {
+      "arm": "t2_base",
+      "loop_adapter": "loop_qwen4_35b_t2.gguf",
+      "loop_depth": 2,
+      "loop_omega": 0.0,
+      "ctx_size": 131072,
+      "parallel": 2,
+      "warm_reply": "WARM_OK",
+      "scores": {
+        "coding": "4/6",
+        "math": "5/5",
+        "agentic": "5/5",
+        "total": "14/16",
+        "total_int": 14
+      },
+      "mtp": {
+        "total_pred_n": 19433,
+        "agg_decode_tok_s": 140.17,
+        "draft_n": 16225,
+        "draft_accepted": 11304,
+        "accept_pct": 69.67,
+        "tokens_per_step": 2.391
+      },
+      "tasks": [
+        {
+          "id": "code_1_min_window_subseq",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'min_window_subseq' is not defined",
+          "pred_n": 3072,
+          "tok_s": 133.71,
+          "draft_n": 2689,
+          "draft_acc": 1726
+        },
+        {
+          "id": "code_2_max_profit_k_tx",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert max_profit_cooldown_k([1, 2, 3, 0, 2], 2) == 3\n           ^^^^^^^^^^^^^^^^^^^^^\nNameError: name 'max_profit_cooldown_k' is not defined",
+          "pred_n": 3072,
+          "tok_s": 138.6,
+          "draft_n": 2584,
+          "draft_acc": 1778
+        },
+        {
+          "id": "code_3_alien_order_lex_min",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 2964,
+          "tok_s": 134.87,
+          "draft_n": 2574,
+          "draft_acc": 1676
+        },
+        {
+          "id": "code_4_count_subarrays_k_distinct_bounded",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1106,
+          "tok_s": 144.08,
+          "draft_n": 912,
+          "draft_acc": 649
+        },
+        {
+          "id": "code_5_min_cost_connect_with_discounts",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1541,
+          "tok_s": 139.77,
+          "draft_n": 1290,
+          "draft_acc": 895
+        },
+        {
+          "id": "code_6_expression_eval_precedence",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 2589,
+          "tok_s": 142.08,
+          "draft_n": 2132,
+          "draft_acc": 1522
+        },
+        {
+          "id": "math_1_mod_recurrence",
+          "cat": "math",
+          "pass": true,
+          "got": "377",
+          "want": "377",
+          "pred_n": 1338,
+          "tok_s": 148.45,
+          "draft_n": 1042,
+          "draft_acc": 816
+        },
+        {
+          "id": "math_2_grid_avoid",
+          "cat": "math",
+          "pass": true,
+          "got": "300",
+          "want": "300",
+          "pred_n": 555,
+          "tok_s": 147.37,
+          "draft_n": 446,
+          "draft_acc": 331
+        },
+        {
+          "id": "math_3_divisors_gcd",
+          "cat": "math",
+          "pass": true,
+          "got": "8",
+          "want": "8",
+          "pred_n": 780,
+          "tok_s": 142.31,
+          "draft_n": 624,
+          "draft_acc": 467
+        },
+        {
+          "id": "math_4_polynomial_roots",
+          "cat": "math",
+          "pass": true,
+          "got": "74",
+          "want": "74",
+          "pred_n": 553,
+          "tok_s": 153.91,
+          "draft_n": 430,
+          "draft_acc": 337
+        },
+        {
+          "id": "math_5_expected_dice",
+          "cat": "math",
+          "pass": true,
+          "got": "7",
+          "want": "7",
+          "pred_n": 545,
+          "tok_s": 137.72,
+          "draft_n": 474,
+          "draft_acc": 307
+        },
+        {
+          "id": "agent_1_topo_dag_schedule",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "makespan": 17,
+            "critical_path": [
+              "A",
+              "C",
+              "E",
+              "F"
+            ]
+          },
+          "pred_n": 157,
+          "tok_s": 141.42,
+          "draft_n": 126,
+          "draft_acc": 94
+        },
+        {
+          "id": "agent_2_state_machine_inventory",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "gpu": 0,
+            "nvme": 10,
+            "ram": 22,
+            "budget": 13650,
+            "skipped_orders": [
+              3
+            ]
+          },
+          "pred_n": 433,
+          "tok_s": 157.17,
+          "draft_n": 322,
+          "draft_acc": 271
+        },
+        {
+          "id": "agent_3_tool_call_routing",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "calls": [
+              {
+                "tool": "query_db",
+                "args": {
+                  "table": "auth_logs",
+                  "filter_col": "user_id",
+                  "value": "u_42"
+                }
+              },
+              {
+                "tool": "send_alert",
+                "args": {
+                  "channel": "#ops-payments",
+                  "severity": "critical",
+                  "message": "Restarting payments service (graceful) as requested for user u_42 investigation."
+                }
+              },
+              {
+                "tool": "restart_service",
+                "args": {
+                  "name": "payments",
+                  "graceful": true
+                }
+              }
+            ]
+          },
+          "pred_n": 256,
+          "tok_s": 146.46,
+          "draft_n": 200,
+          "draft_acc": 155
+        },
+        {
+          "id": "agent_4_permission_matrix",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "decisions": [
+              "ALLOW",
+              "DENY",
+              "DENY",
+              "ALLOW"
+            ]
+          },
+          "pred_n": 209,
+          "tok_s": 137.92,
+          "draft_n": 172,
+          "draft_acc": 122
+        },
+        {
+          "id": "agent_5_semver_resolution",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "libA": "1.4.0",
+            "libB": "3.1.0"
+          },
+          "pred_n": 263,
+          "tok_s": 148.73,
+          "draft_n": 208,
+          "draft_acc": 158
+        }
+      ],
+      "ctx_32k": {
+        "pass": true,
+        "prompt_n": 31818,
+        "prefill_tok_s": 2506.22,
+        "ttft_s": 12.702,
+        "decode_tok_s": 123.67,
+        "accept_pct": 100.0
+      },
+      "guard": {
+        "min_free_vram_mib": 4555.9,
+        "peak_vram_used_mib": 28068.1,
+        "peak_gtt_mib": 110.1,
+        "active_swap_delta_mib": 0.0,
+        "min_ram_avail_mib": 33891.6,
+        "peak_hotspot_c": 89.0
+      }
+    },
+    "t2_cd020": {
+      "arm": "t2_cd020",
+      "loop_adapter": "loop_qwen4_35b_t2.gguf",
+      "loop_depth": 2,
+      "loop_omega": 0.2,
+      "ctx_size": 131072,
+      "parallel": 2,
+      "warm_reply": "WARM_OK",
+      "scores": {
+        "coding": "4/6",
+        "math": "5/5",
+        "agentic": "5/5",
+        "total": "14/16",
+        "total_int": 14
+      },
+      "mtp": {
+        "total_pred_n": 19793,
+        "agg_decode_tok_s": 140.35,
+        "draft_n": 16451,
+        "draft_accepted": 11550,
+        "accept_pct": 70.21,
+        "tokens_per_step": 2.401
+      },
+      "tasks": [
+        {
+          "id": "code_1_min_window_subseq",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'min_window_subseq' is not defined",
+          "pred_n": 3072,
+          "tok_s": 128.91,
+          "draft_n": 2783,
+          "draft_acc": 1679
+        },
+        {
+          "id": "code_2_max_profit_k_tx",
+          "cat": "coding",
+          "pass": false,
+          "err": "File \"<string>\", line 1\n    ```python\n    ^\nSyntaxError: invalid syntax",
+          "pred_n": 3072,
+          "tok_s": 138.72,
+          "draft_n": 2570,
+          "draft_acc": 1785
+        },
+        {
+          "id": "code_3_alien_order_lex_min",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1899,
+          "tok_s": 138.06,
+          "draft_n": 1612,
+          "draft_acc": 1092
+        },
+        {
+          "id": "code_4_count_subarrays_k_distinct_bounded",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 2303,
+          "tok_s": 142.68,
+          "draft_n": 1888,
+          "draft_acc": 1358
+        },
+        {
+          "id": "code_5_min_cost_connect_with_discounts",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1223,
+          "tok_s": 144.4,
+          "draft_n": 988,
+          "draft_acc": 728
+        },
+        {
+          "id": "code_6_expression_eval_precedence",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 2917,
+          "tok_s": 142.59,
+          "draft_n": 2388,
+          "draft_acc": 1722
+        },
+        {
+          "id": "math_1_mod_recurrence",
+          "cat": "math",
+          "pass": true,
+          "got": "377",
+          "want": "377",
+          "pred_n": 1338,
+          "tok_s": 147.8,
+          "draft_n": 1046,
+          "draft_acc": 814
+        },
+        {
+          "id": "math_2_grid_avoid",
+          "cat": "math",
+          "pass": true,
+          "got": "300",
+          "want": "300",
+          "pred_n": 590,
+          "tok_s": 152.02,
+          "draft_n": 456,
+          "draft_acc": 361
+        },
+        {
+          "id": "math_3_divisors_gcd",
+          "cat": "math",
+          "pass": true,
+          "got": "8",
+          "want": "8",
+          "pred_n": 955,
+          "tok_s": 141.53,
+          "draft_n": 766,
+          "draft_acc": 571
+        },
+        {
+          "id": "math_4_polynomial_roots",
+          "cat": "math",
+          "pass": true,
+          "got": "74",
+          "want": "74",
+          "pred_n": 553,
+          "tok_s": 152.78,
+          "draft_n": 434,
+          "draft_acc": 335
+        },
+        {
+          "id": "math_5_expected_dice",
+          "cat": "math",
+          "pass": true,
+          "got": "7",
+          "want": "7",
+          "pred_n": 503,
+          "tok_s": 135.61,
+          "draft_n": 444,
+          "draft_acc": 280
+        },
+        {
+          "id": "agent_1_topo_dag_schedule",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "makespan": 17,
+            "critical_path": [
+              "A",
+              "C",
+              "E",
+              "F"
+            ]
+          },
+          "pred_n": 157,
+          "tok_s": 140.95,
+          "draft_n": 126,
+          "draft_acc": 93
+        },
+        {
+          "id": "agent_2_state_machine_inventory",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "gpu": 0,
+            "nvme": 10,
+            "ram": 22,
+            "budget": 13650,
+            "skipped_orders": [
+              3
+            ]
+          },
+          "pred_n": 435,
+          "tok_s": 156.25,
+          "draft_n": 324,
+          "draft_acc": 272
+        },
+        {
+          "id": "agent_3_tool_call_routing",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "calls": [
+              {
+                "tool": "query_db",
+                "args": {
+                  "table": "auth_logs",
+                  "filter_col": "user_id",
+                  "value": "u_42"
+                }
+              },
+              {
+                "tool": "send_alert",
+                "args": {
+                  "channel": "#ops-payments",
+                  "severity": "critical",
+                  "message": "Pre-restart notice: payments service is about to be restarted (graceful) as requested. Auth log check for u_42 completed."
+                }
+              },
+              {
+                "tool": "restart_service",
+                "args": {
+                  "name": "payments",
+                  "graceful": true
+                }
+              }
+            ]
+          },
+          "pred_n": 301,
+          "tok_s": 140.98,
+          "draft_n": 246,
+          "draft_acc": 177
+        },
+        {
+          "id": "agent_4_permission_matrix",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "decisions": [
+              "ALLOW",
+              "DENY",
+              "DENY",
+              "ALLOW"
+            ]
+          },
+          "pred_n": 209,
+          "tok_s": 141.29,
+          "draft_n": 168,
+          "draft_acc": 124
+        },
+        {
+          "id": "agent_5_semver_resolution",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "libA": "1.4.0",
+            "libB": "3.1.0"
+          },
+          "pred_n": 266,
+          "tok_s": 146.58,
+          "draft_n": 212,
+          "draft_acc": 159
+        }
+      ],
+      "ctx_32k": {
+        "pass": true,
+        "prompt_n": 31818,
+        "prefill_tok_s": 2500.2,
+        "ttft_s": 12.732,
+        "decode_tok_s": 121.88,
+        "accept_pct": 100.0
+      },
+      "d3cold": {
+        "wake_reply": "WAKE_OK",
+        "wake_latency_s": 0.195,
+        "idle_ram_avail_mib": 34388.6,
+        "idle_gtt_mib": 110.1
+      },
+      "guard": {
+        "min_free_vram_mib": 4515.6,
+        "peak_vram_used_mib": 28108.4,
+        "peak_gtt_mib": 110.1,
+        "active_swap_delta_mib": 0.0,
+        "min_ram_avail_mib": 33962.0,
+        "peak_hotspot_c": 90.0
+      }
+    },
+    "t3_base": {
+      "arm": "t3_base",
+      "loop_adapter": "loop_qwen4_35b_t3.gguf",
+      "loop_depth": 3,
+      "loop_omega": 0.0,
+      "ctx_size": 98304,
+      "parallel": 2,
+      "warm_reply": "WARM_OK",
+      "scores": {
+        "coding": "3/6",
+        "math": "5/5",
+        "agentic": "5/5",
+        "total": "13/16",
+        "total_int": 13
+      },
+      "mtp": {
+        "total_pred_n": 18356,
+        "agg_decode_tok_s": 100.72,
+        "draft_n": 15276,
+        "draft_accepted": 10701,
+        "accept_pct": 70.05,
+        "tokens_per_step": 2.398
+      },
+      "tasks": [
+        {
+          "id": "code_1_min_window_subseq",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'min_window_subseq' is not defined",
+          "pred_n": 3072,
+          "tok_s": 95.57,
+          "draft_n": 2714,
+          "draft_acc": 1713
+        },
+        {
+          "id": "code_2_max_profit_k_tx",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert max_profit_cooldown_k([1, 2, 3, 0, 2], 2) == 3\n           ^^^^^^^^^^^^^^^^^^^^^\nNameError: name 'max_profit_cooldown_k' is not defined",
+          "pred_n": 3072,
+          "tok_s": 98.88,
+          "draft_n": 2579,
+          "draft_acc": 1780
+        },
+        {
+          "id": "code_3_alien_order_lex_min",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1387,
+          "tok_s": 99.79,
+          "draft_n": 1166,
+          "draft_acc": 803
+        },
+        {
+          "id": "code_4_count_subarrays_k_distinct_bounded",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1315,
+          "tok_s": 103.13,
+          "draft_n": 1076,
+          "draft_acc": 776
+        },
+        {
+          "id": "code_5_min_cost_connect_with_discounts",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1244,
+          "tok_s": 103.97,
+          "draft_n": 1002,
+          "draft_acc": 742
+        },
+        {
+          "id": "code_6_expression_eval_precedence",
+          "cat": "coding",
+          "pass": false,
+          "err": "File \"<string>\", line 1\n    ```python\n    ^\nSyntaxError: invalid syntax",
+          "pred_n": 3072,
+          "tok_s": 99.18,
+          "draft_n": 2593,
+          "draft_acc": 1774
+        },
+        {
+          "id": "math_1_mod_recurrence",
+          "cat": "math",
+          "pass": true,
+          "got": "377",
+          "want": "377",
+          "pred_n": 1445,
+          "tok_s": 107.65,
+          "draft_n": 1116,
+          "draft_acc": 886
+        },
+        {
+          "id": "math_2_grid_avoid",
+          "cat": "math",
+          "pass": true,
+          "got": "300",
+          "want": "300",
+          "pred_n": 590,
+          "tok_s": 108.36,
+          "draft_n": 458,
+          "draft_acc": 360
+        },
+        {
+          "id": "math_3_divisors_gcd",
+          "cat": "math",
+          "pass": true,
+          "got": "8",
+          "want": "8",
+          "pred_n": 778,
+          "tok_s": 104.36,
+          "draft_n": 628,
+          "draft_acc": 463
+        },
+        {
+          "id": "math_4_polynomial_roots",
+          "cat": "math",
+          "pass": true,
+          "got": "74",
+          "want": "74",
+          "pred_n": 491,
+          "tok_s": 106.64,
+          "draft_n": 390,
+          "draft_acc": 295
+        },
+        {
+          "id": "math_5_expected_dice",
+          "cat": "math",
+          "pass": true,
+          "got": "7",
+          "want": "7",
+          "pred_n": 480,
+          "tok_s": 94.93,
+          "draft_n": 430,
+          "draft_acc": 264
+        },
+        {
+          "id": "agent_1_topo_dag_schedule",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "makespan": 17,
+            "critical_path": [
+              "A",
+              "C",
+              "E",
+              "F"
+            ]
+          },
+          "pred_n": 157,
+          "tok_s": 101.15,
+          "draft_n": 126,
+          "draft_acc": 93
+        },
+        {
+          "id": "agent_2_state_machine_inventory",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "gpu": 0,
+            "nvme": 10,
+            "ram": 22,
+            "budget": 13650,
+            "skipped_orders": [
+              3
+            ]
+          },
+          "pred_n": 369,
+          "tok_s": 109.81,
+          "draft_n": 280,
+          "draft_acc": 228
+        },
+        {
+          "id": "agent_3_tool_call_routing",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "calls": [
+              {
+                "tool": "query_db",
+                "args": {
+                  "table": "auth_logs",
+                  "filter_col": "user_id",
+                  "value": "u_42"
+                }
+              },
+              {
+                "tool": "send_alert",
+                "args": {
+                  "channel": "#ops-payments",
+                  "severity": "critical",
+                  "message": "Critical: restarting payments service as requested. Graceful restart in progress."
+                }
+              },
+              {
+                "tool": "restart_service",
+                "args": {
+                  "name": "payments",
+                  "graceful": true
+                }
+              }
+            ]
+          },
+          "pred_n": 400,
+          "tok_s": 97.48,
+          "draft_n": 338,
+          "draft_acc": 231
+        },
+        {
+          "id": "agent_4_permission_matrix",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "decisions": [
+              "ALLOW",
+              "DENY",
+              "DENY",
+              "ALLOW"
+            ]
+          },
+          "pred_n": 211,
+          "tok_s": 97.61,
+          "draft_n": 176,
+          "draft_acc": 122
+        },
+        {
+          "id": "agent_5_semver_resolution",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "libA": "1.4.0",
+            "libB": "3.1.0"
+          },
+          "pred_n": 273,
+          "tok_s": 111.39,
+          "draft_n": 204,
+          "draft_acc": 171
+        }
+      ],
+      "ctx_32k": {
+        "pass": true,
+        "prompt_n": 31818,
+        "prefill_tok_s": 1784.38,
+        "ttft_s": 17.837,
+        "decode_tok_s": 89.75,
+        "accept_pct": 100.0
+      },
+      "d3cold": {
+        "wake_reply": "WAKE_OK",
+        "wake_latency_s": 0.248,
+        "idle_ram_avail_mib": 33319.7,
+        "idle_gtt_mib": 1082.4
+      },
+      "guard": {
+        "min_free_vram_mib": 5770.0,
+        "peak_vram_used_mib": 26854.0,
+        "peak_gtt_mib": 1082.4,
+        "active_swap_delta_mib": 0.0,
+        "min_ram_avail_mib": 33288.8,
+        "peak_hotspot_c": 90.0
+      }
+    },
+    "t3_cd015": {
+      "arm": "t3_cd015",
+      "loop_adapter": "loop_qwen4_35b_t3.gguf",
+      "loop_depth": 3,
+      "loop_omega": 0.15,
+      "ctx_size": 98304,
+      "parallel": 2,
+      "warm_reply": "WARM_OK",
+      "scores": {
+        "coding": "3/6",
+        "math": "5/5",
+        "agentic": "5/5",
+        "total": "13/16",
+        "total_int": 13
+      },
+      "mtp": {
+        "total_pred_n": 18507,
+        "agg_decode_tok_s": 99.01,
+        "draft_n": 15687,
+        "draft_accepted": 10647,
+        "accept_pct": 67.87,
+        "tokens_per_step": 2.355
+      },
+      "tasks": [
+        {
+          "id": "code_1_min_window_subseq",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'min_window_subseq' is not defined",
+          "pred_n": 3072,
+          "tok_s": 92.05,
+          "draft_n": 2811,
+          "draft_acc": 1665
+        },
+        {
+          "id": "code_2_max_profit_k_tx",
+          "cat": "coding",
+          "pass": false,
+          "err": "Traceback (most recent call last):\n  File \"<string>\", line 65, in <module>\n    assert max_profit_cooldown_k([1, 2, 3, 0, 2], 2) == 3\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError",
+          "pred_n": 2139,
+          "tok_s": 97.87,
+          "draft_n": 1826,
+          "draft_acc": 1225
+        },
+        {
+          "id": "code_3_alien_order_lex_min",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 2159,
+          "tok_s": 97.31,
+          "draft_n": 1860,
+          "draft_acc": 1228
+        },
+        {
+          "id": "code_4_count_subarrays_k_distinct_bounded",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1748,
+          "tok_s": 100.19,
+          "draft_n": 1472,
+          "draft_acc": 1011
+        },
+        {
+          "id": "code_5_min_cost_connect_with_discounts",
+          "cat": "coding",
+          "pass": true,
+          "err": "",
+          "pred_n": 1279,
+          "tok_s": 102.79,
+          "draft_n": 1042,
+          "draft_acc": 757
+        },
+        {
+          "id": "code_6_expression_eval_precedence",
+          "cat": "coding",
+          "pass": false,
+          "err": "File \"<string>\", line 6\n    \"\"\"Evaluate a mathematical expression string and return an int.\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 24)",
+          "pred_n": 3072,
+          "tok_s": 95.57,
+          "draft_n": 2698,
+          "draft_acc": 1721
+        },
+        {
+          "id": "math_1_mod_recurrence",
+          "cat": "math",
+          "pass": true,
+          "got": "377",
+          "want": "377",
+          "pred_n": 1259,
+          "tok_s": 109.21,
+          "draft_n": 958,
+          "draft_acc": 779
+        },
+        {
+          "id": "math_2_grid_avoid",
+          "cat": "math",
+          "pass": true,
+          "got": "300",
+          "want": "300",
+          "pred_n": 590,
+          "tok_s": 109.05,
+          "draft_n": 454,
+          "draft_acc": 362
+        },
+        {
+          "id": "math_3_divisors_gcd",
+          "cat": "math",
+          "pass": true,
+          "got": "8",
+          "want": "8",
+          "pred_n": 779,
+          "tok_s": 104.03,
+          "draft_n": 628,
+          "draft_acc": 464
+        },
+        {
+          "id": "math_4_polynomial_roots",
+          "cat": "math",
+          "pass": true,
+          "got": "74",
+          "want": "74",
+          "pred_n": 488,
+          "tok_s": 106.79,
+          "draft_n": 386,
+          "draft_acc": 294
+        },
+        {
+          "id": "math_5_expected_dice",
+          "cat": "math",
+          "pass": true,
+          "got": "7",
+          "want": "7",
+          "pred_n": 524,
+          "tok_s": 97.74,
+          "draft_n": 456,
+          "draft_acc": 295
+        },
+        {
+          "id": "agent_1_topo_dag_schedule",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "makespan": 17,
+            "critical_path": [
+              "A",
+              "C",
+              "E",
+              "F"
+            ]
+          },
+          "pred_n": 157,
+          "tok_s": 101.34,
+          "draft_n": 126,
+          "draft_acc": 93
+        },
+        {
+          "id": "agent_2_state_machine_inventory",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "gpu": 0,
+            "nvme": 10,
+            "ram": 22,
+            "budget": 13650,
+            "skipped_orders": [
+              3
+            ]
+          },
+          "pred_n": 433,
+          "tok_s": 112.06,
+          "draft_n": 322,
+          "draft_acc": 271
+        },
+        {
+          "id": "agent_3_tool_call_routing",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "calls": [
+              {
+                "tool": "query_db",
+                "args": {
+                  "table": "auth_logs",
+                  "filter_col": "user_id",
+                  "value": "u_42"
+                }
+              },
+              {
+                "tool": "send_alert",
+                "args": {
+                  "channel": "#ops-payments",
+                  "severity": "critical",
+                  "message": "Policy pre-check: restarting the `payments` service now (graceful=true). Requested by operator; auth_logs error check for user u_42 completed prior to restart."
+                }
+              },
+              {
+                "tool": "restart_service",
+                "args": {
+                  "name": "payments",
+                  "graceful": true
+                }
+              }
+            ]
+          },
+          "pred_n": 316,
+          "tok_s": 101.1,
+          "draft_n": 258,
+          "draft_acc": 186
+        },
+        {
+          "id": "agent_4_permission_matrix",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "decisions": [
+              "ALLOW",
+              "DENY",
+              "DENY",
+              "ALLOW"
+            ]
+          },
+          "pred_n": 211,
+          "tok_s": 96.58,
+          "draft_n": 178,
+          "draft_acc": 121
+        },
+        {
+          "id": "agent_5_semver_resolution",
+          "cat": "agentic",
+          "pass": true,
+          "got": {
+            "libA": "1.4.0",
+            "libB": "3.1.0"
+          },
+          "pred_n": 281,
+          "tok_s": 110.49,
+          "draft_n": 212,
+          "draft_acc": 175
+        }
+      ],
+      "guard": {
+        "min_free_vram_mib": 6128.1,
+        "peak_vram_used_mib": 26495.9,
+        "peak_gtt_mib": 1083.4,
+        "active_swap_delta_mib": 0.0,
+        "min_ram_avail_mib": 33077.4,
+        "peak_hotspot_c": 86.0
+      }
+    }
+  }
+}

@@ -624,3 +624,52 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt8_engram_q8
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch inkling_opt6_dspark
 ```
+
+---
+
+## 15. Phase 11 (`qwen4-opt11-rc1`, Patch `0040`): Opt-In Recurrent-Depth Looping (`Looped-Qwen4-35B-A3B`)
+
+**Release Candidate**: **`qwen4-opt11-rc1`** (commit `a59a65af0`, patch `0040-qwen4-opt11-loop-opt-in-recurrent-depth-sidecar-adap.patch` on top of `qwen4-opt10-rc1` `d809c2c24`)  
+**Sidecar Adapters**: Converted bit-exact from `sliderforthewin/Looped-Qwen4-35B-A3B` (`mlx/default_t2` → `22.50 MiB` GGUF, `mlx/default_t3` → `22.82 MiB` GGUF, `0` LoRA weights, full `v4` `delta_rms_match=true`, verified via `scripts/verify_loop_math.py`)
+
+### Architecture & Kernel Profile
+- **Zero-Overhead Opt-In Design**: Exposes `--loop-adapter <gguf>`, `--loop-depth <N>`, and `--loop-cd-omega <f>` (and `LLAMA_LOOP_*` env vars) across `llama-server`, `llama-cli`, `llama-perplexity`, and `llama-bench`. When omitted (or `--loop-depth 1`), `n_layer_loop_mem == 0` and execution is **bit-identical** to `qwen4-opt10-rc1`.
+- **Virtual Per-Pass Hybrid Cache Isolation**: Extends `llama_hparams` (`n_layer_kv()`, `n_layer_recr()`), `llama_kv_cache`, `llama_memory_recurrent`, and `llama_model::create_memory` with virtual layer slots `L41..56` (`T=2`) and `L41..72` (`T=3`) for isolated QSA KV, QSA indexer `kpool`, and Gated DeltaNet recurrent/conv/replay states while `src/models/qwen4exp.cpp` reuses physical `L12..27` weights (`0 GB` duplicate weights) and keeps the embedded `Q5_K` MTP draft context scoped strictly to physical layer `L40`.
+- **Automatic Kernel Reuse & Bridge Budget**: `GGML_VK_PERF_LOGGER=1` confirmed every Phases 1–10 fused Vulkan kernel automatically fires across all 56 effective layers at `T=2` (`112× Q8_0_HC_PRE_GATED`, `112× Q8_0_HC_DOWN_SILU`, `56× Q8_0_GATE_UP_SILU`, `56× ROUTER_TOPK_MOE`, `42× GDN_CONV_REPLAY_SILU`), while all 5 unfused loop bridges (`HCWorkspaceEntry` + `4× HCCrossPassMixer`) + `LoopCD-Hidden` total only `~269 us/step` (`1.5%` of step time).
+
+### 24-Problem 8K-Token Quality Evaluation (`UD-Q4_K_XL` + Stock `Q5_K` MTP `D=2`)
+Executed via `scripts/bench_loop_quality24.py` (`runs/phase11_opt11/quality24_report.json`, 10 hard algorithmic coding + 8 Olympiad math + 6 complex agentic/tool-calling problems, `temp=0`, Thinking ON, `max_tokens=8192`):
+
+| Arm (Context) | Total | Coding (`10`) | Math (`8`) | Agentic (`6`) | Paired vs `T=1` | Agg Decode | Stock `Q5_K` MTP Acc | Gen Tokens | Free VRAM | Peak GTT |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| `t1_stock` (`2×64K`) | `18/24` | `4/10` | `8/8` | `6/6` | — | `178.20 tok/s` | `67.32%` | `52,617` | `5,685 MiB` | `83.0 MiB` |
+| **`t2_cd020` (`2×64K`)** | **`22/24`** | **`8/10`** (`+40 pp`) | `8/8` | `6/6` | **`+4 / -0`** | **`137.81 tok/s`** | **`70.46%`** (`+3.14 pp`) | **`50,825`** (`-3.4%`) | **`4,909 MiB`** | **`110.1 MiB`** |
+| **`t3_base` (`2×48K`)** | **`22/24`** | **`8/10`** (`+40 pp`) | `8/8` | `6/6` | **`+4 / -0`** | **`111.67 tok/s`** | **`70.31%`** (`+2.99 pp`) | `52,044` (`-1.1%`) | **`5,186 MiB`** | **`137.2 MiB`** |
+| `t3_cd015` (`2×48K`) | `21/24` | `7/10` (`+30 pp`) | `8/8` | `6/6` | `+4 / -1` | `110.91 tok/s` | `68.96%` (`+1.64 pp`) | **`49,865`** (`-5.2%`) | `5,182 MiB` | `137.2 MiB` |
+
+### Four-Gate Certification Evidence (`qwen4-opt11-rc1`, `a59a65af0`)
+- **Gate 1 — 18s Idle D3cold Safety (`runs/phase11_opt11/gate1_d3cold_check.json`)**:
+  - **`T=2 + LoopCD (ω=0.20)` (`2×64K`)**: **PASS** (`min_free_vram_mib: 4,663.4 MiB`, `active_added_gtt_mib: 95.3 MiB`, `d3cold_min_ram_avail_mib: 35,161.2 MiB`, `active_swap_delta_mib: 0.0 MiB`, `wake_latency_s: 0.178 s` `WAKE_OK`, `idle_recovered: true`).
+  - **`T=3` (`2×48K`, `--ctx-size 98304`)**: **PASS** (`min_free_vram_mib: 5,369.5 MiB`, `active_added_gtt_mib: 122.4 MiB`, `d3cold_min_ram_avail_mib: 34,991.1 MiB`, `active_swap_delta_mib: 0.0 MiB`, `wake_latency_s: 0.233 s` `WAKE_OK`, `idle_recovered: true`).
+- **Gate 2 — Vulkan1 Parity**: Zero `ggml/` diff vs certified `qwen4-opt10-rc1` (`25,721/25,721`), plus `100%` targeted pass across all Patch `0040` ops (`MEAN 18/18`, `SQR 9/9`, `SQRT 9/9`, `RMS_NORM 121/121`, `SCALE 15/15`, `CONCAT 268/268`, `MUL 149/149`, `SUB 148/148`, `ADD 180/180`, `MUL_MAT_ADD 168/168`).
+- **Gate 3 — `T=1` Zero-Regression ABBA + `T=2+CD` Qualification & Server Suites**:
+  - **`T=1` ABBA vs `qwen4-opt10-rc1`** (`runs/phase11_opt11/gate3_abba_t1_vs_opt10.json`): Exact parity (`tg128 @ d=0` `114.29 → 114.36` `+0.07%`, `tg128 @ d=8K` `108.71 → 108.56` `-0.13%`, `p2048` `-0.16%`, `p8192` `-0.32%`).
+  - **`T=2+CD` `qualify10` + `3/3` Smokes** (`runs/phase11_opt11/gate3_t2cd_qualify10.json`): **`10/10`** (`0` hallucinations), **`139.83 tok/s` mean** (`137.68` agg, `148.78` peak), `3/3` Official Smokes (`Think 135.63`, `Non-Think 119.31`, `JSON 134.97 tok/s`), `4,575 MiB` free VRAM, `96.3 MiB` GTT, `idle_recovered: true`.
+  - **`T=2+CD` `qualify12`** (`runs/phase11_opt11/gate3_t2cd_qualify12.json`): **`12/12`** (`6/6` MT peaking at **`151.58 tok/s`**, `6/6` concurrent 2-slot waves, `35.24 s` wall), `4,538 MiB` free VRAM, `98.2 MiB` GTT, `0.0 MiB` swap, `idle_recovered: true`.
+  - **`T=2+CD` Phase 6 Server Suite** (`runs/phase11_opt11/gate3_t2cd_phase6_suite.json`): `ctx_32k` **PASS** (`2,505.3` pp / `13.02 s` TTFT / `101.27` tg), `ctx_49k` **PASS** (`2,445.9` pp / `20.00 s` TTFT / `109.12` tg), `dual_32k` **`2/2` PASS** (`29.06 s`, `[45.64, 106.72]`), Official Thinking `133.31 tok/s`, Sustained JSON **`8/8` PASS (`143.70 tok/s`, `2.47 tok/step`)**.
+  - **`T=2+CD` Hermes Cache Suite** (`runs/phase11_opt11/gate3_t2cd_hermes_cache.json`): Scenario A **`51.83 ms`** (`99.47%` hit), Scenario B **`72.03 ms`** (`99.25%` hit), Scenario C **`93.75%` hit (`239.74 ms`)**, Scenario D **`retained=True`, `99.83%` hit (`55.78 ms`)**.
+- **Gate 4 — 60-Minute Guarded Soak on `T=2 + LoopCD (ω=0.20)` (`2×64K`)** (`runs/phase11_opt11/soak_opt11_rc1_t2cd_60m/gate4_opt11_rc1_t2cd_soak_60m.summary.json`):
+  - **`1,217 / 1,217` tasks passed (`100.0%`, `304` cycles, `3,601.15 s`)**, `0` failures, `0` HTTP errors, `0` guard trips.
+  - **Q1 `123.02 tok/s` → Q4 `123.14 tok/s` (`+0.10%` drift)**, **`4,511.2 MiB` min free VRAM** (`-7.49 MiB` drift), **`98.2 MiB` added GTT locked**, **`34,713.2 MiB` min free RAM**, **`0.0 MiB` swap delta**, **`0.0% → 0.0%` engram page-cache**, peak hotspot `89.0°C`, `279.36 Wh`, `idle_recovered: true`.
+
+### Phase 11 Profile Switching (`disiri_model_ctl.py`)
+```bash
+# Switch to certified Phase 11 Looped T=2 + LoopCD (2x64K, +40 pp coding, ~138-152 tok/s):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt11_loop_t2cd
+
+# Switch to certified Phase 11 Looped T=3 (2x48K, deep reasoning, ~112 tok/s):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt11_loop_t3
+
+# Switch to certified Phase 11 fast T=1 mode (2x64K, ~183-201 tok/s, zero-regression vs opt10):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt11_engram_q8
+```

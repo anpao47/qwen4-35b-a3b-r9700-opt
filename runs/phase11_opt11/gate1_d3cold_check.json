@@ -1,0 +1,30 @@
+{
+  "build": "qwen4-opt11-rc1",
+  "commit": "a59a65af0",
+  "arms": {
+    "t2_cd020_2x64k": {
+      "warm_reply": "WARM_OK",
+      "wake_reply": "WAKE_OK",
+      "wake_latency_s": 0.178,
+      "min_free_vram_mib": 4663.4,
+      "active_added_gtt_mib": 95.3,
+      "d3cold_evicted_gtt_mib": 110.1,
+      "d3cold_min_ram_avail_mib": 35161.2,
+      "active_swap_delta_mib": 0.0,
+      "idle_recovered": true,
+      "passed": true
+    },
+    "t3_base_2x48k": {
+      "warm_reply": "WARM_OK",
+      "wake_reply": "WAKE_OK",
+      "wake_latency_s": 0.233,
+      "min_free_vram_mib": 5369.5,
+      "active_added_gtt_mib": 122.4,
+      "d3cold_evicted_gtt_mib": 137.2,
+      "d3cold_min_ram_avail_mib": 34991.1,
+      "active_swap_delta_mib": 0.0,
+      "idle_recovered": true,
+      "passed": true
+    }
+  }
+}
