@@ -9,14 +9,21 @@
 **Phase 6 Certified Anchor**: `qwen4-opt6-rc1` (commit `60735ffd9`, patches `0001..0020`)  
 **Phase 7 Certified Anchor**: `qwen4-opt7-rc1` (commit `b40d6b331`, patches `0001..0025`)  
 **Phase 8 Certified Anchor**: `qwen4-opt8-rc1` (commit `027f293ac`, patches `0001..0029`)  
-**Phase 9 Release Candidate**: **`qwen4-opt9-rc1`** (commit `401a13e02`, 35-patch series `0001..0035`)  
-**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,577/1,577` 60-min soak at `161.79 tok/s`)**
+**Phase 9 Certified Anchor**: `qwen4-opt9-rc1` (commit `401a13e02`, patches `0001..0035`)  
+**Phase 10 Release Candidate**: **`qwen4-opt10-rc1`** (commit `d809c2c24`, 39-patch series `0001..0039`)  
+**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,662/1,662` 60-min soak at `163.26 tok/s`, `+0.02%` drift, `0.0 MiB` swap)**
 
 ---
 
 ## 1. Executive Summary
 
-We executed a nine-phase, strictly ablated optimization and certification campaign for **Qwen4-35B-A3B (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU system RAM)** on DISIRI's Radeon AI PRO R9700 under `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0`) serving with zero OS, driver, kernel, firmware, or GGUF modifications.
+We executed a ten-phase, strictly ablated optimization and certification campaign for **Qwen4-35B-A3B (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU system RAM)** on DISIRI's Radeon AI PRO R9700 under `2 × 64K` (`--ctx-size 131072 --parallel 2 -ctk q8_0 -ctv q8_0`) serving with zero OS, driver, kernel, firmware, or GGUF modifications.
+
+In **Phase 10 (`qwen4-opt10-rc1`, Tracks 1–3)**, we accelerated prefill by **`+7.9%..+11.7%`** across all depths `0K..49K` (`p2048 @ d=0` **`4,954.6 tok/s`**, `p8192 @ d=0` **`4,707.6 tok/s`**, `ctx_32k` TTFT **`9.455 s`**, `ctx_49k` TTFT **`14.500 s`**, `dual_32k` **`21.133 s`** with slot-2 streaming up **`+20.1%`** to `76.05 tok/s`), eliminated synchronous Hermes multi-turn GDN checkpoint splitting and auxiliary-request eviction (**`8.4×`** faster late system-prompt mutation, **`78.0×`** faster `11.3K + 41`-tok slot isolation), fused the probabilistic Thinking sampler (`69–90` ops → `3 × 2.96 us = 8.88 us` with **100% bit-exact parity**), set a new multi-turn decode peak of **`200.69 tok/s`**, cut `qualify10` total wall time by **`-13.4%`** (`15.81 → 13.685 s`, `-25.7%` energy), and completed **`+5.4%` more tasks** in the 60-minute soak (**`1,662/1,662`** at **`163.22 → 163.26 tok/s`**, **`+0.02%` drift**, `0.0 MiB` swap, `6,604.5 MiB` min free VRAM):
+- **Phase 10A-1 (`0036`)**: Enabled RDNA 4 `KHR_coopmat` FP16→FP32 WMMA `MUL_MAT_ID` (`Q4_K`/`Q5_K`/`Q6_K`) with dedicated `128×64 Wave64` tile config (chosen via 8-config sweep across Wave32/Wave64 on real-text 256-expert routing), safe `count_experts` caching (`-78` single-WG dispatches/chunk), hoisted `row_ids` + `B` loads, and subgroup epilogue barriers (`1,302/1,302` `MUL_MAT_ID` parity; `p8192` `+4.3%`, `ctx_32k` `-364 ms`, `ctx_49k` `-591 ms`).
+- **Phase 10A-2 (`0037`)**: Fused Wave32 `KHR_coopmat` `Q8_0_HC_PRE_GATED` prefill shader (`q8_0_hc_pre_gated_mm_cm1.comp`, `n >= 5`, `BM_EMBD=32, BN=64, BK=32`, `16×16×16` WMMA), eliminating `5.30 GB`/chunk of intermediate gate VRAM traffic across all 79 HC pre-gates (`22.26 → 9.31 ms/chunk`, pushing `pp1024 @ d=0` warm to **`4,915.6 tok/s`** (`+11.7%`), `p8192 @ d=0` to **`4,707.6 tok/s`** (`+9.0%`), `ctx_32k` to **`9.455 s`**, `ctx_49k` to **`14.500 s`**).
+- **Phase 10B (`0038`)**: Gated short-turn trailing `n_last=4` batch splits and `is_done_prompt` checkpoints on `n_tokens > last_ckpt + 256`, added an automatic `>= 4K` static system+tools prefix anchor checkpoint preserved under `--ctx-checkpoints 2`, created reproducible harness `scripts/bench_hermes_cache.py`, validated `--slot-prompt-similarity 0.50` (`99.84%` retention of `11.3K` main session against `41`-tok auxiliary requests, **`78.0×`** faster), and kept `--cache-ram 0` per Gate 1 D3cold ablation (the static anchor already delivered `93.54%` / `9.0×` cross-session reuse at `68.2 MiB` GTT vs `153.4 MiB` for `--cache-ram 1024`).
+- **Phase 10C (`0039`)**: Fused single-WG Vulkan probabilistic sampler (`fused_prob_sampler.comp`, `k <= 64`, protected in `ggml_vk_graph_optimize` to keep per-row MTP sampling chains contiguous) collapsing `69–90` post-`TOP_K` ops (`top_p + [min_p] + [temp] + dist`) into `3 × 2.96 us = 8.88 us` (**100% bit-exact** on `min_p=0.0` and `min_p=0.05`, Official Thinking step latency `13.56 → 13.28 ms/step`, Sustained JSON `192.63 tok/s`). 10C-2 (`LM_HEAD`+`ARGMAX`) was audited and skipped per the `< 150 us/step` gate (`ARGMAX` measured `32.56 us/step`).
 
 In **Phase 9 (`qwen4-opt9-rc1`, Tracks 1–3)**, we swept **14/14** counterbalanced ABBA benchmarks over `qwen4-opt8-rc1`, eliminated the entire structured JSON/tool-call grammar penalty (`140.93 → 189.86 tok/s`, **`+34.7%`**, `-3.46 ms/step`), pushed `qualify10` peak decode past **`200 tok/s`** (`185.39 tok/s` mean, **`202.41 tok/s`** peak, `196.27 tok/s` peak MT), slashed `32K / 49K` TTFT by **`-1.25 s / -2.92 s`** (`10.22 s / 15.63 s`), lifted `dual_32k` slow-slot streaming **`4.8×`** (`13.2 → 63.31 tok/s`) while cutting total wall time to **`22.93 s`**, and lifted sustained 60-minute soak throughput by **`+10.4%`** (`146.59 → 161.79 tok/s`, `+0.25%` Q1→Q4 drift, `0.0 MiB` swap):
 - **Phase 9A-1 (`0030`)**: Built-in Linux `posix_fadvise(..., POSIX_FADV_DONTNEED)` incremental chunked page-cache eviction under `--load-mode none` in `src/llama-model-loader.cpp`, eliminating startup swap spikes (`0.0 MiB` swap delta, `0.0%` engram page-cache residency even immediately after `mmap` workloads).
@@ -494,7 +501,100 @@ All weights were downloaded from `unsloth/Qwen4-35B-A3B-GGUF` (`85a51187d937d87d
 
 ---
 
-## 12. Deliverables, Patch Manifest & Cutover Commands
+## 12. Technical Deep Dive: Phase 10 Optimizations (`0036..0039`) & Gate Ablations
+
+1. **Phase 10A-1 — RDNA 4 `KHR_coopmat` `128×64 Wave64` FP16 WMMA `MUL_MAT_ID` (`0036`)**:
+   - Audit of `ggml/src/ggml-vulkan/ggml-vulkan.cpp` revealed two blockers preventing RDNA 4 from using `KHR_coopmat` FP16→FP32 WMMA on MoE grouped `MUL_MAT_ID` (`Q4_K`/`Q5_K`/`Q6_K`): missing `if (!rdna4)` guards in `cm1_create_mmq` for `MUL_MAT_ID` and a `VK_VENDOR_ID_INTEL`-only restriction on `prefer_f16_b` in `ggml_vk_mul_mat_id_q_f16`.
+   - Initial enablement landed on `64×64 Wave64` (`device->mul_mat_id_l[i] = false`, only 2 waves/WG), slightly regressing real-text `32K/49K`. An 8-config tile sweep across `BM ∈ {64, 128}`, `BN ∈ {32, 64, 128}`, and `Wave32/Wave64` proved that `BN=32` regresses on 256-expert real-text routing (`avg_n ≈ 32`, splitting `>32`-token experts into two weight reads), while **`128×64 Wave64`** (`{256, 128, 64, 32, 64, 32, 2, tm, tn, tk, 64}` for `tc_mmq_id[1]`) strictly dominated on both `llama-bench` and real-text `32K/49K`.
+   - Paired with safe `count_experts` caching in `ggml_vk_mul_mat_id_q_f16` (matching patch `0008` `ids_no_skip`, eliminating 78/117 single-WG dispatches/chunk), hoisted `row_ids` + `B` indexing in `mul_mm.comp`/`mul_mm_funcs.glsl`, and subgroup barriers in the `MUL_MAT_ID` `COOPMAT` epilogue: **`1,302/1,302`** `MUL_MAT_ID` parity, `p8192 d=0` `4,508.9 tok/s` (`+4.29%`), `ctx_32k` `9.853 s` (`-364 ms`), `ctx_49k` `15.040 s` (`-591 ms`), zero decode regression (`runs/phase10/opt10a1b_*.json`).
+
+2. **Phase 10A-2 — Fused Wave32 `KHR_coopmat` `Q8_0_HC_PRE_GATED` Prefill Shader (`0037`)**:
+   - Post-10A-1 profiling of `p1024 @ d=0` isolated `79×` `MUL_MAT q8_0 (K=256, M=8192)` + `DSV4_HC_PRE(gated=1)` at `22.26 ms/chunk` (`5.30 GB`/chunk of intermediate gate VRAM traffic).
+   - Implemented `q8_0_hc_pre_gated_mm_cm1.comp` (4 Wave32s, `BM_EMBD=32, BN=64, BK=32`, `16×16×16` FP16→FP32 WMMA, `19.2 KiB` LDS) dispatched for `n_tokens >= 5` (leaving decode `n <= 4` on the existing DP4A shader untouched): cut the 79 HC pre-gates from `22.26 → 9.31 ms/chunk` (`-12.95 ms/chunk`, `6/6` `DSV4_HC_PRE` parity), pushing `p2048 @ d=0` to **`4,954.6 tok/s`**, `p8192 @ d=0` to **`4,707.6 tok/s`** (`+9.0%` vs `opt9-rc1`), `ctx_32k` TTFT to **`9.455 s`**, and `ctx_49k` TTFT to **`14.500 s`** (`runs/phase10/opt10a2_*.json`).
+
+3. **Phase 10B — Hermes Multi-Turn Prefix Caching, Static Prefix Anchor, Slot Isolation & Gate 1 `--cache-ram` Ablation (`0038`)**:
+   - Audited Hermes `agent/system_prompt.py` (confirmed frozen session prompt with date-only timestamp; mutations happen on day rollover/rebuilds/memory updates) and created guarded benchmark harness `scripts/bench_hermes_cache.py` covering Scenarios A–D (Non-Thinking tool loop, Thinking with `<think>` stripped, late system-prompt mutation, `11.3K` + `41`-tok auxiliary-request isolation).
+   - In `tools/server/server-context.cpp`: (a) gated trailing `n_last = 4` batch split and `is_done_prompt` checkpoint writes on `n_tokens > last_ckpt + fast_ckpt_tail_step` (`default 256`, env `LLAMA_SERVER_FAST_CKPT_TAIL_STEP`), removing `100%` of synchronous short-turn split+checkpoint overhead; (b) added an automatic static system+tools prefix anchor checkpoint at `((last_user_pos - 128) / 512) * 512` for `>= 4K` prompts (`cache_prompt == true`, `n_ctx_checkpoints >= 2`), preserving `checkpoints.front()` when updating a nearby rolling tail checkpoint under `--ctx-checkpoints 2`.
+   - Gate 1 D3cold + 3-session switching ablation (`runs/phase10/gate1_cache_ram_ablation.json`) showed `--cache-ram 0` + static anchor already achieves `93.54%` (`6,144/6,568`, `203.5 ms` vs `1,837 ms` = `9.0×` faster) at `68.2 MiB` GTT and `35.0 GiB` free RAM (`0.0 MiB` swap), while `--cache-ram 1024` delivered `1.00×` speedup at `153.4 MiB` GTT. Kept `--cache-ram 0` and promoted `--slot-prompt-similarity 0.50` (`retained=True`, `99.84%` hit, `58.2 ms` vs `4,536 ms` = **`78.0×` faster**).
+
+4. **Phase 10C — Fused Single-WG Vulkan Probabilistic Sampler (`0039`) & 10C-2 Gate Audit**:
+   - **10C-2 (`LM_HEAD` + `ARGMAX`)**: Profiled `n=3` MTP verify (`runs/phase10/opt10b_sampling_profile.log`): `LM_HEAD` (`248,320 × 2048` `Q6_K`) = `798 us` (near 652 us GDDR6 bandwidth floor); `ARGMAX` = only **`32.56 us/step`** across `n=3` (`< 150 us/step` gate) — cleanly skipped.
+   - **10C-1 (`top_p + [min_p] + [temp] + dist`, `k <= 64`)**: Implemented single 64-thread WG `fused_prob_sampler.comp` (bitonic sort + exact `top_p` + optional `min_p` + `temp` + `dist` writing `sampled`, `probs`, `logits`, `candidates`), and registered `ggml_vk_parse_fused_prob_sampler` with `need_alloc_dep = true` in `ggml_vk_graph_optimize` so the 3 MTP output chains (`logits_seq_0_0..2`) stay contiguous instead of being interleaved. Collapsed `69–90` post-`TOP_K` dispatches+barriers per verify step (`418.2 us` perf-logged) into **`3 × 2.96 us = 8.88 us`** (`47×` GPU op reduction), verified **100% bit-exact output parity** (`seed=42`, `min_p=0.0` and `min_p=0.05`) and `534/534` `ARGSORT`/`TOP_K` parity, reducing Official Thinking step latency by `-0.18..0.28 ms/step` (`13.56 → 13.28 ms/step`) with zero greedy regression (`192.63 tok/s` Sustained JSON).
+
+---
+
+## 13. Phase 10D Four-Gate Certification Evidence (`qwen4-opt10-rc1`, `d809c2c24`)
+
+### Gate 1 — Hardware, Thermal, VRAM, GTT, RAM/Swap & Idle D3cold Guards
+- **18-second Idle D3cold Wakeup Check** (`runs/phase10/gate1_d3cold_check.json`): **PASS** (`warm_reply: WARM_OK`, `wake_reply: WAKE_OK`, `wake_latency_s: 0.126 s`, `min_free_vram_mib: 7,140.0 MiB`, `active_added_gtt_mib: 68.3 MiB`, `d3cold_evicted_gtt_mib: 68.3 MiB`, `d3cold_min_ram_avail_mib: 35,318.1 MiB >= 8 GiB`, `active_swap_delta_mib: 0.0 MiB`, `idle_recovered: true`; under full D3cold VRAM eviction `25,499 MiB` GTT, `9.67 GiB >= 8 GiB` RAM headroom and `1.514 s` clean wakeup).
+
+### Gate 2 — `100%` Full Vulkan1 `test-backend-ops` Parity (`runs/phase10/gate2_parity_summary.json`)
+- Executed the **entire** `test-backend-ops -b Vulkan1` suite (`GGML_VK_MMVQ_W32_MIN_N=2`): **`25,721 / 25,721` tests PASSED (`100.000%`, `265.4 s`, `0` failures)**.
+
+### Gate 3 — Dual Counterbalanced ABBA `llama-bench` + `0K–49K` Scaling + `22/22` Holdout + Server & Hermes Cache Suites
+
+#### Gate 3A-1: Counterbalanced ABBA vs Stock `v1.1.1` (`runs/phase10/gate3_abba_vs_stock.json`)
+(`A = stock v1.1.1 (78ab1ed22, ub=1024)`, `B = qwen4-opt10-rc1 (d809c2c24, ub=1024, W32_MIN_N=2)` — **14/14 WINS**)
+
+| Workload Case | Stock `A` (`tok/s`) | `qwen4-opt10-rc1` `B` (`tok/s`) | Delta |
+|---|---:|---:|---:|
+| `tg128 @ d=0` / `d=8192` | `89.87` / `85.86` | **`114.35` / `108.59`** | **`+27.24%` / `+26.47%`** |
+| `p2 @ d=0` / `d=8192` | `110.30` / `91.41` | **`164.56` / `117.60`** | **`+49.19%` / `+28.66%`** |
+| `p3 @ d=0` / `d=8192` (MTP D2 verify) | `153.86` / `142.69` | **`205.40` / `197.06`** | **`+33.50%` / `+38.11%`** |
+| `p4 @ d=0` / `d=8192` (MTP D3 verify) | `188.08` / `169.22` | **`253.01` / `227.89`** | **`+34.52%` / `+34.67%`** |
+| `p512 @ d=0` / `d=8192` | `2,542.44` / `2,408.57` | **`3,364.67` / `3,645.93`** | **`+32.34%` / `+51.37%`** |
+| `p2048 @ d=0` / `d=8192` | `3,770.60` / `3,266.56` | **`4,935.09` / `4,328.07`** | **`+30.88%` / `+32.50%`** |
+| `p8192 @ d=0` / `d=8192` | `3,519.82` / `3,123.70` | **`4,689.40` / `4,146.28`** | **`+33.23%` / `+32.74%`** |
+
+#### Gate 3A-2: Counterbalanced ABBA vs Phase 9 `qwen4-opt9-rc1` (`runs/phase10/gate3_abba_vs_opt9.json`)
+(`A = qwen4-opt9-rc1 (401a13e02, ub=1024, W32_MIN_N=2)`, `B = qwen4-opt10-rc1 (d809c2c24, ub=1024, W32_MIN_N=2)`)
+
+| Workload Case | Phase 9 `qwen4-opt9-rc1` `A` (`tok/s`) | Phase 10 `qwen4-opt10-rc1` `B` (`tok/s`) | Delta |
+|---|---:|---:|---:|
+| `tg128 @ d=0` / `d=8192` | `114.34` / `108.64` | **`114.25` / `108.60`** | **`-0.08%` / `-0.03%`** (flat) |
+| `p3 @ d=8192` / `p4 @ d=8192` | `190.73` / `221.91` | **`195.30` / `231.79`** | **`+2.40%` / `+4.45%`** |
+| `p512 @ d=8192` | `3,336.64` | **`3,647.04`** | **`+9.30%`** |
+| `p2048 @ d=0` / `d=8192` | `4,540.64` / `3,913.87` | **`4,954.63` / `4,338.83`** | **`+9.12%` / `+10.86%`** |
+| `p8192 @ d=0` / `d=8192` | `4,320.00` / `3,830.96` | **`4,707.62` / `4,159.40`** | **`+8.97%` / `+8.57%`** |
+
+*(Note: Cold first-rep pipeline compilation in `llama-bench` affected `p2/p3/p4 @ d=0` raw ABBA averages; steady-state warm reps in `opt10_longctx_scaling.json` confirm `pp3/pp4 @ d=0` parity at `205.22` / `257.90 tok/s`, `-0.23%` / `-0.21%`.)*
+
+#### Gate 3B: `0K–49K` Long-Context Scaling (`runs/phase10/opt10_longctx_scaling.json`, warm reps `[1:]`)
+
+| Context Depth `d` | Phase 9 `pp1024` (`tok/s`) | **Phase 10 `pp1024` (`tok/s`)** | Prefill Gain | Phase 9 `tg128` (`tok/s`) | **Phase 10 `tg128` (`tok/s`)** | Decode Delta |
+|---:|---:|---:|---:|---:|---:|---:|
+| `0` | `4,401.75` | **`4,915.55`** (`4,724.7` avg) | **`+11.67%`** | `117.09` | **`116.78`** (`116.16` avg) | `-0.26%` |
+| `8,192` | `3,997.94` | **`4,399.76`** (`4,340.3` avg) | **`+10.05%`** | `109.91` | **`109.88`** (`109.13` avg) | `-0.03%` |
+| `16,384` | `3,612.53` | **`3,938.30`** (`3,864.3` avg) | **`+9.02%`** | `106.99` | **`106.81`** (`106.08` avg) | `-0.17%` |
+| `32,768` | `3,460.62` | **`3,752.12`** (`3,711.9` avg) | **`+8.42%`** | `109.10` | **`109.17`** (`108.44` avg) | **`+0.07%`** |
+| `49,152` | `3,307.15` | **`3,568.17`** (`3,385.8` avg) | **`+7.89%`** | `107.00` | **`107.00`** (`106.24` avg) | **`0.00%`** |
+
+#### Gate 3C: `22/22` Held-Out Qualification, Official Smokes, Phase 6–10 Server Suite & Hermes Cache Suite
+- **`qualify10`** (`runs/phase10/gate3_rc1_qualify10.json`): **`10/10`**, `0` unsupported/hallucinated claims, **`13.685 s` total task wall** (`-13.4%` vs opt9 `15.81 s`), **`1.1834 Wh`** (`-25.7%` energy), `183.50 tok/s` mean (`179.01` agg, `198.45` peak), `12K` prefill **`3,682.1 tok/s`** (`+9.1%` vs opt9), `6,661.9 MiB` min free VRAM, **`0.0 MiB` swap delta**, **`0.0%` engram page-cache residency**, `idle_recovered: true`.
+- **Sampling & Grammar Smokes (`3/3` PASS)**: Official Thinking **`172.72 tok/s`** (`+3.9%` vs opt9), Official Non-Thinking `154.20 tok/s`, JSON Grammar **`183.31 tok/s`** (`+23.3%` vs opt9 `148.67`).
+- **`qualify12`** (`runs/phase10/gate3_rc1_qualify12.json`): **`12/12`** (`6/6` multi-turn peaking at **`200.69 tok/s`**, `6/6` concurrent 2-slot waves), **`26.429 s` wall** (`-6.4%` vs opt9 `28.23 s`), `6,634.1 MiB` min free VRAM, **`0.0 MiB` swap delta**, `idle_recovered: true`.
+- **Phase 6–10 Server Suite** (`runs/phase10/gate3_rc1_phase6_suite.json`):
+  - `ctx_32k` (`32,611` prompt): **PASS**, **`3,451.4` pp** (`+8.1%`, **`ttft = 9.455 s`**, `-762 ms`) / `135.07 tok/s` tg (`14.891 ms/step`)
+  - `ctx_49k` (`48,906` prompt): **PASS**, **`3,374.8` pp** (`+7.8%`, **`ttft = 14.500 s`**, `-1.131 s`) / **`141.16 tok/s`** tg (`+5.1%`, `14.096 ms/step`)
+  - `dual_32k` (concurrent 2-slot 32K): **`2/2` PASS**, **`wall = 21.133 s`** (`-1.80 s` vs opt9), `tgs = [137.88, 76.05]` (**`+20.1%` faster slow slot**)
+  - Full-length Official Thinking (`temp=1.0, top_p=0.95, top_k=20`): **`174.12 tok/s`** mean (`175.42 / 172.82 tok/s`, **`13.279 ms/step`** vs opt9 `13.564 ms/step`, **`-0.285 ms/step`**)
+  - Sustained 8-node JSON Schema grammar: **PASS** (`8/8` nodes, **`192.63 tok/s`**, **`12.879 ms/step`**, `+1.5%` vs opt9)
+- **Hermes Multi-Turn Cache Suite** (`runs/phase10/gate3_rc1_hermes_cache.json`, `--slot-prompt-similarity 0.50`):
+  - Scenario A (Non-Thinking `8.2K` warm): `63.5 ms` mean (`47.31 ms` min, `99.47%` min hit; vs `87.17 ms` baseline)
+  - Scenario B (Thinking `8.2K` warm, stripped `<think>`): `70.25 ms` mean (`66.18 ms` t2, `99.25%` min hit; vs `91.55 ms` baseline)
+  - Scenario C (Late system-prompt mutation): **`7,680 / 8,192 (93.75%)`**, **`250.46 ms`** (vs `0%` / `2,095 ms` baseline — **`8.4×` faster**)
+  - Scenario D (`11.3K` + `41`-tok aux isolation): **`retained = True`**, **`16,732 / 16,759 (99.84%)`**, **`58.16 ms`** (vs `retained = False` / `4,536 ms` baseline — **`78.0×` faster**)
+
+### Gate 4 — 60-Minute Guarded Soak (`runs/phase10/soak_opt10_rc1_60m/gate4_opt10_rc1_soak_60m.summary.json`)
+- **Duration**: `3,601.97 s` (`415` full cycles, `+5.3%` vs opt9's `394`)
+- **Correctness**: **`1,662 / 1,662` tasks passed (`100.0%`, `+85` more tasks than opt9)**, **`0` failures**, **`0` HTTP errors**, **`0` guard trips**
+- **Memory & Swap Stability**: **`6,604.5 MiB` min free VRAM** (`+1,297 MiB` more headroom than opt9, **`0.33 MiB` Q1→Q4 VRAM drift** = zero leak), **`0.0 MiB` swap delta**, **`0.0 MiB` GTT drift** (`+71.1 MiB` locked across all 60 minutes), **`35,189.1 MiB` (`34.4 GiB`)** min free host RAM, **`0.0% → 0.0%`** redundant engram page-cache residency (`POSIX_FADV_DONTNEED`)
+- **Throughput Stability**: Q1 **`163.22 tok/s`** → Q4 **`163.26 tok/s`** (**`+0.02%` drift**, `< 1%` gate; `+1.1%` higher sustained soak throughput than opt9)
+- **Thermals & Power**: Peak hotspot **`89.0°C`** (steady `82–87°C`), peak VRAM **`80.0°C`**, total GPU energy **`277.593 Wh`**, **`idle_recovered: true`**.
+
+---
+
+## 14. Deliverables, Patch Manifest & Cutover Commands
 
 ### Unified Patch Series (`patches/` on top of `llama.cpp` `78ab1ed22`)
 1. `0001`–`0009`: Certified Phase 2–4 RDNA 4 foundation (`qwen4-opt-rc1`, `231766e15`)
@@ -502,26 +602,25 @@ All weights were downloaded from `unsloth/Qwen4-35B-A3B-GGUF` (`85a51187d937d87d
 3. `0014`–`0020`: Certified Phase 6 kernels (`qwen4-opt6-rc1`, `60735ffd9`)
 4. `0021`–`0025`: Certified Phase 7 kernels (`qwen4-opt7-rc1`, `b40d6b331`)
 5. `0026`–`0029`: Certified Phase 8 kernels & graph cache (`qwen4-opt8-rc1`, `027f293ac`)
-6. `0030-qwen4-opt9a1-evict-Linux-page-cache-with-POSIX_FADV_.patch`
-7. `0031-qwen4-opt9a2-GPU-assisted-lossless-grammar-sampling-.patch`
-8. `0032-qwen4-opt9b1a-enable-sparse-GQA-FlashAttention-prefi.patch`
-9. `0033-qwen4-opt9b1c-KHR_coopmat-16x16x16-FP16-FP32-WMMA-pr.patch`
-10. `0034-vulkan-fuse-MoE-expert-weighting-MUL-VIEW-MULTI_ADD-.patch`
-11. `0035-server-add-decode-priority-prefill-interleaving-for-.patch`
+6. `0030`–`0035`: Certified Phase 9 page-cache eviction, GPU grammar, sparse GQA/WMMA indexer/MoE sum & dual-32K interleaving (`qwen4-opt9-rc1`, `401a13e02`)
+7. `0036-qwen4-opt10a1-RDNA4-KHR_coopmat-128x64-FP16-MUL_MAT_.patch`
+8. `0037-qwen4-opt10a2-fused-Wave32-KHR_coopmat-Q8_0_HC_PRE_G.patch`
+9. `0038-qwen4-opt10b-gate-short-turn-trailing-checkpoint-spl.patch`
+10. `0039-qwen4-opt10c1-fused-single-WG-Vulkan-probabilistic-s.patch`
 
 ### Staged Release Builds & Profile Registry
-- Canonical Phase 9 build: `<repo-root>/builds/qwen4-opt9-rc1/` (`SHA256SUMS` tracked)
-- Space-free systemd mirror: `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/builds/qwen4-opt9-rc1/`
-- Registered profile in `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py`: **`qwen4_opt9_engram_q8`** (retaining `qwen4_opt8_engram_q8`, `qwen4_opt7_engram_q8`, `qwen4_opt6_engram_q8`, `qwen4_opt5_engram_q8`, `qwen4_udq4_engram_q8`, and `inkling_opt6_dspark` for instant rollback)
-- Live service status: **Promoted to `qwen4_opt9_engram_q8` (`Qwen4-35B-A3B-UD-Q4_K_XL`) on `disiri-llama-server.service` and Hermes** (`127.0.0.1:8080`, `/health` OK).
+- Canonical Phase 10 build: `<repo-root>/builds/qwen4-opt10-rc1/` (`SHA256SUMS` tracked)
+- Space-free systemd mirror: `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/builds/qwen4-opt10-rc1/`
+- Registered profile in `$HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py`: **`qwen4_opt10_engram_q8`** (`--slot-prompt-similarity 0.50`, `--cache-ram 0`, retaining `qwen4_opt9_engram_q8`..`qwen4_udq4_engram_q8` and `inkling_opt6_dspark` for instant rollback)
+- Live service status: **Promoted to `qwen4_opt10_engram_q8` (`Qwen4-35B-A3B-UD-Q4_K_XL`) on `disiri-llama-server.service` and Hermes** (`127.0.0.1:8080`, `/health` OK).
 
 ### One-Command Cutover / Rollback
 ```bash
-# Switch DISIRI live to certified Phase 9 Qwen4-35B-A3B (qwen4-opt9-rc1 + DVM3):
-python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt9_engram_q8
+# Switch DISIRI live to certified Phase 10 Qwen4-35B-A3B (qwen4-opt10-rc1 + DVM3 + Hermes prefix cache):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt10_engram_q8
 
-# Instant rollback to Phase 8 Qwen4, Phase 7 Qwen4, or Inkling-2-Mini:
+# Instant rollback to Phase 9 Qwen4, Phase 8 Qwen4, or Inkling-2-Mini:
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt9_engram_q8
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt8_engram_q8
-python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt7_engram_q8
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch inkling_opt6_dspark
 ```

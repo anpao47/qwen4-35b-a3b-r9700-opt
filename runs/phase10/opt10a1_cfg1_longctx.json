@@ -1,0 +1,61 @@
+{
+  "label": "opt10a1_cfg1",
+  "suite": "phase6_suite",
+  "wall_s": 49.47,
+  "gpu_energy_wh": 2.4725,
+  "peak_hotspot_c": 86.0,
+  "peak_vram_c": 71.0,
+  "min_free_vram_mib": 5303.5,
+  "peak_added_gtt_mib": 68.2,
+  "min_ram_avail_mib": 35183.2,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "results": {
+    "long_context": {
+      "ctx_32k": {
+        "wall_s": 11.939,
+        "ttft_any_s": 10.09,
+        "ttft_content_s": 10.09,
+        "reasoning_chars": 0,
+        "prompt_n": 32611,
+        "prompt_ms": 10082.39,
+        "prompt_per_sec": 3234.45,
+        "predicted_n": 237,
+        "predicted_ms": 1849.74,
+        "predicted_per_sec": 127.59,
+        "draft_n": 250,
+        "draft_n_accepted": 112,
+        "draft_accept_pct": 44.8,
+        "n_steps": 125,
+        "tok_per_step": 1.896,
+        "step_wall_ms": 14.798,
+        "passed": true,
+        "expected_code": "ALPHA-7391-ZETA",
+        "content_preview": "The authorized override verification key for sector 9 is **ALPHA-7391-ZETA**.\n\nDeterministic checksum auditing is essential in distributed storage because it provides a mathematically verifiable guarantee that data has n"
+      },
+      "ctx_49k": {
+        "wall_s": 17.0,
+        "ttft_any_s": 15.356,
+        "ttft_content_s": 15.356,
+        "reasoning_chars": 0,
+        "prompt_n": 48906,
+        "prompt_ms": 15347.64,
+        "prompt_per_sec": 3186.55,
+        "predicted_n": 223,
+        "predicted_ms": 1644.05,
+        "predicted_per_sec": 135.03,
+        "draft_n": 232,
+        "draft_n_accepted": 106,
+        "draft_accept_pct": 45.69,
+        "n_steps": 117,
+        "tok_per_step": 1.906,
+        "step_wall_ms": 14.052,
+        "passed": true,
+        "expected_code": "OMEGA-9482-KILO",
+        "content_preview": "The authorized override verification key for sector 9 is **OMEGA-9482-KILO**.\n\nDeterministic checksum auditing ensures that every data block traversing a distributed storage subsystem can be independently verified agains"
+      }
+    }
+  },
+  "attribution": null
+}

@@ -1,0 +1,286 @@
+From 3f3c053dfb9db777bd36423d72c5542dd71c92ba Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 12:09:45 -0500
+Subject: [PATCH 37/39] qwen4-opt10a2: fused Wave32 KHR_coopmat
+ Q8_0_HC_PRE_GATED prefill shader (n>=5)
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   1 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  31 +++-
+ .../q8_0_hc_pre_gated_mm_cm1.comp             | 172 ++++++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   3 +
+ 4 files changed, 202 insertions(+), 5 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated_mm_cm1.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 8ddbb4032..fe4fb5164 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1052,6 +1052,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_gdn_replay_gather3_f32;
+     vk_pipeline pipeline_gdn_conv_replay_silu_f32;
+     vk_pipeline pipeline_q8_0_hc_pre_gated_f32[4];
++    vk_pipeline pipeline_q8_0_hc_pre_gated_mm_cm1_f32;
+     vk_pipeline pipeline_q8_0_hc_down_silu_f32[4];
+     vk_pipeline pipeline_q8_0_gate_up_silu_f32[4];
+     vk_pipeline pipeline_q8_0_matvec_dp4a_n4_f32;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index f122c4026..639028e5c 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4364,6 +4364,17 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+                     q8_0_hc_pre_gated_f32_len, q8_0_hc_pre_gated_f32_data,
+                     "main", 4, sizeof(vk_op_q8_0_hc_pre_gated_push_constants),
+                     {4, 1, 1}, {c + 1}, 1, true, true, 32);
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++                if (c == 0 && device->coopmat_support && device->coopmat_support_16x16x16_f32acc &&
++                    device->subgroup_basic && device->subgroup_require_full_support &&
++                    device->subgroup_size_control && device->subgroup_min_size <= 32u && device->subgroup_max_size >= 32u) {
++                    ggml_vk_create_pipeline(device, device->pipeline_q8_0_hc_pre_gated_mm_cm1_f32,
++                        "q8_0_hc_pre_gated_mm_cm1_f32",
++                        q8_0_hc_pre_gated_mm_f32_cm1_len, q8_0_hc_pre_gated_mm_f32_cm1_data,
++                        "main", 4, sizeof(vk_op_q8_0_hc_pre_gated_push_constants),
++                        {32, 64, 1}, {}, 1, true, true, 32);
++                }
++#endif
+                 ggml_vk_create_pipeline(device, device->pipeline_q8_0_hc_down_silu_f32[c],
+                     ("q8_0_hc_down_silu_f32_n" + std::to_string(c + 1)).c_str(),
+                     q8_0_hc_down_silu_f32_len, q8_0_hc_down_silu_f32_data,
+@@ -14135,11 +14146,17 @@ static bool ggml_vk_parse_q8_0_hc_pre_gated(const ggml_backend_vk_context * ctx,
+     if (a->ne[0] != 256 || a->ne[2] != 1 || a->ne[3] != 1 || b->ne[0] != 256 || b->ne[2] != 1 || b->ne[3] != 1) {
+         return false;
+     }
+-    if ((a->ne[1] % 4) != 0 || b->ne[1] < 1 || b->ne[1] > 4) {
++    if ((a->ne[1] % 4) != 0 || b->ne[1] < 1) {
+         return false;
+     }
+-    if (!ctx->device->pipeline_q8_0_hc_pre_gated_f32[b->ne[1] - 1]) {
+-        return false;
++    if (b->ne[1] <= 4) {
++        if (!ctx->device->pipeline_q8_0_hc_pre_gated_f32[b->ne[1] - 1]) {
++            return false;
++        }
++    } else {
++        if (!ctx->device->pipeline_q8_0_hc_pre_gated_mm_cm1_f32) {
++            return false;
++        }
+     }
+     if (!ggml_is_contiguous(a) || b->nb[0] != sizeof(float) || (b->nb[1] % (4 * sizeof(float))) != 0) {
+         return false;
+@@ -14223,7 +14240,9 @@ static void ggml_vk_q8_0_hc_pre_gated(ggml_backend_vk_context * ctx, vk_context&
+     const bool ok = ggml_vk_parse_q8_0_hc_pre_gated(ctx, cgraph, node_idx, false, info);
+     GGML_ASSERT(ok);
+ 
+-    vk_pipeline pipeline = ctx->device->pipeline_q8_0_hc_pre_gated_f32[info.n_tokens - 1];
++    const bool use_mm_cm1 = info.n_tokens > 4u;
++    vk_pipeline pipeline = use_mm_cm1 ? ctx->device->pipeline_q8_0_hc_pre_gated_mm_cm1_f32
++                                      : ctx->device->pipeline_q8_0_hc_pre_gated_f32[info.n_tokens - 1];
+     ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
+ 
+     const vk_subbuffer a_buf = ggml_vk_tensor_subbuffer(ctx, info.a);
+@@ -14246,7 +14265,9 @@ static void ggml_vk_q8_0_hc_pre_gated(ggml_backend_vk_context * ctx, vk_context&
+         info.scale,
+     };
+ 
+-    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, x_buf, d_buf }, pc, { info.n_embd, 1u, 1u });
++    const std::array<uint32_t, 3> elems = use_mm_cm1 ? std::array<uint32_t, 3>{ info.n_embd, info.n_tokens, 1u }
++                                                     : std::array<uint32_t, 3>{ info.n_embd, 1u, 1u };
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, x_buf, d_buf }, pc, elems);
+ }
+ 
+ struct vk_gdn_conv_replay_silu_info {
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated_mm_cm1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated_mm_cm1.comp
+new file mode 100644
+index 000000000..d26fb13e6
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_pre_gated_mm_cm1.comp
+@@ -0,0 +1,172 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types : require
++#extension GL_KHR_memory_scope_semantics : require
++#extension GL_KHR_cooperative_matrix : require
++#extension GL_KHR_shader_subgroup_basic : require
++
++#include "types.glsl"
++
++// Fused KHR_coopmat 16x16x16 FP16->FP32 WMMA prefill Q8_0(K=256) + DSV4_HC_PRE(gated=1).
++// Eliminates the 33.55 MB/layer intermediate gate write+read across all 79 Qwen4 HC pre-gates.
++// 4 Wave32 subgroups (128 threads): subgroup sg owns stream ih = sg (32 embd rows x 64 tokens).
++// All 4 subgroups share buf_b (64 x 32 f16) and cooperatively reduce across ih=0..3 in epilogue.
++layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0, std430) readonly  buffer A { block_q8_0_packed16 data_a[]; };
++layout(binding = 1, std430) readonly  buffer B { vec4 data_b[]; };
++layout(binding = 2, std430) readonly  buffer X { float data_x[]; };
++layout(binding = 3, std430) writeonly buffer D { float data_d[]; };
++
++layout(push_constant) uniform parameter {
++    uint n_embd;
++    uint n_tokens;
++    uint nbb1;
++    uint nbx0;
++    uint nbx1;
++    uint nbx2;
++    uint nbd0;
++    uint nbd1;
++    uint b_off;
++    uint x_off;
++    uint d_off;
++    float scale;
++} p;
++
++#define BM_EMBD  32u
++#define BN       64u
++#define BK       32u
++#define A_STRIDE 40u
++#define B_STRIDE 40u
++
++shared float16_t buf_a[4u * BM_EMBD * A_STRIDE];
++shared float16_t buf_b[BN * B_STRIDE];
++shared float     stage[4u * 256u];
++
++void main() {
++    const uint tid  = gl_LocalInvocationID.x;
++    const uint sg   = gl_SubgroupID;
++    const uint lane = gl_SubgroupInvocationID;
++
++    const uint wg_m = gl_WorkGroupID.x * BM_EMBD;
++    const uint wg_n = gl_WorkGroupID.y * BN;
++
++    const uint b_off_v4 = p.b_off >> 2u;
++    const uint nbb1_v4  = p.nbb1 >> 2u;
++
++    const uint row_b_base = tid >> 3u;   // 0..15
++    const uint col_v4     = tid & 7u;    // 0..7 (each vec4 = 4 elements along K=32)
++
++    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc[8];
++    [[unroll]] for (uint i = 0u; i < 8u; ++i) {
++        acc[i] = coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0f);
++    }
++
++    const uint gr = wg_m + lane;
++    const uint a_sg_base = sg * (BM_EMBD * A_STRIDE);
++    const uint a_row_base = a_sg_base + lane * A_STRIDE;
++
++    // K = 256 = 8 Q8_0 blocks of 32 elements each
++    for (uint kb = 0u; kb < 8u; ++kb) {
++        // 1. Subgroup sg loads its 32 rows of stream ih = sg for Q8_0 block kb (1 block per lane)
++        if (gr < p.n_embd) {
++            const uint bidx = (sg * p.n_embd + gr) * 8u + kb;
++            const float16_t da = data_a[bidx].d;
++            [[unroll]] for (uint j = 0u; j < 16u; ++j) {
++                const int q16 = int(data_a[bidx].qs[j]);
++                const float16_t q0 = float16_t(bitfieldExtract(q16, 0, 8));
++                const float16_t q1 = float16_t(bitfieldExtract(q16, 8, 8));
++                buf_a[a_row_base + 2u * j + 0u] = da * q0;
++                buf_a[a_row_base + 2u * j + 1u] = da * q1;
++            }
++        } else {
++            [[unroll]] for (uint j = 0u; j < 32u; ++j) {
++                buf_a[a_row_base + j] = float16_t(0.0);
++            }
++        }
++
++        // 2. All 128 threads cooperatively load 64 x 32 B tile (4 vec4s per thread, 100% coalesced)
++        const uint k_v4 = kb * 8u + col_v4;
++        const uint col_k = col_v4 * 4u;
++        [[unroll]] for (uint u = 0u; u < 4u; ++u) {
++            const uint rb = u * 16u + row_b_base;
++            const uint gt = wg_n + rb;
++            const uint b_dst = rb * B_STRIDE + col_k;
++            if (gt < p.n_tokens) {
++                const vec4 bv = data_b[b_off_v4 + gt * nbb1_v4 + k_v4];
++                buf_b[b_dst + 0u] = float16_t(bv.x);
++                buf_b[b_dst + 1u] = float16_t(bv.y);
++                buf_b[b_dst + 2u] = float16_t(bv.z);
++                buf_b[b_dst + 3u] = float16_t(bv.w);
++            } else {
++                buf_b[b_dst + 0u] = float16_t(0.0);
++                buf_b[b_dst + 1u] = float16_t(0.0);
++                buf_b[b_dst + 2u] = float16_t(0.0);
++                buf_b[b_dst + 3u] = float16_t(0.0);
++            }
++        }
++
++        barrier();
++
++        // 3. WMMA compute: 2 K-substeps (16 each) x 2 M-tiles (32) x 4 N-tiles (64)
++        coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> ma;
++        coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> mb;
++        [[unroll]] for (uint kk = 0u; kk < 32u; kk += 16u) {
++            [[unroll]] for (uint cm_r = 0u; cm_r < 2u; ++cm_r) {
++                coopMatLoad(ma, buf_a, a_sg_base + cm_r * 16u * A_STRIDE + kk, A_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                [[unroll]] for (uint cm_c = 0u; cm_c < 4u; ++cm_c) {
++                    coopMatLoad(mb, buf_b, cm_c * 16u * B_STRIDE + kk, B_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
++                    acc[cm_r * 4u + cm_c] = coopMatMulAdd(ma, mb, acc[cm_r * 4u + cm_c]);
++                }
++            }
++        }
++
++        barrier();
++    }
++
++    // 4. Fused epilogue: reduce 4 streams with sigmoid(gate) * x and write dst once
++    const uint r_out  = tid & 15u;          // 0..15 (coalesced along n_embd)
++    const uint c_out0 = tid >> 4u;          // 0..7
++    const uint c_out1 = c_out0 + 8u;        // 8..15
++
++    [[unroll]] for (uint cm_r = 0u; cm_r < 2u; ++cm_r) {
++        const uint gi = wg_m + cm_r * 16u + r_out;
++        const bool valid_m = gi < p.n_embd;
++        [[unroll]] for (uint cm_c = 0u; cm_c < 4u; ++cm_c) {
++            const uint gt_base = wg_n + cm_c * 16u;
++            if (gt_base >= p.n_tokens) {
++                break;
++            }
++            coopMatStore(acc[cm_r * 4u + cm_c], stage, sg * 256u, 16u, gl_CooperativeMatrixLayoutColumnMajor);
++            barrier();
++
++            if (valid_m) {
++                const uint gt0 = gt_base + c_out0;
++                if (gt0 < p.n_tokens) {
++                    const uint xb0 = p.x_off + gt0 * p.nbx2 + gi;
++                    const uint s0  = c_out0 * 16u + r_out;
++                    float sum0 = 0.0f;
++                    [[unroll]] for (uint ih = 0u; ih < 4u; ++ih) {
++                        const float gv = stage[ih * 256u + s0];
++                        sum0 = fma(data_x[xb0 + ih * p.nbx1], 1.0f / (1.0f + exp(-gv)), sum0);
++                    }
++                    data_d[p.d_off + gt0 * p.nbd1 + gi] = p.scale * sum0;
++                }
++                const uint gt1 = gt_base + c_out1;
++                if (gt1 < p.n_tokens) {
++                    const uint xb1 = p.x_off + gt1 * p.nbx2 + gi;
++                    const uint s1  = c_out1 * 16u + r_out;
++                    float sum1 = 0.0f;
++                    [[unroll]] for (uint ih = 0u; ih < 4u; ++ih) {
++                        const float gv = stage[ih * 256u + s1];
++                        sum1 = fma(data_x[xb1 + ih * p.nbx1], 1.0f / (1.0f + exp(-gv)), sum1);
++                    }
++                    data_d[p.d_off + gt1 * p.nbd1 + gi] = p.scale * sum1;
++                }
++            }
++            barrier();
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 19be172a6..4a4dc0825 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1147,6 +1147,9 @@ void process_shaders() {
+     string_to_spv("dsv4_hc_post_v4_f32",         "dsv4_hc_post_v4.comp", {});
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+     string_to_spv("q8_0_hc_pre_gated_f32",       "q8_0_hc_pre_gated.comp", {});
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    string_to_spv("q8_0_hc_pre_gated_mm_f32",    "q8_0_hc_pre_gated_mm_cm1.comp", {}, true, true, false, false);
++#endif
+     string_to_spv("q8_0_hc_down_silu_f32",       "q8_0_hc_down_silu.comp", {});
+     string_to_spv("q8_0_gate_up_silu_f32",       "q8_0_gate_up_silu.comp", {});
+     string_to_spv("q8_0_matvec_dp4a_f32",        "q8_0_matvec_dp4a.comp", {});
+-- 
+2.43.0
+

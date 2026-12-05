@@ -1,0 +1,42 @@
+{
+  "ablation": "gate1_cache_ram_0_vs_1024",
+  "build": "qwen4-opt10b",
+  "cache_ram_0": {
+    "cache_ram": 0,
+    "s1_cold_prompt_ms": 1837.08,
+    "s1_return_cache_n": 6144,
+    "s1_return_total_n": 6568,
+    "s1_return_hit_pct": 93.54,
+    "s1_return_prompt_ms": 203.53,
+    "warm_reply": "WARM_OK",
+    "wake_reply": "WAKE_OK",
+    "wake_latency_s": 0.137,
+    "min_free_vram_mib": 5362.4,
+    "active_added_gtt_mib": 68.2,
+    "d3cold_evicted_gtt_mib": 68.2,
+    "d3cold_min_ram_avail_mib": 35011.8,
+    "min_ram_avail_mib": 34895.1,
+    "active_swap_delta_mib": 0.0,
+    "idle_recovered": true
+  },
+  "cache_ram_1024": {
+    "cache_ram": 1024,
+    "s1_cold_prompt_ms": 1819.57,
+    "s1_return_cache_n": 6144,
+    "s1_return_total_n": 6568,
+    "s1_return_hit_pct": 93.54,
+    "s1_return_prompt_ms": 202.74,
+    "warm_reply": "WARM_OK",
+    "wake_reply": "WAKE_OK",
+    "wake_latency_s": 0.138,
+    "min_free_vram_mib": 5362.3,
+    "active_added_gtt_mib": 68.2,
+    "d3cold_evicted_gtt_mib": 153.4,
+    "d3cold_min_ram_avail_mib": 34756.9,
+    "min_ram_avail_mib": 34756.9,
+    "active_swap_delta_mib": 0.0,
+    "idle_recovered": true
+  },
+  "multi_session_return_speedup_x": 1.0,
+  "promote_cache_ram_1024": false
+}

@@ -1,0 +1,712 @@
+From d809c2c24fb8ddf0fbed2d317a9bc197abd5fce3 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 12:46:03 -0500
+Subject: [PATCH 39/39] qwen4-opt10c1: fused single-WG Vulkan probabilistic
+ sampler (top_p + min_p + temp + dist, k<=64)
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |  15 +
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   2 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 392 +++++++++++++++++-
+ .../vulkan-shaders/fused_prob_sampler.comp    | 166 ++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   1 +
+ 5 files changed, 568 insertions(+), 8 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/fused_prob_sampler.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 83da7ef65..5e72247aa 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -1161,6 +1161,21 @@ struct vk_op_q8_0_hc_down_silu_push_constants {
+     float    scale;
+ };
+ 
++struct vk_op_fused_prob_sampler_push_constants {
++    uint32_t k;
++    uint32_t has_min_p;
++    float    top_p;
++    float    log_min_p;
++    float    inv_temp;
++    uint32_t logits_in_off;
++    uint32_t cand_in_off;
++    uint32_t uniform_off;
++    uint32_t sampled_off;
++    uint32_t probs_off;
++    uint32_t logits_out_off;
++    uint32_t cand_out_off;
++};
++
+ struct vk_op_q8_0_hc_pre_gated_push_constants {
+     uint32_t n_embd;
+     uint32_t n_tokens;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index fe4fb5164..9c7a80d80 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1053,6 +1053,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_gdn_conv_replay_silu_f32;
+     vk_pipeline pipeline_q8_0_hc_pre_gated_f32[4];
+     vk_pipeline pipeline_q8_0_hc_pre_gated_mm_cm1_f32;
++    vk_pipeline pipeline_fused_prob_sampler_f32;
+     vk_pipeline pipeline_q8_0_hc_down_silu_f32[4];
+     vk_pipeline pipeline_q8_0_gate_up_silu_f32[4];
+     vk_pipeline pipeline_q8_0_matvec_dp4a_n4_f32;
+@@ -1468,6 +1469,7 @@ struct ggml_backend_vk_context {
+     bool fused_topk_qsa {};
+     bool fused_hc_post_gate {};
+     bool fused_q8_0_hc_pre_gated {};
++    bool fused_prob_sampler {};
+     bool fused_q8_0_hc_down_silu {};
+     bool fused_q8_0_gate_up_silu {};
+     bool fused_router_topk_moe {};
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 639028e5c..af0698e34 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4436,6 +4436,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+     ggml_vk_create_pipeline(device, device->pipeline_sigmoid_mul_add_f32,          "sigmoid_mul_add_f32",          sigmoid_mul_add_f32_len,          sigmoid_mul_add_f32_data,          "main", 4, sizeof(vk_sigmoid_mul_add_push_constants),           {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_add_softplus_mul_f32,         "add_softplus_mul_f32",         add_softplus_mul_f32_len,         add_softplus_mul_f32_data,         "main", 4, sizeof(vk_add_softplus_mul_push_constants),          {256, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_moe_weighted_sum_f32,         "moe_weighted_sum_f32",         moe_weighted_sum_f32_len,         moe_weighted_sum_f32_data,         "main", 3, sizeof(vk_op_moe_weighted_sum_push_constants),       {256, 1, 1}, {}, 1);
++    ggml_vk_create_pipeline(device, device->pipeline_fused_prob_sampler_f32,       "fused_prob_sampler_f32",       fused_prob_sampler_f32_len,       fused_prob_sampler_f32_data,       "main", 7, sizeof(vk_op_fused_prob_sampler_push_constants),     {1, 1, 1}, {}, 1);
+     if (device->subgroup_arithmetic && device->subgroup_require_full_support) {
+         const bool can_w32 = device->subgroup_size_control && device->subgroup_min_size <= 32u && device->subgroup_max_size >= 32u;
+         const bool can_w64 = device->subgroup_size == 64u || (device->subgroup_size_control && device->subgroup_min_size <= 64u && device->subgroup_max_size >= 64u);
+@@ -14122,6 +14123,366 @@ static void ggml_vk_q8_0_hc_down_silu(ggml_backend_vk_context * ctx, vk_context&
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, d0_buf, d1_buf }, pc, { (info.m + 1u) / 2u, 1u, 1u });
+ }
+ 
++struct vk_fused_prob_sampler_info {
++    const ggml_tensor * logits_in;
++    const ggml_tensor * cand_in;
++    const ggml_tensor * uniform_in;
++    const ggml_tensor * sampled_out;
++    const ggml_tensor * probs_out;
++    const ggml_tensor * logits_out;
++    const ggml_tensor * cand_out;
++    uint32_t k;
++    bool     has_min_p;
++    float    top_p;
++    float    log_min_p;
++    float    inv_temp;
++    int      n_extra;
++    uint64_t write_mask;
++};
++
++static bool ggml_vk_parse_fused_prob_sampler(const ggml_backend_vk_context * ctx, const ggml_cgraph * cgraph, int i, bool check_alloc, vk_fused_prob_sampler_info & info) {
++    if (!ctx->device->pipeline_fused_prob_sampler_f32) {
++        return false;
++    }
++    const ggml_tensor * n_sort = cgraph->nodes[i];
++    if (n_sort->op != GGML_OP_ARGSORT || n_sort->type != GGML_TYPE_I32 || !n_sort->src[0]) {
++        return false;
++    }
++    if ((ggml_sort_order) ggml_get_op_params_i32(n_sort, 0) != GGML_SORT_ORDER_DESC) {
++        return false;
++    }
++    const int64_t k = n_sort->ne[0];
++    if (k < 1 || k > 64 || ggml_nrows(n_sort) != 1) {
++        return false;
++    }
++    auto is_meta = [](const ggml_tensor * t) -> bool {
++        return ggml_is_empty(t) || t->op == GGML_OP_RESHAPE || t->op == GGML_OP_VIEW || t->op == GGML_OP_NONE;
++    };
++    auto unwrap = [](const ggml_tensor * t) -> const ggml_tensor * {
++        while (t && t->op == GGML_OP_RESHAPE && t->src[0]) {
++            t = t->src[0];
++        }
++        return t;
++    };
++    const ggml_tensor * logits_in = unwrap(n_sort->src[0]);
++    if (!logits_in || logits_in->type != GGML_TYPE_F32 || !ggml_is_contiguous(logits_in) || ggml_nelements(logits_in) != k) {
++        return false;
++    }
++
++    const int max_end = std::min(cgraph->n_nodes, i + 64);
++    int cur = i + 1;
++    auto next_op = [&]() -> int {
++        while (cur < max_end && is_meta(cgraph->nodes[cur])) {
++            ++cur;
++        }
++        return cur < max_end ? cur : -1;
++    };
++
++    const ggml_tensor * cand_in = nullptr;
++    const ggml_tensor * cand_out = nullptr;
++    int cand_out_idx = -1;
++    const ggml_tensor * sorted_logits = nullptr;
++
++    for (int step = 0; step < 2; ++step) {
++        int idx = next_op();
++        if (idx < 0) return false;
++        const ggml_tensor * nd = cgraph->nodes[idx];
++        if (nd->op != GGML_OP_GET_ROWS || unwrap(nd->src[1]) != n_sort) return false;
++        const ggml_tensor * base = unwrap(nd->src[0]);
++        if (!base || !ggml_is_contiguous(base) || ggml_nelements(base) != k) return false;
++        if (base == logits_in && nd->type == GGML_TYPE_F32 && !sorted_logits) {
++            sorted_logits = nd;
++        } else if (base->type == GGML_TYPE_I32 && nd->type == GGML_TYPE_I32 && !cand_out) {
++            cand_in = base;
++            cand_out = nd;
++            cand_out_idx = idx;
++        } else {
++            return false;
++        }
++        cur = idx + 1;
++    }
++    if (!sorted_logits || !cand_out || !cand_in) return false;
++
++    int idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_sm = cgraph->nodes[idx];
++    if (tp_sm->op != GGML_OP_SOFT_MAX || unwrap(tp_sm->src[0]) != sorted_logits || tp_sm->src[1] || tp_sm->src[2]) return false;
++    if (ggml_get_op_params_f32(tp_sm, 0) != 1.0f || ggml_get_op_params_f32(tp_sm, 1) != 0.0f) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_cdf = cgraph->nodes[idx];
++    if (tp_cdf->op != GGML_OP_CUMSUM || unwrap(tp_cdf->src[0]) != tp_sm) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_cdf_s = cgraph->nodes[idx];
++    if (tp_cdf_s->op != GGML_OP_SCALE || unwrap(tp_cdf_s->src[0]) != tp_cdf) return false;
++    if (ggml_get_op_params_f32(tp_cdf_s, 0) != -1.0f) return false;
++    const float top_p_val = ggml_get_op_params_f32(tp_cdf_s, 1);
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_mask = cgraph->nodes[idx];
++    if (tp_mask->op != GGML_OP_UNARY || ggml_get_unary_op(tp_mask) != GGML_UNARY_OP_STEP || unwrap(tp_mask->src[0]) != tp_cdf_s) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_idxf = cgraph->nodes[idx];
++    if (tp_idxf->op != GGML_OP_SUM || unwrap(tp_idxf->src[0]) != tp_mask) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_clamp = cgraph->nodes[idx];
++    if (tp_clamp->op != GGML_OP_CLAMP || unwrap(tp_clamp->src[0]) != tp_idxf) return false;
++    if (ggml_get_op_params_f32(tp_clamp, 0) != 0.0f || ggml_get_op_params_f32(tp_clamp, 1) != float(k - 1)) return false;
++    cur = idx + 1;
++
++    const ggml_tensor * tp_ones = nullptr;
++    const ggml_tensor * tp_idx_i32 = nullptr;
++    for (int step = 0; step < 2; ++step) {
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * nd = cgraph->nodes[idx];
++        if (nd->op == GGML_OP_SCALE && unwrap(nd->src[0]) == tp_clamp &&
++            ggml_get_op_params_f32(nd, 0) == 0.0f && ggml_get_op_params_f32(nd, 1) == 1.0f && !tp_ones) {
++            tp_ones = nd;
++        } else if (nd->op == GGML_OP_CPY && nd->type == GGML_TYPE_I32 && unwrap(nd->src[0]) == tp_clamp && !tp_idx_i32) {
++            tp_idx_i32 = nd;
++        } else {
++            return false;
++        }
++        cur = idx + 1;
++    }
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_mask2 = cgraph->nodes[idx];
++    if (tp_mask2->op != GGML_OP_SET_ROWS || unwrap(tp_mask2->src[0]) != tp_ones || unwrap(tp_mask2->src[1]) != tp_idx_i32 || unwrap(tp_mask2->src[2]) != tp_mask) {
++        return false;
++    }
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * tp_bias = cgraph->nodes[idx];
++    if (tp_bias->op != GGML_OP_LOG || unwrap(tp_bias->src[0]) != tp_mask2) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * cur_logits = cgraph->nodes[idx];
++    if (cur_logits->op != GGML_OP_ADD) return false;
++    if (!((unwrap(cur_logits->src[0]) == sorted_logits && unwrap(cur_logits->src[1]) == tp_bias) ||
++          (unwrap(cur_logits->src[1]) == sorted_logits && unwrap(cur_logits->src[0]) == tp_bias))) return false;
++    int logits_out_idx = idx;
++    cur = idx + 1;
++
++    bool has_min_p = false;
++    float log_min_p = 0.0f;
++    idx = next_op();
++    if (idx >= 0 && cgraph->nodes[idx]->op == GGML_OP_ARGMAX && unwrap(cgraph->nodes[idx]->src[0]) == cur_logits) {
++        const ggml_tensor * mp_arg = cgraph->nodes[idx];
++        cur = idx + 1;
++
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * mp_max = cgraph->nodes[idx];
++        if (mp_max->op != GGML_OP_GET_ROWS || unwrap(mp_max->src[0]) != cur_logits || unwrap(mp_max->src[1]) != mp_arg) return false;
++        cur = idx + 1;
++
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * mp_thr = cgraph->nodes[idx];
++        if (mp_thr->op != GGML_OP_SCALE || unwrap(mp_thr->src[0]) != mp_max || ggml_get_op_params_f32(mp_thr, 0) != 1.0f) return false;
++        log_min_p = ggml_get_op_params_f32(mp_thr, 1);
++        cur = idx + 1;
++
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * mp_sub = cgraph->nodes[idx];
++        if (mp_sub->op != GGML_OP_SUB || unwrap(mp_sub->src[0]) != cur_logits || unwrap(mp_sub->src[1]) != mp_thr) return false;
++        cur = idx + 1;
++
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * mp_mask = cgraph->nodes[idx];
++        if (mp_mask->op != GGML_OP_UNARY || ggml_get_unary_op(mp_mask) != GGML_UNARY_OP_STEP || unwrap(mp_mask->src[0]) != mp_sub) return false;
++        cur = idx + 1;
++
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * mp_bias = cgraph->nodes[idx];
++        if (mp_bias->op != GGML_OP_LOG || unwrap(mp_bias->src[0]) != mp_mask) return false;
++        cur = idx + 1;
++
++        idx = next_op(); if (idx < 0) return false;
++        const ggml_tensor * mp_add = cgraph->nodes[idx];
++        if (mp_add->op != GGML_OP_ADD) return false;
++        if (!((unwrap(mp_add->src[0]) == cur_logits && unwrap(mp_add->src[1]) == mp_bias) ||
++              (unwrap(mp_add->src[1]) == cur_logits && unwrap(mp_add->src[0]) == mp_bias))) return false;
++        cur_logits = mp_add;
++        logits_out_idx = idx;
++        has_min_p = true;
++        cur = idx + 1;
++        idx = next_op();
++    }
++
++    float inv_temp = 1.0f;
++    if (idx >= 0 && cgraph->nodes[idx]->op == GGML_OP_SCALE && unwrap(cgraph->nodes[idx]->src[0]) == cur_logits &&
++        ggml_get_op_params_f32(cgraph->nodes[idx], 1) == 0.0f && ggml_get_op_params_f32(cgraph->nodes[idx], 0) > 0.0f) {
++        inv_temp = ggml_get_op_params_f32(cgraph->nodes[idx], 0);
++        cur_logits = cgraph->nodes[idx];
++        logits_out_idx = idx;
++        cur = idx + 1;
++        idx = next_op();
++    }
++
++    if (idx < 0) return false;
++    const ggml_tensor * probs_out = cgraph->nodes[idx];
++    if (probs_out->op != GGML_OP_SOFT_MAX || unwrap(probs_out->src[0]) != cur_logits || probs_out->src[1] || probs_out->src[2]) return false;
++    if (ggml_get_op_params_f32(probs_out, 0) != 1.0f || ggml_get_op_params_f32(probs_out, 1) != 0.0f) return false;
++    int probs_out_idx = idx;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_cdf = cgraph->nodes[idx];
++    if (d_cdf->op != GGML_OP_CUMSUM || unwrap(d_cdf->src[0]) != probs_out) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_diff = cgraph->nodes[idx];
++    if (d_diff->op != GGML_OP_SUB || unwrap(d_diff->src[0]) != d_cdf || !d_diff->src[1]) return false;
++    const ggml_tensor * uniform_in = unwrap(d_diff->src[1]);
++    if (!uniform_in || uniform_in->type != GGML_TYPE_F32 || ggml_nelements(uniform_in) != 1) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_mask = cgraph->nodes[idx];
++    if (d_mask->op != GGML_OP_UNARY || ggml_get_unary_op(d_mask) != GGML_UNARY_OP_STEP || unwrap(d_mask->src[0]) != d_diff) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_idxf = cgraph->nodes[idx];
++    if (d_idxf->op != GGML_OP_SUM || unwrap(d_idxf->src[0]) != d_mask) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_clamp = cgraph->nodes[idx];
++    if (d_clamp->op != GGML_OP_CLAMP || unwrap(d_clamp->src[0]) != d_idxf) return false;
++    if (ggml_get_op_params_f32(d_clamp, 0) != 1.0f || ggml_get_op_params_f32(d_clamp, 1) != float(k)) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_idx_f = cgraph->nodes[idx];
++    if (d_idx_f->op != GGML_OP_SCALE || unwrap(d_idx_f->src[0]) != d_clamp) return false;
++    if (ggml_get_op_params_f32(d_idx_f, 0) != -1.0f || ggml_get_op_params_f32(d_idx_f, 1) != float(k)) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * d_idx_i32 = cgraph->nodes[idx];
++    if (d_idx_i32->op != GGML_OP_CPY || d_idx_i32->type != GGML_TYPE_I32 || unwrap(d_idx_i32->src[0]) != d_idx_f) return false;
++    cur = idx + 1;
++
++    idx = next_op(); if (idx < 0) return false;
++    const ggml_tensor * sampled_out = cgraph->nodes[idx];
++    if (sampled_out->op != GGML_OP_GET_ROWS || sampled_out->type != GGML_TYPE_I32 || ggml_nelements(sampled_out) != 1) return false;
++    if (unwrap(sampled_out->src[0]) != cand_out || unwrap(sampled_out->src[1]) != d_idx_i32) return false;
++    const int end_idx = idx;
++    if (end_idx - i >= 64) return false;
++
++    if (!ggml_is_contiguous(cand_out) || !ggml_is_contiguous(cur_logits) || !ggml_is_contiguous(probs_out) || !ggml_is_contiguous(sampled_out)) {
++        return false;
++    }
++    auto is_allowed_out = [&](const ggml_tensor * t) -> bool {
++        const ggml_tensor * u = unwrap(t);
++        return u == cand_out || u == cur_logits || u == probs_out || u == sampled_out;
++    };
++    for (int j = i; j <= end_idx; ++j) {
++        const ggml_tensor * nj = cgraph->nodes[j];
++        if (is_allowed_out(nj)) continue;
++        int internal_uses = 0;
++        for (int m = j; m <= end_idx; ++m) {
++            for (int s = 0; s < GGML_MAX_SRC; ++s) {
++                if (cgraph->nodes[m]->src[s] == nj) {
++                    ++internal_uses;
++                }
++            }
++        }
++        if (ggml_node_get_use_count(cgraph, j) != internal_uses) {
++            return false;
++        }
++    }
++
++    if (check_alloc) {
++        const ggml_tensor * ins[3]  = { logits_in, cand_in, uniform_in };
++        const ggml_tensor * outs[4] = { sampled_out, probs_out, cur_logits, cand_out };
++        for (const ggml_tensor * t : ins) {
++            if (!t->buffer || (get_misalign_bytes(ctx, t) % 4) != 0) return false;
++        }
++        for (const ggml_tensor * t : outs) {
++            if (!t->buffer || (get_misalign_bytes(ctx, t) % 4) != 0) return false;
++        }
++        for (const ggml_tensor * o : outs) {
++            for (const ggml_tensor * in_t : ins) {
++                if (ggml_vk_tensors_overlap(o, in_t, false)) return false;
++            }
++        }
++        for (int a = 0; a < 4; ++a) {
++            for (int b = a + 1; b < 4; ++b) {
++                if (ggml_vk_tensors_overlap(outs[a], outs[b], false)) return false;
++            }
++        }
++    }
++
++    uint64_t wmask = 0;
++    wmask |= (1ULL << (cand_out_idx - i));
++    wmask |= (1ULL << (logits_out_idx - i));
++    wmask |= (1ULL << (probs_out_idx - i));
++    wmask |= (1ULL << (end_idx - i));
++
++    info.logits_in   = logits_in;
++    info.cand_in     = cand_in;
++    info.uniform_in  = uniform_in;
++    info.sampled_out = sampled_out;
++    info.probs_out   = probs_out;
++    info.logits_out  = cur_logits;
++    info.cand_out    = cand_out;
++    info.k           = (uint32_t) k;
++    info.has_min_p   = has_min_p;
++    info.top_p       = top_p_val;
++    info.log_min_p   = log_min_p;
++    info.inv_temp    = inv_temp;
++    info.n_extra     = end_idx - i;
++    info.write_mask  = wmask;
++    return true;
++}
++
++static void ggml_vk_fused_prob_sampler(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
++    vk_fused_prob_sampler_info info {};
++    const bool ok = ggml_vk_parse_fused_prob_sampler(ctx, cgraph, node_idx, false, info);
++    GGML_ASSERT(ok);
++
++    vk_pipeline pipeline = ctx->device->pipeline_fused_prob_sampler_f32;
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    const vk_subbuffer b_lin  = ggml_vk_tensor_subbuffer(ctx, info.logits_in, true);
++    const vk_subbuffer b_cin  = ggml_vk_tensor_subbuffer(ctx, info.cand_in, true);
++    const vk_subbuffer b_uni  = ggml_vk_tensor_subbuffer(ctx, info.uniform_in, true);
++    const vk_subbuffer b_sout = ggml_vk_tensor_subbuffer(ctx, info.sampled_out, true);
++    const vk_subbuffer b_pout = ggml_vk_tensor_subbuffer(ctx, info.probs_out, true);
++    const vk_subbuffer b_lout = ggml_vk_tensor_subbuffer(ctx, info.logits_out, true);
++    const vk_subbuffer b_cout = ggml_vk_tensor_subbuffer(ctx, info.cand_out, true);
++
++    const vk_op_fused_prob_sampler_push_constants pc = {
++        info.k,
++        info.has_min_p ? 1u : 0u,
++        info.top_p,
++        info.log_min_p,
++        info.inv_temp,
++        (uint32_t)(get_misalign_bytes(ctx, info.logits_in) / 4),
++        (uint32_t)(get_misalign_bytes(ctx, info.cand_in) / 4),
++        (uint32_t)(get_misalign_bytes(ctx, info.uniform_in) / 4),
++        (uint32_t)(get_misalign_bytes(ctx, info.sampled_out) / 4),
++        (uint32_t)(get_misalign_bytes(ctx, info.probs_out) / 4),
++        (uint32_t)(get_misalign_bytes(ctx, info.logits_out) / 4),
++        (uint32_t)(get_misalign_bytes(ctx, info.cand_out) / 4),
++    };
++
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline,
++        { b_lin, b_cin, b_uni, b_sout, b_pout, b_lout, b_cout }, pc, { 1u, 1u, 1u });
++}
++
+ struct vk_q8_0_hc_pre_gated_info {
+     const ggml_tensor * a;
+     const ggml_tensor * b;
+@@ -17613,7 +17974,9 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+ 
+         break;
+     case GGML_OP_ARGSORT:
+-        if (ctx->fused_topk_moe_mode != TOPK_MOE_COUNT) {
++        if (ctx->fused_prob_sampler) {
++            ggml_vk_fused_prob_sampler(ctx, compute_ctx, cgraph, node_idx);
++        } else if (ctx->fused_topk_moe_mode != TOPK_MOE_COUNT) {
+             ggml_vk_topk_moe(ctx, compute_ctx, cgraph, node_idx);
+         } else {
+             ggml_vk_argsort(ctx, compute_ctx, src0, node);
+@@ -20588,6 +20951,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->fused_topk_qsa = false;
+         ctx->fused_hc_post_gate = false;
+         ctx->fused_q8_0_hc_pre_gated = false;
++        ctx->fused_prob_sampler = false;
+         ctx->fused_q8_0_hc_down_silu = false;
+         ctx->fused_q8_0_gate_up_silu = false;
+         ctx->fused_router_topk_moe = false;
+@@ -20727,6 +21091,12 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_q8_0_hc_pre_gated = true;
+                 fusion_string = "Q8_0_HC_PRE_GATED";
+                 std::fill_n(op_srcs_fused_elementwise, qhc_info.n_extra + 1, false);
++            } else if (vk_fused_prob_sampler_info fps_info {}; ggml_vk_parse_fused_prob_sampler(ctx, cgraph, i, true, fps_info)) {
++                ctx->num_additional_fused_ops = fps_info.n_extra;
++                ctx->fused_ops_write_mask |= fps_info.write_mask;
++                ctx->fused_prob_sampler = true;
++                fusion_string = "FUSED_PROB_SAMPLER";
++                std::fill_n(op_srcs_fused_elementwise, fps_info.n_extra + 1, false);
+             } else if (vk_gdn_conv_replay_silu_info gc_info {}; ggml_vk_parse_gdn_conv_replay_silu(ctx, cgraph, i, true, gc_info)) {
+                 ctx->num_additional_fused_ops = gc_info.n_extra;
+                 ctx->fused_ops_write_mask |= gc_info.write_mask;
+@@ -20952,17 +21322,19 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         if (ctx->num_additional_fused_ops && ctx->fused_inkling2_mode != ggml_backend_vk_context::INKLING2_SHORT_CONV && ctx->fused_gdn_mode == ggml_backend_vk_context::GDN_FUSE_NONE) {
+             // There are up to two output nodes - topk_moe has two.
+             uint64_t bits = ctx->fused_ops_write_mask & ~(1ULL << ctx->num_additional_fused_ops);
+-            ggml_tensor *output_nodes[2] {};
+-            output_nodes[0] = cgraph->nodes[i + ctx->num_additional_fused_ops];
+-            if (bits) {
++            ggml_tensor *output_nodes[8] {};
++            int n_output_nodes = 0;
++            output_nodes[n_output_nodes++] = cgraph->nodes[i + ctx->num_additional_fused_ops];
++            while (bits && n_output_nodes < 8) {
+                 int output_idx = __builtin_ctzll(bits);
+-                GGML_ASSERT(bits == (1ULL << output_idx));
+-                output_nodes[1] = cgraph->nodes[i + output_idx];
++                bits &= bits - 1;
++                output_nodes[n_output_nodes++] = cgraph->nodes[i + output_idx];
+             }
++            GGML_ASSERT(bits == 0);
+ 
+             bool need_disable = false;
+ 
+-            for (int j = 0; j < 2; ++j) {
++            for (int j = 0; j < n_output_nodes; ++j) {
+                 ggml_tensor *dst = output_nodes[j];
+                 if (!dst) {
+                     continue;
+@@ -20978,7 +21350,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                         }
+                         if (ggml_vk_tensors_overlap(src, dst, op_srcs_fused_elementwise[k])) {
+                             bool found = false;
+-                            for (int n = 0; n < k; ++n) {
++                            for (int n = 0; n <= k; ++n) {
+                                 if (cgraph->nodes[i + n] == src) {
+                                     found = true;
+                                     break;
+@@ -20999,6 +21371,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_topk_qsa = false;
+                 ctx->fused_hc_post_gate = false;
+                 ctx->fused_q8_0_hc_pre_gated = false;
++                ctx->fused_prob_sampler = false;
+                 ctx->fused_q8_0_hc_down_silu = false;
+                 ctx->fused_q8_0_gate_up_silu = false;
+                 ctx->fused_router_topk_moe = false;
+@@ -21216,6 +21589,9 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+         } else if (vk_q8_0_hc_pre_gated_info qhc_tmp {}; ggml_vk_parse_q8_0_hc_pre_gated(ctx, graph, gi, false, qhc_tmp)) {
+             n_ik = qhc_tmp.n_extra + 1;
+             need_alloc_dep = true;
++        } else if (vk_fused_prob_sampler_info fps_tmp {}; ggml_vk_parse_fused_prob_sampler(ctx, graph, gi, false, fps_tmp)) {
++            n_ik = fps_tmp.n_extra + 1;
++            need_alloc_dep = true;
+         } else if (vk_gdn_conv_replay_silu_info gc_tmp {}; ggml_vk_parse_gdn_conv_replay_silu(ctx, graph, gi, false, gc_tmp)) {
+             n_ik = gc_tmp.n_extra + 1;
+             need_alloc_dep = false;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/fused_prob_sampler.comp b/ggml/src/ggml-vulkan/vulkan-shaders/fused_prob_sampler.comp
+new file mode 100644
+index 000000000..fc64249ed
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/fused_prob_sampler.comp
+@@ -0,0 +1,166 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : require
++
++// Fused single-WG probabilistic sampler for top_p + [min_p] + [temp] + dist (k <= 64).
++// Collapses 23-30 separate Vulkan ops & barriers per token into 1 single 64-thread dispatch.
++layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0, std430) readonly  buffer LogitsIn  { float data_logits_in[]; };
++layout(binding = 1, std430) readonly  buffer CandIn    { int   data_cand_in[]; };
++layout(binding = 2, std430) readonly  buffer UniformIn { float data_uniform[]; };
++layout(binding = 3, std430) writeonly buffer SampleOut { int   data_sampled_out[]; };
++layout(binding = 4, std430) writeonly buffer ProbsOut  { float data_probs_out[]; };
++layout(binding = 5, std430) writeonly buffer LogitsOut { float data_logits_out[]; };
++layout(binding = 6, std430) writeonly buffer CandOut   { int   data_cand_out[]; };
++
++layout(push_constant) uniform parameter {
++    uint  k;
++    uint  has_min_p;
++    float top_p;
++    float log_min_p;
++    float inv_temp;
++    uint  logits_in_off;
++    uint  cand_in_off;
++    uint  uniform_off;
++    uint  sampled_off;
++    uint  probs_off;
++    uint  logits_out_off;
++    uint  cand_out_off;
++} p;
++
++shared float s_val[64];
++shared uint  s_pos[64];
++shared int   s_cid[64];
++shared float s_tmp[64];
++shared uint  s_cnt[64];
++
++void main() {
++    const uint tid = gl_LocalInvocationID.x;
++    const float NEG_INF = uintBitsToFloat(0xFF800000u);
++
++    s_val[tid] = (tid < p.k) ? data_logits_in[p.logits_in_off + tid] : NEG_INF;
++    s_pos[tid] = tid;
++    s_cid[tid] = (tid < p.k) ? data_cand_in[p.cand_in_off + tid] : 0;
++    barrier();
++
++    // 1. Bitonic sort descending by logit (tie-break ascending by original index)
++    for (uint size = 2u; size <= 64u; size <<= 1u) {
++        for (uint stride = size >> 1u; stride > 0u; stride >>= 1u) {
++            const uint ixj = tid ^ stride;
++            if (ixj > tid) {
++                const bool descending = ((tid & size) == 0u);
++                const float va = s_val[tid];
++                const float vb = s_val[ixj];
++                const uint  pa = s_pos[tid];
++                const uint  pb = s_pos[ixj];
++                const bool a_before_b = (va > vb) || (va == vb && pa < pb);
++                const bool do_swap = descending ? !a_before_b : a_before_b;
++                if (do_swap) {
++                    s_val[tid] = vb; s_val[ixj] = va;
++                    s_pos[tid] = pb; s_pos[ixj] = pa;
++                    const int ca = s_cid[tid];
++                    s_cid[tid] = s_cid[ixj]; s_cid[ixj] = ca;
++                }
++            }
++            barrier();
++        }
++    }
++
++    if (tid < p.k) {
++        data_cand_out[p.cand_out_off + tid] = s_cid[tid];
++    }
++
++    // 2. top_p (exact match to llama_sampler_top_p_backend_apply)
++    const float max_v = s_val[0];
++    const float e1 = (tid < p.k && !isinf(s_val[tid])) ? exp(s_val[tid] - max_v) : 0.0f;
++    s_tmp[tid] = e1;
++    barrier();
++
++    for (uint d = 1u; d < 64u; d <<= 1u) {
++        float v = s_tmp[tid];
++        if (tid >= d) {
++            v += s_tmp[tid - d];
++        }
++        barrier();
++        s_tmp[tid] = v;
++        barrier();
++    }
++
++    const float sum_e1 = s_tmp[p.k - 1u];
++    const float cdf1 = (tid < p.k && sum_e1 > 0.0f) ? (s_tmp[tid] / sum_e1) : 2.0f;
++    const uint tp_keep = (tid < p.k && (-cdf1 + p.top_p) > 0.0f) ? 1u : 0u;
++    s_cnt[tid] = tp_keep;
++    barrier();
++
++    for (uint d = 32u; d > 0u; d >>= 1u) {
++        if (tid < d) {
++            s_cnt[tid] += s_cnt[tid + d];
++        }
++        barrier();
++    }
++
++    const uint tp_cutoff = min(s_cnt[0], p.k - 1u);
++    if (tid < p.k && tp_keep == 0u && tid != tp_cutoff) {
++        s_val[tid] = NEG_INF;
++    }
++    barrier();
++
++    // 3. Optional min_p (exact match to llama_sampler_min_p_backend_apply)
++    if (p.has_min_p != 0u) {
++        const float thresh = s_val[0] + p.log_min_p;
++        if (tid < p.k && !((s_val[tid] - thresh) > 0.0f)) {
++            s_val[tid] = NEG_INF;
++        }
++        barrier();
++    }
++
++    // 4. Temperature scaling
++    if (tid < p.k) {
++        if (p.inv_temp != 1.0f) {
++            s_val[tid] *= p.inv_temp;
++        }
++        data_logits_out[p.logits_out_off + tid] = s_val[tid];
++    }
++    barrier();
++
++    // 5. dist (exact match to llama_sampler_dist_backend_apply)
++    const float max_v2 = s_val[0];
++    const float e2 = (tid < p.k && !isinf(s_val[tid])) ? exp(s_val[tid] - max_v2) : 0.0f;
++    s_tmp[tid] = e2;
++    barrier();
++
++    for (uint d = 1u; d < 64u; d <<= 1u) {
++        float v = s_tmp[tid];
++        if (tid >= d) {
++            v += s_tmp[tid - d];
++        }
++        barrier();
++        s_tmp[tid] = v;
++        barrier();
++    }
++
++    const float sum_e2 = s_tmp[p.k - 1u];
++    const float prob = (tid < p.k && sum_e2 > 0.0f) ? (e2 / sum_e2) : 0.0f;
++    if (tid < p.k) {
++        data_probs_out[p.probs_off + tid] = prob;
++    }
++    const float cdf2 = (tid < p.k && sum_e2 > 0.0f) ? (s_tmp[tid] / sum_e2) : 0.0f;
++    const float u = data_uniform[p.uniform_off];
++    const uint d_mask = (tid < p.k && (cdf2 - u) > 0.0f) ? 1u : 0u;
++    s_cnt[tid] = d_mask;
++    barrier();
++
++    for (uint d = 32u; d > 0u; d >>= 1u) {
++        if (tid < d) {
++            s_cnt[tid] += s_cnt[tid + d];
++        }
++        barrier();
++    }
++
++    if (tid == 0u) {
++        const uint cnt_clamped = clamp(s_cnt[0], 1u, p.k);
++        const uint picked = p.k - cnt_clamped;
++        data_sampled_out[p.sampled_off] = s_cid[picked];
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 4a4dc0825..c70c16f76 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1208,6 +1208,7 @@ void process_shaders() {
+ #endif
+     string_to_spv("lightning_indexer_decode_f32", "lightning_indexer_decode.comp", {});
+     string_to_spv("moe_weighted_sum_f32", "moe_weighted_sum.comp", {});
++    string_to_spv("fused_prob_sampler_f32", "fused_prob_sampler.comp", {});
+ 
+     string_to_spv("rwkv_wkv7_f32", "wkv7.comp", merge_maps(base_dict, {{"A_TYPE", "float"}}));
+ 
+-- 
+2.43.0
+
