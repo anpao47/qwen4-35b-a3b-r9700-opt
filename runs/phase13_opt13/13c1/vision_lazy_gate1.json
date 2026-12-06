@@ -1,0 +1,56 @@
+{
+  "props_modalities": {
+    "vision": true,
+    "video": false,
+    "audio": false
+  },
+  "startup_idle": {
+    "free_vram_mib": 6090.7,
+    "added_gtt_mib": 0.2,
+    "ram_avail_mib": 34876.8,
+    "swap_delta_mib": 0.0
+  },
+  "text_bypassed_mmproj": true,
+  "vision_smokes": {
+    "diagram": {
+      "wall_s": 1.338,
+      "prompt_ms": 823.6,
+      "tok_s": 136.96,
+      "pass": true,
+      "content": "Port: 8080\nKV Cache Size: 768 MiB"
+    },
+    "code_bug": {
+      "wall_s": 1.157,
+      "prompt_ms": 813.8,
+      "tok_s": 129.54,
+      "pass": true,
+      "content": "The bug is in the `for` loop: it uses `range(len(nums) - 1)`, which causes the loop to skip the last element of the list, so the function will not sum all elements."
+    },
+    "chart_ocr": {
+      "wall_s": 1.093,
+      "prompt_ms": 809.6,
+      "tok_s": 135.5,
+      "pass": true,
+      "content": "Based on the bar chart, the three exact numeric values shown are:\n\n*   **184**\n*   **141**\n*   **112**"
+    }
+  },
+  "while_mmproj_resident": {
+    "free_vram_mib": 5975.9,
+    "added_gtt_mib": 68.3,
+    "ram_avail_mib": 33751.0
+  },
+  "d3cold_uninterrupted": {
+    "runtime_status_after_22s": "suspended",
+    "mmproj_unloaded_logged": true,
+    "cold_ram_avail_mib": 8247.8,
+    "swap_delta_mib": 15.6
+  },
+  "post_d3cold_vision_wakeup": {
+    "wall_s": 2.62,
+    "pass": true,
+    "content": "141",
+    "free_vram_mib": 5977.0,
+    "added_gtt_mib": 69.3
+  },
+  "idle_recovered": true
+}

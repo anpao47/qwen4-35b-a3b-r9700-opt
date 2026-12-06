@@ -1,0 +1,91 @@
+From bc8344bfb6264cca9f8955c5cefb4ab505a347a1 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 06:58:33 -0500
+Subject: [PATCH 50/50] qwen4-opt13a1-fix: sync Q8_0 sparse_cm1 eligibility
+ with use_dequant_kv and assert direct_sparse consumption
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 46 +++++++++++++++++++++++++++-
+ 1 file changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index f6541b7fe..0daf5f657 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -11015,6 +11015,43 @@ static bool ggml_vk_fa_sparse_cm1_eligible(ggml_backend_vk_context * ctx, const
+         if (((k->nb[1] | k->nb[2] | k->nb[3] | v->nb[1] | v->nb[2] | v->nb[3]) % 16u) != 0u) {
+             return false;
+         }
++    } else {
++        // Non-direct Q8_0 requires use_dequant_kv in ggml_vk_flash_attn to produce k_type_eff == GGML_TYPE_F16.
++        // Keep these conditions in strict sync with use_dequant_kv so direct_sparse never runs without sparse_cm1.
++        auto is_dense_kv_cache = [](const ggml_tensor * t) {
++            return t->nb[0] == ggml_type_size(t->type) &&
++                   t->nb[2] == ggml_row_size(t->type, t->ne[0]) &&
++                   t->nb[1] == t->nb[2] * t->ne[2] &&
++                   (t->ne[3] == 1 || t->nb[3] == t->nb[1] * t->ne[1]);
++        };
++        if (N < 64u || !is_dense_kv_cache(k) || !is_dense_kv_cache(v)) {
++            return false;
++        }
++        const uint64_t k_nel = (uint64_t)HSK * (uint64_t)k->ne[2] * (uint64_t)KV * (uint64_t)k->ne[3];
++        const uint64_t v_nel = (uint64_t)HSV * (uint64_t)v->ne[2] * (uint64_t)KV * (uint64_t)v->ne[3];
++        const uint64_t k_sz  = k_nel * sizeof(ggml_fp16_t);
++        const uint64_t v_sz  = v_nel * sizeof(ggml_fp16_t);
++        const uint64_t v_scratch_offset = ROUNDUP_POW2(k_sz, dev->properties.limits.minStorageBufferOffsetAlignment);
++        const uint64_t dequant_kv_sz    = v_scratch_offset + v_sz;
++        const vk_pipeline & pack_k = dev->pipeline_dequant_transpose[k->type];
++        const vk_pipeline & pack_v = dev->pipeline_dequant_transpose[v->type];
++        auto pack_fits = [&](const vk_pipeline & pipeline, uint64_t n_el) {
++            return pipeline && CEIL_DIV(n_el, pipeline->wg_denoms[0]) <= dev->properties.limits.maxComputeWorkGroupCount[0];
++        };
++        const uint32_t cm2_min_queries = KV >= 8192 ? 512 : 1024;
++        const uint32_t cm2_min_reuse   = KV >= 8192 ? 4096 : 8192;
++        const bool cm2_dequant_kv = KV >= 4096 && N >= cm2_min_queries && (uint64_t)N * qk_ratio >= cm2_min_reuse;
++        if (k_nel > UINT32_MAX || v_nel > UINT32_MAX ||
++            k_sz > dev->properties.limits.maxStorageBufferRange ||
++            v_sz > dev->properties.limits.maxStorageBufferRange ||
++            dequant_kv_sz > dev->max_buffer_size ||
++            dequant_kv_sz > dev->max_memory_allocation_size ||
++            !pack_fits(pack_k, k_nel) || !pack_fits(pack_v, v_nel) ||
++            (dev->vendor_id == VK_VENDOR_ID_INTEL &&
++             (!dev->coopmat_support || dev->architecture == vk_device_architecture::INTEL_XE1)) ||
++            (dev->coopmat2 && !cm2_dequant_kv)) {
++            return false;
++        }
+     }
+     const uint64_t sparse_idx_bytes = sizeof(int32_t) * (uint64_t)n_kv_max * mask->ne[1] * mask->ne[2] * mask->ne[3];
+     if (sparse_idx_bytes > dev->properties.limits.maxStorageBufferRange || sparse_idx_bytes > dev->max_buffer_size) {
+@@ -11731,6 +11768,10 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+         return;
+     }
+ #endif
++    if (mask) {
++        const ggml_tensor * mask_base_chk = (mask->op == GGML_OP_RESHAPE && mask->src[0] != nullptr) ? mask->src[0] : mask;
++        GGML_ASSERT(ctx->direct_sparse_topk_masks.find(mask_base_chk) == ctx->direct_sparse_topk_masks.end());
++    }
+ 
+     uint32_t mask_n_head_log2 = ((sinks != nullptr) << 24) | n_head_log2;
+ 
+@@ -21604,6 +21645,9 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                     use_cnt[nd->src[k]]++;
+                 }
+             }
++            if (nd->view_src && nd->view_src != nd->src[0]) {
++                use_cnt[nd->view_src]++;
++            }
+         }
+         for (int i = 0; i < cgraph->n_nodes; ++i) {
+             const ggml_tensor * fa = cgraph->nodes[i];
+@@ -21616,7 +21660,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+             const ggml_tensor * m = fa->src[3];
+             const ggml_tensor * tkm = m;
+             if (m->op == GGML_OP_RESHAPE && m->src[0] != nullptr) {
+-                if (use_cnt[m] != 1 || (m->flags & GGML_TENSOR_FLAG_OUTPUT) != 0) {
++                if (use_cnt[m] != 1 || (m->flags & GGML_TENSOR_FLAG_OUTPUT) != 0 || m->view_offs != 0) {
+                     continue;
+                 }
+                 tkm = m->src[0];
+-- 
+2.43.0
+

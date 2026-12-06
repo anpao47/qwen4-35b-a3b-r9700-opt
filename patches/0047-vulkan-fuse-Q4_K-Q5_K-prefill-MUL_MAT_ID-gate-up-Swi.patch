@@ -1,0 +1,582 @@
+From bc120ecfd9793e5d95b575bf96db7b95802af1f0 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 04:14:02 -0500
+Subject: [PATCH 47/50] vulkan: fuse Q4_K/Q5_K prefill MUL_MAT_ID
+ gate+up+SwiGLU via KHR_coopmat (13A-3)
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   1 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 211 ++++++++++++-
+ .../vulkan-shaders/mul_mm_id_glu_cm1.comp     | 282 ++++++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   3 +
+ 4 files changed, 493 insertions(+), 4 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 0a3ba6955..1e224979a 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1100,6 +1100,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_gated_delta_net_cm_v32[2];
+     vk_pipeline pipeline_gated_delta_net_cm_v128[2];
+     vk_pipeline pipeline_gated_delta_net_cm1_nom1[2];
++    vk_pipeline pipeline_mmid_glu_cm1[2];
+     vk_pipeline pipeline_ssm_scan_f32_d96;
+     vk_pipeline pipeline_ssm_scan_f32_d128;
+     vk_pipeline pipeline_ssm_scan_f32_d256;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index a2c96a4da..086a0569f 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4801,6 +4801,21 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+                     {1, 1, 1}, {rep}, 1, true, true, 32u);
+             }
+         }
++#endif
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++        if (!device->coopmat2 && !device->uma &&
++            device->architecture == AMD_RDNA4 &&
++            device->coopmat_support && device->coopmat_acc_f32_support &&
++            device->subgroup_size == 64 &&
++            device->properties.limits.maxComputeSharedMemorySize >= 32768u) {
++            for (uint32_t ti = 0u; ti < 2u; ++ti) {
++                const char * nm = (ti == 0u) ? "mul_mm_id_glu_q4_k_f16_cm1" : "mul_mm_id_glu_q5_k_f16_cm1";
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_glu_cm1[ti],
++                    nm, mul_mm_id_glu_len, mul_mm_id_glu_data,
++                    "main", 6, sizeof(vk_mat_mat_id_push_constants),
++                    {64, 64, 1}, {ti}, 1, true, true, 64u);
++            }
++        }
+ #endif
+         GGML_UNUSED(gdn_chunked);
+         GGML_UNUSED(gdn_shmem);
+@@ -10271,6 +10286,46 @@ static bool ggml_vk_can_mul_mat_vec_id_grouped_qk(const ggml_backend_vk_context
+     return true;
+ }
+ 
++static bool ggml_vk_can_mul_mat_id_cm1_glu(const ggml_backend_vk_context * ctx, const ggml_tensor * n0, const ggml_tensor * n1, const ggml_tensor * glu, bool check_buffers = true) {
++    static const bool disabled = std::getenv("GGML_VK_DISABLE_MMID_CM1_GLU") != nullptr;
++    if (disabled || ctx->device->uma || ctx->device->coopmat2) {
++        return false;
++    }
++    const ggml_tensor * w0   = n0->src[0];
++    const ggml_tensor * w1   = n1->src[0];
++    const ggml_tensor * src1 = n0->src[1];
++    const ggml_tensor * ids  = n0->src[2];
++    const int ti = (w0->type == GGML_TYPE_Q4_K) ? 0 : (w0->type == GGML_TYPE_Q5_K ? 1 : -1);
++    if (ti < 0 || ctx->device->pipeline_mmid_glu_cm1[ti] == nullptr) {
++        return false;
++    }
++    if (n0->type != GGML_TYPE_F32 || n1->type != GGML_TYPE_F32 || glu->type != GGML_TYPE_F32 || glu->nb[0] != sizeof(float)) {
++        return false;
++    }
++    if (!ggml_vk_dim01_contiguous(w0) || !ggml_vk_dim01_contiguous(w1) || !ggml_vk_dim01_contiguous(src1)) {
++        return false;
++    }
++    if (src1->type != GGML_TYPE_F32 && src1->type != GGML_TYPE_F16) {
++        return false;
++    }
++    if (ids->type != GGML_TYPE_I32 || ids->ne[1] < 16 || ids->ne[0] > int64_t(UINT16_MAX) + 1 || ids->ne[1] > int64_t(UINT16_MAX) + 1) {
++        return false;
++    }
++    if (w0->ne[0] % 256 != 0 || src1->ne[0] != w0->ne[0]) {
++        return false;
++    }
++    const uint64_t max_range = ctx->device->properties.limits.maxStorageBufferRange;
++    if (ggml_nbytes(w0) > max_range || ggml_nbytes(w1) > max_range || ggml_nbytes(src1) > max_range || ggml_nbytes(glu) > max_range) {
++        return false;
++    }
++    if (check_buffers) {
++        if (!w0->buffer || !w1->buffer || !src1->buffer || !ids->buffer || !glu->buffer) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ static bool ggml_vk_can_fuse_mmid_glu(const ggml_backend_vk_context * ctx, const struct ggml_cgraph * cgraph, int node_idx, bool check_buffers = true) {
+     static const bool disabled = std::getenv("GGML_VK_DISABLE_MMID_GLU") != nullptr;
+     if (disabled || node_idx + 2 >= cgraph->n_nodes) {
+@@ -10303,11 +10358,14 @@ static bool ggml_vk_can_fuse_mmid_glu(const ggml_backend_vk_context * ctx, const
+         ggml_vk_batch_stride(w0) != ggml_vk_batch_stride(w1)) {
+         return false;
+     }
+-    if (!ggml_vk_can_mul_mat_vec_id_grouped_qk(ctx, n0, glu, /*for_glu=*/true, check_buffers) ||
+-        !ggml_vk_can_mul_mat_vec_id_grouped_qk(ctx, n1, glu, /*for_glu=*/true, check_buffers)) {
+-        return false;
++    if (ggml_vk_can_mul_mat_vec_id_grouped_qk(ctx, n0, glu, /*for_glu=*/true, check_buffers) &&
++        ggml_vk_can_mul_mat_vec_id_grouped_qk(ctx, n1, glu, /*for_glu=*/true, check_buffers)) {
++        return true;
+     }
+-    return true;
++    if (ggml_vk_can_mul_mat_id_cm1_glu(ctx, n0, n1, glu, check_buffers)) {
++        return true;
++    }
++    return false;
+ }
+ 
+ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
+@@ -10572,6 +10630,149 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+     return true;
+ }
+ 
++static bool ggml_vk_try_mul_mat_id_cm1_glu(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
++    if (ctx->num_additional_fused_ops != 2 ||
++        cgraph->nodes[node_idx + 1]->op != GGML_OP_MUL_MAT_ID ||
++        cgraph->nodes[node_idx + 2]->op != GGML_OP_GLU) {
++        return false;
++    }
++    ggml_tensor * n0  = cgraph->nodes[node_idx];
++    ggml_tensor * n1  = cgraph->nodes[node_idx + 1];
++    ggml_tensor * glu = cgraph->nodes[node_idx + 2];
++    if (!ggml_vk_can_mul_mat_id_cm1_glu(ctx, n0, n1, glu, true)) {
++        return false;
++    }
++    const bool swapped = (bool)glu->op_params[1];
++    const ggml_tensor * mmid_gate = swapped ? glu->src[1] : glu->src[0];
++    const ggml_tensor * mmid_up   = swapped ? glu->src[0] : glu->src[1];
++    const ggml_tensor * src0_g = mmid_gate->src[0];
++    const ggml_tensor * src0_u = mmid_up->src[0];
++    const ggml_tensor * src1   = mmid_gate->src[1];
++    const ggml_tensor * ids    = mmid_gate->src[2];
++
++    const int ti = (src0_g->type == GGML_TYPE_Q4_K) ? 0 : 1;
++    vk_pipeline pipeline = ctx->device->pipeline_mmid_glu_cm1[ti];
++    GGML_ASSERT(pipeline != nullptr);
++
++    const uint64_t ne01 = src0_g->ne[1];
++    const uint64_t n_as = src0_g->ne[2];
++    const uint64_t ne10 = src1->ne[0];
++    const uint64_t ne11 = src1->ne[1];
++    const uint64_t ne12 = src1->ne[2];
++    const uint64_t ne13 = src1->ne[3];
++    const uint64_t nei0 = ids->ne[0];
++    const uint64_t nei1 = ids->ne[1];
++    const uint64_t ne21 = glu->ne[1];
++
++    const uint32_t bn = 64u;
++    const uint64_t max_tiles = ggml_vk_mul_mat_id_max_tiles(n_as, nei0 * nei1, bn);
++    const uint64_t row_ids_offset = 1 + 2 * max_tiles;
++    const uint64_t row_map_words = row_ids_offset + max_tiles * bn;
++    const size_t expert_data_size = sizeof(uint32_t) * row_map_words;
++
++    const bool y_needs_reformat = (src1->type != GGML_TYPE_F16);
++    const uint64_t y_ne = ne10 * ne11 * ne12 * ne13;
++    const uint64_t y_sz = sizeof(ggml_fp16_t) * y_ne;
++    vk_pipeline to_fp16_vk_1 = y_needs_reformat ? ggml_vk_get_cpy_pipeline(ctx, src1, nullptr, GGML_TYPE_F16) : nullptr;
++    vk_pipeline count_experts = ctx->device->pipeline_count_experts;
++
++    if (y_needs_reformat && ctx->prealloc_size_y < y_sz) {
++        ctx->prealloc_size_y = y_sz;
++        ggml_vk_preallocate_buffers(ctx, subctx);
++    }
++    if (ctx->prealloc_size_split_k < expert_data_size) {
++        ctx->prealloc_size_split_k = expert_data_size;
++        ggml_vk_preallocate_buffers(ctx, subctx);
++    }
++
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++    ggml_pipeline_request_descriptor_sets(ctx, count_experts, 1);
++    if (y_needs_reformat) {
++        ggml_pipeline_request_descriptor_sets(ctx, to_fp16_vk_1, 1);
++    }
++
++    vk_subbuffer d_Xg  = ggml_vk_tensor_subbuffer(ctx, src0_g);
++    vk_subbuffer d_Xu  = ggml_vk_tensor_subbuffer(ctx, src0_u);
++    vk_subbuffer d_Qy  = ggml_vk_tensor_subbuffer(ctx, src1);
++    vk_subbuffer d_D   = ggml_vk_tensor_subbuffer(ctx, glu);
++    vk_subbuffer d_ids = ggml_vk_tensor_subbuffer(ctx, ids, true);
++    vk_subbuffer d_Y   = y_needs_reformat ? vk_subbuffer{ ctx->prealloc_y, 0, y_sz } : d_Qy;
++    vk_subbuffer expert_count_buf = { ctx->prealloc_split_k, 0, expert_data_size };
++
++    const ggml_tensor * ids_root = ids->view_src ? ids->view_src : ids;
++    const bool ids_no_skip = (ids_root->op == GGML_OP_ARGSORT || ids_root->op == GGML_OP_TOP_K);
++    const bool reuse_expert_map = ids_no_skip &&
++        ctx->prealloc_split_k_last_ids == ids &&
++        ctx->prealloc_split_k_last_n_as == (uint32_t)n_as &&
++        ctx->prealloc_split_k_last_bn == bn;
++
++    bool need_sync = false;
++    if (!reuse_expert_map) {
++        if (ctx->prealloc_split_k_need_sync) {
++            ggml_vk_sync_buffers(ctx, subctx);
++        }
++        vk_op_count_experts_push_constants pc = {
++            (uint32_t)nei0, (uint32_t)nei1,
++            (uint32_t)(ids->nb[0] / ggml_type_size(ids->type)),
++            (uint32_t)(ids->nb[1] / ggml_type_size(ids->type)),
++            (uint32_t)(get_misalign_bytes(ctx, ids) / ggml_type_size(ids->type)),
++            (uint32_t)n_as,
++            0, 0, bn, (uint32_t)row_ids_offset,
++            (uint32_t)ne01,
++            (uint32_t)(glu->nb[1] / sizeof(float)),
++            (uint32_t)(glu->nb[2] / sizeof(float))
++        };
++        init_pushconst_fastdiv(pc);
++        ggml_vk_dispatch_pipeline(ctx, subctx, count_experts, { d_ids, expert_count_buf, d_D }, pc, { 1, 1, 1 });
++        need_sync = true;
++    }
++
++    if (y_needs_reformat) {
++        if (ctx->prealloc_y_last_pipeline_used != to_fp16_vk_1.get() ||
++            ctx->prealloc_y_last_tensor_used != src1 ||
++            ctx->prealloc_y_last_k_padded) {
++            if (ctx->prealloc_y_need_sync) {
++                ggml_vk_sync_buffers(ctx, subctx);
++            }
++            ggml_vk_cpy_to_contiguous(ctx, subctx, to_fp16_vk_1, src1, d_Qy, d_Y);
++            ctx->prealloc_y_last_pipeline_used = to_fp16_vk_1.get();
++            ctx->prealloc_y_last_tensor_used = src1;
++            ctx->prealloc_y_last_k_padded = false;
++            need_sync = true;
++        }
++    }
++
++    if (need_sync) {
++        ggml_vk_sync_buffers(ctx, subctx);
++    }
++
++    const uint32_t stride_batch_x = ggml_vk_batch_stride(src0_g);
++    const uint32_t stride_batch_y = y_needs_reformat ? (uint32_t)(ne10 * ne11) : ggml_vk_batch_stride(src1);
++    const uint32_t stride_d       = (uint32_t)(glu->nb[1] / sizeof(float));
++    const uint32_t stride_batch_d = (uint32_t)(glu->nb[2] / sizeof(float));
++
++    const vk_mat_mat_id_push_constants pc = {
++        (uint32_t)ne01, (uint32_t)ne21, (uint32_t)ne10,
++        (uint32_t)ne10, (uint32_t)ne10, stride_d,
++        stride_batch_x, stride_batch_y, stride_batch_d,
++        (uint32_t)nei0, (uint32_t)nei1,
++        (uint32_t)(ids->nb[1] / ggml_type_size(ids->type)),
++        (uint32_t)ne11, (uint32_t)n_as, (uint32_t)row_ids_offset
++    };
++    const uint32_t tiles_y = (uint32_t)std::min(max_tiles, (uint64_t)ctx->device->properties.limits.maxComputeWorkGroupCount[1]);
++    const std::array<uint32_t, 3> elements = { (uint32_t)ne01, tiles_y * bn, (uint32_t)CEIL_DIV(max_tiles, tiles_y) };
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { d_Xg, d_Y, d_D, d_ids, expert_count_buf, d_Xu }, pc, elements);
++
++    if (y_needs_reformat) {
++        ctx->prealloc_y_need_sync = true;
++    }
++    ctx->prealloc_split_k_need_sync = true;
++    ctx->prealloc_split_k_last_ids = ids_no_skip ? ids : nullptr;
++    ctx->prealloc_split_k_last_n_as = (uint32_t)n_as;
++    ctx->prealloc_split_k_last_bn = bn;
++    return true;
++}
++
+ void ggml_vk_mul_mat_id(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
+     ggml_tensor * dst = cgraph->nodes[node_idx];
+     ggml_tensor * src0 = dst->src[0];
+@@ -10581,6 +10782,8 @@ void ggml_vk_mul_mat_id(ggml_backend_vk_context * ctx, vk_context& subctx, const
+     bool folded = false;
+     if (ggml_vk_try_mul_mat_vec_id_grouped(ctx, subctx, cgraph, node_idx)) {
+         folded = false;
++    } else if (ggml_vk_try_mul_mat_id_cm1_glu(ctx, subctx, cgraph, node_idx)) {
++        folded = false;
+     } else if (ggml_vk_use_mul_mat_vec_id(cgraph, node_idx)) {
+         ggml_vk_mul_mat_vec_id_q_f16(ctx, subctx, cgraph, node_idx);
+         folded = ggml_vk_mat_vec_folds_weight_scale(dst->src[3]);
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp
+new file mode 100644
+index 000000000..ea538d776
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp
+@@ -0,0 +1,282 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++#extension GL_KHR_shader_subgroup_basic : enable
++#extension GL_KHR_cooperative_matrix : require
++#extension GL_KHR_memory_scope_semantics : enable
++
++#include "types.glsl"
++#include "dequant_funcs.glsl"
++
++// Fused prefill MUL_MAT_ID (gate + up + SwiGLU) using KHR_coopmat FP16->FP32 WMMA.
++// Targets RDNA4 Wave64: BM=64, BN=64, BK=32, WM=32, WN=32, TM=TN=TK=16, BLOCK_SIZE=256 (4 Wave64s).
++// Dual buf_a + buf_a_up + buf_b = 19.5 KB LDS (3 WGs/CU), single barrier per K-block.
++
++#define BLOCK_SIZE 256u
++#define BM 64u
++#define BN 64u
++#define BK 32u
++#define WM 32u
++#define WN 32u
++#define TM 16u
++#define TN 16u
++#define TK 16u
++#define WARP 64u
++#define NUM_WARPS (BLOCK_SIZE / WARP)
++#define CMS_PER_ROW (WM / TM)
++#define CMS_PER_COL (WN / TN)
++#define SHMEM_STRIDE_PAD 4u
++#define SHMEM_STRIDE (BK / 2u + SHMEM_STRIDE_PAD)
++
++layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
++
++// 0 = Q4_K, 1 = Q5_K
++layout(constant_id = 0) const uint TYPE_A = 0u;
++
++layout(binding = 0) readonly buffer BUF_G_Q4_K     { block_q4_K data[];          } g_q4_k;
++layout(binding = 0) readonly buffer BUF_G_Q4_K_P32 { block_q4_K_packed32 data[]; } g_q4_k_p32;
++layout(binding = 0) readonly buffer BUF_G_Q5_K     { block_q5_K data[];          } g_q5_k;
++layout(binding = 0) readonly buffer BUF_G_Q5_K_P32 { block_q5_K_packed32 data[]; } g_q5_k_p32;
++
++layout(binding = 1) readonly buffer B      { f16vec4 data_b[];      };
++layout(binding = 2) writeonly buffer D     { float   data_d[];      };
++layout(binding = 3) readonly buffer IDS    { int     data_ids[];    };
++layout(binding = 4) readonly buffer RowMap { uint    data_row_map[];};
++
++layout(binding = 5) readonly buffer BUF_U_Q4_K     { block_q4_K data[];          } u_q4_k;
++layout(binding = 5) readonly buffer BUF_U_Q4_K_P32 { block_q4_K_packed32 data[]; } u_q4_k_p32;
++layout(binding = 5) readonly buffer BUF_U_Q5_K     { block_q5_K data[];          } u_q5_k;
++layout(binding = 5) readonly buffer BUF_U_Q5_K_P32 { block_q5_K_packed32 data[]; } u_q5_k_p32;
++
++layout(push_constant) uniform parameter {
++    uint M;
++    uint N;
++    uint K;
++    uint stride_a;
++    uint stride_b;
++    uint stride_d;
++    uint batch_stride_a;
++    uint batch_stride_b;
++    uint batch_stride_d;
++    uint nei0;
++    uint nei1;
++    uint nbi1;
++    uint ne11;
++    uint n_experts;
++    uint row_ids_offset;
++} p;
++
++shared f16vec2 buf_a[BM * SHMEM_STRIDE];
++shared f16vec2 buf_a_up[BM * SHMEM_STRIDE];
++shared f16vec2 buf_b[BN * SHMEM_STRIDE];
++shared float   coopmat_stage[TM * TN * NUM_WARPS];
++shared u16vec2 row_ids[BN];
++
++void load_a_pair(const uint pos_a, const uint row, const uint col, const uint row_m) {
++    const uint k_pair = row * 2u;
++    const uint sh_off = col * SHMEM_STRIDE + k_pair;
++    if (row_m >= p.M) {
++        buf_a[sh_off]          = f16vec2(0.0);
++        buf_a[sh_off + 1u]     = f16vec2(0.0);
++        buf_a_up[sh_off]       = f16vec2(0.0);
++        buf_a_up[sh_off + 1u]  = f16vec2(0.0);
++        return;
++    }
++
++    const uint idx = pos_a + col * (p.stride_a / 4u) + row;
++    const uint ib  = idx / 64u;
++    const uint iqs = (idx % 64u) * 2u;
++    const uint n   = iqs / 32u;
++    const uint b   = (iqs % 32u) / 16u;
++    const uint is  = 2u * n + b;
++    const uint qsi = n * 32u + (iqs % 16u) * 2u;
++    const uint scalesoffs   = (is & 3u) * 8u;
++    const uint scidx0       = (is < 4u) ? 0u : 2u;
++    const uint scidxshift0  = scalesoffs;
++    const uint scidxshift1  = (is < 4u) ? scalesoffs : scalesoffs + 2u;
++    const uint mbidx0       = (is < 4u) ? 1u : 2u;
++    const uint mbidxshift0  = (is < 4u) ? scalesoffs : scalesoffs + 4u;
++    const uint mbidxshift1  = (is < 4u) ? scalesoffs : scalesoffs + 2u;
++
++    if (TYPE_A == 0u) {
++        // Gate Q4_K
++        const vec2 gd = vec2(g_q4_k.data[ib].dm);
++        const uvec3 gs = uvec3(g_q4_k_p32.data[ib].scales[0], g_q4_k_p32.data[ib].scales[1], g_q4_k_p32.data[ib].scales[2]);
++        const float gd_s = gd.x * float(((gs[scidx0] >> scidxshift0) & 0xFu) | ((gs[0] >> scidxshift1) & 0x30u));
++        const float gm_s = -gd.y * float(((gs[mbidx0] >> mbidxshift0) & 0xFu) | ((gs[1] >> mbidxshift1) & 0x30u));
++        const vec4 gq = vec4(unpack8((g_q4_k_p32.data[ib].qs[qsi / 4u] >> (b * 4u)) & 0x0F0F0F0Fu));
++        buf_a[sh_off]      = f16vec2(fma(gd_s, gq.x, gm_s), fma(gd_s, gq.y, gm_s));
++        buf_a[sh_off + 1u] = f16vec2(fma(gd_s, gq.z, gm_s), fma(gd_s, gq.w, gm_s));
++
++        // Up Q4_K
++        const vec2 ud = vec2(u_q4_k.data[ib].dm);
++        const uvec3 us = uvec3(u_q4_k_p32.data[ib].scales[0], u_q4_k_p32.data[ib].scales[1], u_q4_k_p32.data[ib].scales[2]);
++        const float ud_s = ud.x * float(((us[scidx0] >> scidxshift0) & 0xFu) | ((us[0] >> scidxshift1) & 0x30u));
++        const float um_s = -ud.y * float(((us[mbidx0] >> mbidxshift0) & 0xFu) | ((us[1] >> mbidxshift1) & 0x30u));
++        const vec4 uq = vec4(unpack8((u_q4_k_p32.data[ib].qs[qsi / 4u] >> (b * 4u)) & 0x0F0F0F0Fu));
++        buf_a_up[sh_off]      = f16vec2(fma(ud_s, uq.x, um_s), fma(ud_s, uq.y, um_s));
++        buf_a_up[sh_off + 1u] = f16vec2(fma(ud_s, uq.z, um_s), fma(ud_s, uq.w, um_s));
++    } else {
++        const uint qhi = (iqs % 16u) * 2u;
++        const uint qh_shift = iqs / 16u;
++
++        // Gate Q5_K
++        const vec2 gd = vec2(g_q5_k.data[ib].dm);
++        const uvec3 gs = uvec3(g_q5_k_p32.data[ib].scales[0], g_q5_k_p32.data[ib].scales[1], g_q5_k_p32.data[ib].scales[2]);
++        const float gd_s = gd.x * float(((gs[scidx0] >> scidxshift0) & 0xFu) | ((gs[0] >> scidxshift1) & 0x30u));
++        const float gm_s = -gd.y * float(((gs[mbidx0] >> mbidxshift0) & 0xFu) | ((gs[1] >> mbidxshift1) & 0x30u));
++        const uint gqs = (g_q5_k_p32.data[ib].qs[qsi / 4u] >> (b * 4u)) & 0x0F0F0F0Fu;
++        const uint gqh = ((g_q5_k_p32.data[ib].qh[qhi / 4u] >> qh_shift) & 0x01010101u) << 4u;
++        const vec4 gq = vec4(unpack8(gqs | gqh));
++        buf_a[sh_off]      = f16vec2(fma(gd_s, gq.x, gm_s), fma(gd_s, gq.y, gm_s));
++        buf_a[sh_off + 1u] = f16vec2(fma(gd_s, gq.z, gm_s), fma(gd_s, gq.w, gm_s));
++
++        // Up Q5_K
++        const vec2 ud = vec2(u_q5_k.data[ib].dm);
++        const uvec3 us = uvec3(u_q5_k_p32.data[ib].scales[0], u_q5_k_p32.data[ib].scales[1], u_q5_k_p32.data[ib].scales[2]);
++        const float ud_s = ud.x * float(((us[scidx0] >> scidxshift0) & 0xFu) | ((us[0] >> scidxshift1) & 0x30u));
++        const float um_s = -ud.y * float(((us[mbidx0] >> mbidxshift0) & 0xFu) | ((us[1] >> mbidxshift1) & 0x30u));
++        const uint uqs = (u_q5_k_p32.data[ib].qs[qsi / 4u] >> (b * 4u)) & 0x0F0F0F0Fu;
++        const uint uqh = ((u_q5_k_p32.data[ib].qh[qhi / 4u] >> qh_shift) & 0x01010101u) << 4u;
++        const vec4 uq = vec4(unpack8(uqs | uqh));
++        buf_a_up[sh_off]      = f16vec2(fma(ud_s, uq.x, um_s), fma(ud_s, uq.y, um_s));
++        buf_a_up[sh_off + 1u] = f16vec2(fma(ud_s, uq.z, um_s), fma(ud_s, uq.w, um_s));
++    }
++}
++
++void main() {
++    const uint tile_idx = gl_WorkGroupID.y + gl_WorkGroupID.z * gl_NumWorkGroups.y;
++    if (tile_idx >= data_row_map[0]) {
++        return;
++    }
++    const uint expert_idx = data_row_map[1u + 2u * tile_idx];
++    const uint row_begin  = tile_idx * BN;
++    const uint _ne1       = data_row_map[2u + 2u * tile_idx];
++
++    const uint blocks_m = (p.M + BM - 1u) / BM;
++    const uint ir       = gl_WorkGroupID.x % blocks_m;
++
++    const uint tid    = gl_LocalInvocationID.x;
++    const uint warp_i = gl_SubgroupID;
++    const uint tiw    = gl_SubgroupInvocationID;
++    const uint warp_r = warp_i % (BM / WM);
++    const uint warp_c = warp_i / (BM / WM);
++
++    const uint loadr = tid & 7u;   // 0..7 (BK/4 = 8)
++    const uint loadc = tid >> 3u;  // 0..31 (loadstride = 32)
++
++    if (tid < _ne1) {
++        const uint packed = data_row_map[p.row_ids_offset + row_begin + tid];
++        row_ids[tid] = u16vec2(packed & 0xffffu, packed >> 16u);
++    }
++    barrier();
++
++    const uint required_warp_c = (_ne1 + WN - 1u) / WN;
++
++    uint b_row_off[2];
++    [[unroll]] for (uint bi = 0u; bi < 2u; ++bi) {
++        const uint col = loadc + bi * 32u;
++        b_row_off[bi] = 0u;
++        if (col < _ne1) {
++            const u16vec2 ridx = row_ids[col];
++            const uint slot_idx = (p.ne11 == 1u) ? 0u : (uint(ridx.x) % p.ne11);
++            b_row_off[bi] = (uint(ridx.y) * p.batch_stride_b) / 4u + (slot_idx * p.stride_b) / 4u;
++        }
++    }
++
++    uint pos_a = expert_idx * (p.batch_stride_a / 4u) + (ir * BM * p.stride_a) / 4u;
++    uint pos_b = 0u;
++
++    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> sums_g[CMS_PER_ROW * CMS_PER_COL];
++    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> sums_u[CMS_PER_ROW * CMS_PER_COL];
++    [[unroll]] for (uint i = 0u; i < CMS_PER_ROW * CMS_PER_COL; ++i) {
++        sums_g[i] = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0f);
++        sums_u[i] = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0f);
++    }
++
++    for (uint block = 0u; block < p.K; block += BK) {
++        [[unroll]] for (uint l = 0u; l < BM; l += 32u) {
++            load_a_pair(pos_a, loadr, loadc + l, ir * BM + loadc + l);
++        }
++        [[unroll]] for (uint bi = 0u; bi < 2u; ++bi) {
++            const uint col = loadc + bi * 32u;
++            const uint sh_b = col * SHMEM_STRIDE + loadr * 2u;
++            if (col < _ne1) {
++                const f16vec4 vb = data_b[b_row_off[bi] + pos_b + loadr];
++                buf_b[sh_b]      = vb.xy;
++                buf_b[sh_b + 1u] = vb.zw;
++            } else {
++                buf_b[sh_b]      = f16vec2(0.0);
++                buf_b[sh_b + 1u] = f16vec2(0.0);
++            }
++        }
++        barrier();
++
++        pos_a += BK / 4u;
++        pos_b += BK / 4u;
++
++        if (warp_c < required_warp_c) {
++            [[unroll]] for (uint i = 0u; i < BK; i += TK) {
++                [[unroll]] for (uint cm_col = 0u; cm_col < CMS_PER_COL; ++cm_col) {
++                    coopmat<float16_t, gl_ScopeSubgroup, TK, TN, gl_MatrixUseB> cache_b;
++                    coopMatLoad(cache_b, buf_b, (warp_c * WN + cm_col * TN) * SHMEM_STRIDE + i / 2u, SHMEM_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
++
++                    [[unroll]] for (uint cm_row = 0u; cm_row < CMS_PER_ROW; ++cm_row) {
++                        const uint a_off = (warp_r * WM + cm_row * TM) * SHMEM_STRIDE + i / 2u;
++                        const uint s_idx = cm_col * CMS_PER_ROW + cm_row;
++                        coopmat<float16_t, gl_ScopeSubgroup, TM, TK, gl_MatrixUseA> cache_a;
++                        coopMatLoad(cache_a, buf_a,    a_off, SHMEM_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                        sums_g[s_idx] = coopMatMulAdd(cache_a, cache_b, sums_g[s_idx]);
++                        coopMatLoad(cache_a, buf_a_up, a_off, SHMEM_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                        sums_u[s_idx] = coopMatMulAdd(cache_a, cache_b, sums_u[s_idx]);
++                    }
++                }
++            }
++        }
++        barrier();
++    }
++
++    if (warp_c < required_warp_c) {
++        const uint dr = ir * BM + warp_r * WM;
++        const uint dc = warp_c * WN;
++        const uint storestride = WARP / TM; // 4
++        const uint store_r = tiw % TM;
++        const uint store_c = tiw / TM;      // 0..3
++        const uint stage_base = warp_i * TM * TN;
++
++        [[unroll]] for (uint cm_row = 0u; cm_row < CMS_PER_ROW; ++cm_row) {
++            const uint out_r = dr + cm_row * TM + store_r;
++            [[unroll]] for (uint cm_col = 0u; cm_col < CMS_PER_COL; ++cm_col) {
++                if (dc + cm_col * TN >= _ne1) break;
++                const uint s_idx = cm_col * CMS_PER_ROW + cm_row;
++
++                coopMatStore(sums_g[s_idx], coopmat_stage, stage_base, TM, gl_CooperativeMatrixLayoutColumnMajor);
++                controlBarrier(gl_ScopeSubgroup, gl_ScopeSubgroup, gl_StorageSemanticsShared, gl_SemanticsAcquireRelease);
++                float gv[4];
++                [[unroll]] for (uint ci = 0u; ci < 4u; ++ci) {
++                    gv[ci] = coopmat_stage[stage_base + (ci * storestride + store_c) * TM + store_r];
++                }
++                controlBarrier(gl_ScopeSubgroup, gl_ScopeSubgroup, gl_StorageSemanticsShared, gl_SemanticsAcquireRelease);
++
++                coopMatStore(sums_u[s_idx], coopmat_stage, stage_base, TM, gl_CooperativeMatrixLayoutColumnMajor);
++                controlBarrier(gl_ScopeSubgroup, gl_ScopeSubgroup, gl_StorageSemanticsShared, gl_SemanticsAcquireRelease);
++                [[unroll]] for (uint ci = 0u; ci < 4u; ++ci) {
++                    const uint row_i = dc + cm_col * TN + ci * storestride + store_c;
++                    if (row_i >= _ne1) break;
++                    if (out_r < p.M) {
++                        const u16vec2 ridx = row_ids[row_i];
++                        const float g = gv[ci];
++                        const float u = coopmat_stage[stage_base + (ci * storestride + store_c) * TM + store_r];
++                        data_d[uint(ridx.y) * p.batch_stride_d + uint(ridx.x) * p.stride_d + out_r] = (g / (1.0f + exp(-g))) * u;
++                    }
++                }
++                controlBarrier(gl_ScopeSubgroup, gl_ScopeSubgroup, gl_StorageSemanticsShared, gl_SemanticsAcquireRelease);
++            }
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index 925e981f2..ed271910e 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1251,6 +1251,9 @@ void process_shaders() {
+ #if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT) && defined(GGML_VULKAN_BFLOAT16_GLSLC_SUPPORT)
+     string_to_spv("gated_delta_net_f32_nom1", "gated_delta_net_cm1_nom1.comp", {}, true, true, false, false);
+ #endif
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    string_to_spv("mul_mm_id_glu", "mul_mm_id_glu_cm1.comp", {}, true, false, false, false);
++#endif
+ 
+     string_to_spv("opt_step_adamw_f32", "opt_step_adamw.comp", merge_maps(base_dict, {{"A_TYPE", "float"}}));
+     string_to_spv("opt_step_sgd_f32", "opt_step_sgd.comp", merge_maps(base_dict, {{"A_TYPE", "float"}}));
+-- 
+2.43.0
+

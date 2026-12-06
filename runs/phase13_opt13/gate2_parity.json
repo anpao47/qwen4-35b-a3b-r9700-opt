@@ -1,0 +1,11 @@
+{
+  "commit": "bc8344bfb",
+  "build_dir": "builds/qwen4-opt13-rc1",
+  "vulkan1_passed": 25721,
+  "vulkan1_total": 25721,
+  "vulkan1_ok": true,
+  "vulkan1_s": 267.36,
+  "verify_loop_math_ok": true,
+  "verify_loop_math_s": 0.09,
+  "all_ok": true
+}

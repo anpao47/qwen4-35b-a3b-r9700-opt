@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–12 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–13 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -50,6 +50,25 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 
 ---
 
+## Phase 13 (`qwen4-opt13-rc1`): Prefill Breakthroughs (Direct-Index Sparse FA + Chunked WMMA GDN + Fused MoE Gate+Up), High-Occupancy HC Decode, Always-On Zero-VRAM Lazy Vision & Paired `n=90` Routing Validation
+
+Patches `0045`–`0050` (commit `bc8344bfb`) deliver three lossless RDNA 4 Vulkan prefill breakthroughs — direct-index block-union `G=8` Wave32 `KHR_coopmat` sparse FlashAttention (`0045`, with strict `use_dequant_kv` sync + assertion `0050`), Wave32 `V=64, NSUB=16` `KHR_coopmat` chunked `GATED_DELTA_NET` prefill (`0046`, `14.21 → 7.67 ms`, `1.85×`), and fused `Q4_K`/`Q5_K` prefill `MUL_MAT_ID` `gate+up+SwiGLU` (`0047`) — plus 64-WG 512-thread `Q8_0_HC_DOWN_SILU` decode (`0048`, `393 GB/s`, `-141 us/step` on `T=2+CD`), and lazy on-demand CPU Vision with `--mmproj-idle-unload` (`0049`, `0 MiB` VRAM, 100% zero-leak `VmRSS` unload via `mtmd_free` + `malloc_trim(0)`, merging always-on Vision directly into the live default). A paired `n=90` local `UD-Q4_K_XL` evaluation (AIME 2025 `n=30` + stratified LiveCodeBench v6 `n=60` at official thinking sampling `temp=0.6, top_p=0.95, top_k=20`) empirically confirmed `T=2+CD (ω=0.20)` at **`53/90` (`58.89%`, `+8.89 pp` vs `T=1`'s `45/90`, discordant `14–6`)**, validating `--loop-auto-thinking --loop-cd-omega 0.20` as the default routing policy.
+
+| Metric (`qwen4-opt13-rc1`, `UD-Q4_K_XL` + `engram-Q8_0` + `D=2` `Q5_K` MTP + Always-On Lazy Vision) | Phase 12 `qwen4-opt12-rc1` | **Phase 13 `qwen4-opt13-rc1` (`bc8344bfb`, 4-Gate Certified)** | Gain vs Phase 12 |
+|---|---:|---:|---:|
+| **ABBA `llama-bench` `p2048` / `p8192` (`d=0`)** | `4,971.4` / `4,722.0` | **`5,284.1` / `4,997.4 tok/s`** | **`+6.29%` / `+5.83%`** |
+| **ABBA `llama-bench` `p512` / `p8192` (`d=8192`)** | `3,345.4` / `4,171.4` | **`3,666.9` / `4,602.1 tok/s`** | **`+9.61%` / `+10.33%`** |
+| **Long-Context `pp1024` Warm (`d=32K` / `d=49K`)** | `3,693.9` / `3,366.0` | **`4,240.6` / `4,046.4 tok/s`** | **`+14.8%` / `+20.2%`** |
+| **Server `32K` / `49K` TTFT (`T=1` & `dynamic_t2cd`)** | `9.499 s` / `14.538 s` | **`8.476 s` (`8.516 s`) / `12.814 s`** | **`-1.02 s` (`+12.1%`) / `-1.72 s` (`+13.5%`)** |
+| **Server `dual_32k` Wall (`T=1` & `dynamic_t2cd`)** | `21.202 s` (`2/2`) | **`19.402 s` (`19.466 s`, `2/2`, 7/7 consecutive PASS)** | **`-1.80 s` (`+9.3%`)** |
+| **Always-On Lazy CPU Vision (`mmproj-BF16`, `0 MiB` VRAM)** | Opt-in `1,234 MiB` VRAM | **`3/3` PASS (`1.09–1.12 s`), `0 MiB` VRAM, 100% idle unload** | **Always-on, `0 MiB` VRAM** |
+| **Paired `n=90` Thinking Eval (AIME25 `30` + LCB v6 `60`)** | — | **`T=2+CD` `53/90` (`58.89%`) vs `T=2` `50/90` vs `T=1` `45/90`** | **`+8.89 pp` (`14–6` wins vs `T=1`)** |
+| **`22/22` Holdout + Hermes Mixed-Depth Cache (`A..E`)** | `22/22`, `5/5` (`0` leaks) | **`22/22` PASS (`137.7` mean / `151.6` peak) + `5/5` (`98.92%` 11K, `0` leaks)** | **Full parity, `0` leaks** |
+| **Gate 2 Full `test-backend-ops -b Vulkan1` & Loop Math** | `25,721 / 25,721` | **`25,721 / 25,721` (`100.000%`, `rc=0`) + bit-exact `t2`/`t3`** | **100% Certified** |
+| **Gate 4 60-Minute Guarded Soak (`dynamic_t2cd` + Lazy Vision)** | `1,158/1,158` (`-0.26%`) | **`1,128/1,128` (`122.54→122.57 tok/s`, `+0.02%`, `4,518 MiB` free VRAM, `98.2 MiB` GTT, `0.0 MiB` swap)** | **Zero drift (`+0.02%`)** |
+
+---
+
 ## Phase 12 (`qwen4-opt12-rc1`): Dynamic Recurrent Depth (`T=1`/`T=2+CD`), Fused LoopBridge, `T=3` `2×64K` KV Split & Vision Co-Residency
 
 Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64K` GTT spill (`1,019 → 122.5–137.2 MiB`) via whole-layer `<= 768 MiB` KV buffer splitting (`0041`), fuse all 3 recurrent-depth `LoopBridge` epilogues into a single `gl_NumSubgroups`-portable shader (`20.64 us` total, `-290 us/step`, `1.4e-6..3.8e-6` max abs error vs CPU, `0042`–`0043`), add zero-restart per-request dynamic `loop_depth`/`loop_cd_omega` + `--loop-auto-thinking` with strict depth-tagged slot affinity and `SMALL_GRAPH_CACHE_MAX = 8` (`0044`), and certify optional `mmproj-BF16.gguf` Vision co-residency (`3/3` vision smokes, `0.00%` text regression).
@@ -73,13 +92,13 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── LICENSE                             # MIT License
 ├── README.md
 ├── CAMPAIGN_PLAN.md                    # Multi-phase optimization & 4-gate certification plan
-├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–12 engineering report, profiles, and results
+├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–13 engineering report, profiles, and results
 ├── GOAL_STARTING_PROMPT.md             # Campaign specification and invariants
 ├── model_manifest.json                 # Exact HF commit & SHA-256 checksums for weights
-├── patches/                            # Unified git patch series (0001..0044) on llama.cpp 78ab1ed22
+├── patches/                            # Unified git patch series (0001..0050) on llama.cpp 78ab1ed22
 ├── profiles/                           # Qwen4 DVM2 (64K/128K) and DVM3 (32K/64K/128K) draft vocab maps
 ├── harness/                            # Standalone Linux amdgpu hardware guard + qualification/soak harness
-├── scripts/                            # ABBA llama-bench runner, Phase 6–12 suites, loop sidecar converter, DVM3 builder
+├── scripts/                            # ABBA llama-bench runner, Phase 6–13 suites, paired LCB/AIME eval, loop converter, DVM3 builder
 ├── builds/qwen4-opt-rc1/SHA256SUMS     # Certified Phase 4 release binary checksums
 ├── builds/qwen4-opt5-rc1/SHA256SUMS    # Certified Phase 5 release binary checksums
 ├── builds/qwen4-opt6-rc1/SHA256SUMS    # Certified Phase 6 release binary checksums
@@ -89,6 +108,7 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── builds/qwen4-opt10-rc1/SHA256SUMS   # Certified Phase 10 release binary checksums
 ├── builds/qwen4-opt11-rc1/SHA256SUMS   # Certified Phase 11 release binary checksums (+ opt-in recurrent depth)
 ├── builds/qwen4-opt12-rc1/SHA256SUMS   # Certified Phase 12 release binary checksums (+ KV split, LoopBridge, dynamic depth)
+├── builds/qwen4-opt13-rc1/SHA256SUMS   # Certified Phase 13 release binary checksums (+ sparse FA/GDN/MoE prefill, HC decode, lazy Vision)
 ├── handoff/phase5-opt5-handoff/        # Phase 5 (qwen4-opt5) specification & handoff package
 ├── handoff/phase6-opt6-handoff/        # Phase 6 (qwen4-opt6) roadmap & /goal handoff package
 ├── handoff/phase7-opt7-handoff/        # Phase 7 (qwen4-opt7) roadmap & /goal handoff package
@@ -96,29 +116,30 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── handoff/phase9-opt9-handoff/        # Phase 9 (qwen4-opt9, Tracks 1–3 + Hermes cutover) handoff package
 ├── handoff/phase10-opt10-handoff/      # Phase 10 (qwen4-opt10, WMMA MUL_MAT_ID + Hermes cache + Thinking sampler) handoff package
 ├── handoff/phase12-opt12-handoff/      # Phase 12 (qwen4-opt12, KV split + WMMA HC + dynamic depth + Q5_K_M/Vision) handoff package
-└── runs/                               # Structured JSON/JSONL evidence across Phases 1–11
+├── handoff/phase13-opt13-handoff/      # Phase 13 (qwen4-opt13, Prefill sparse FA/GDN/MoE + HC decode + lazy Vision + paired eval) handoff package
+└── runs/                               # Structured JSON/JSONL evidence across Phases 1–13
 ```
 
 ---
 
-## Reproducing the Certified Release Build (`qwen4-opt12-rc1`)
+## Reproducing the Certified Release Build (`qwen4-opt13-rc1`)
 
-Apply the unified patch series (`patches/0001..0044`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
+Apply the unified patch series (`patches/0001..0050`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
-git checkout -b qwen4-opt12 78ab1ed22
+git checkout -b qwen4-opt13 78ab1ed22
 git am /path/to/qwen4-35b-a3b-r9700-opt/patches/*.patch
 
-cmake -S . -B build-opt12-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-opt13-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGGML_VULKAN=ON -DGGML_CCACHE=OFF \
   -DVulkan_GLSLC_EXECUTABLE=/path/to/vulkan-sdk/x86_64/bin/glslc \
   -DVulkan_INCLUDE_DIR=/path/to/vulkan-sdk/x86_64/include \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON \
   -DGGML_AVX512=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
   -DLLAMA_BUILD_TESTS=ON
-cmake --build build-opt12-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
+cmake --build build-opt13-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
 ```
 
 ### Patch Series Summary (`patches/`)
@@ -160,6 +181,11 @@ cmake --build build-opt12-rc1 --target llama-server llama-bench llama-cli test-b
 - `0041`: **Phase 12A-1** — Whole-layer `<= 768 MiB` device KV cache buffer splitting (`src/llama-kv-cache.cpp`) when expected non-host KV size exceeds `1,536 MiB`, eliminating the `1,019 MiB` `T=3 @ 2×64K` RADV GTT spill down to `122.5–137.2 MiB` GTT while leaving `T=1` (`1,360 MiB`) untouched.
 - `0042`–`0043`: **Phase 12A-3** — Fused `gl_NumSubgroups`-portable `LoopBridge` epilogue shader (`loop_bridge_epilogue.comp`, Modes 0/1/2 for `HCCrossPassMixer`, `HCWorkspaceEntry`, and `LoopCD-Hidden`), collapsing 52 dispatches/step at `T=2+CD` into `20.64 us` (`-290 us/step`, `1.4e-6..3.8e-6` max abs error vs CPU, `+2.4 tok/s` live `quality24`, `+4.3 tok/s` `qualify12` peak MT, `0%` `T=1` regression).
 - `0044`: **Phase 12B (`qwen4-opt12-rc1`)** — Zero-restart per-request dynamic `loop_depth`/`loop_cd_omega`, `--loop-auto-thinking`, opt-in `--loop-cd-mode always|thinking`, `SMALL_GRAPH_CACHE_MAX = 8` keyed on `(loop_depth, loop_cd_omega)`, strict depth-tagged `server_prompt::loop_depth` slot/cache affinity with `<1024`-token `T=1` slot recycling, and virtual-layer `build_rope(..., il_w)` OOB fix (`sustained_json` `191.66 tok/s`, `T=1` mixed-depth JSON `202.67 tok/s`, `0` cross-depth leaks, `1,158/1,158` 60-min soak at `124.11 tok/s`, `-0.26%` drift, `0.0 MiB` swap).
+- `0045` & `0050`: **Phase 13A-1** — Direct-index block-union `G=8` Wave32 `KHR_coopmat` sparse FlashAttention prefill (`fa_sparse_from_topk.comp`, `fa_sparse_union_from_topk.comp`, `flash_attn_sparse_cm1.comp`, `flash_attn_sparse_union_cm1.comp`), eliminating dense `TOP_K_MASK` + `fa_sparse_compact` scanning for QSA `top-k=512` (`pp1024 @ d=32K/49K` `+14.8% / +20.2%`, `ctx_32k` `-594 ms`, `ctx_49k` `-1.11 s`), with strict `Q8_0` `use_dequant_kv` eligibility sync and `direct_sparse` consumption assertion (`0050`, fixing `32 <= N < 64` remainder ubatches in concurrent `dual_32k`).
+- `0046`: **Phase 13A-2** — Wave32 `V=64, NSUB=16, C=16, PAD=4` `KHR_coopmat` chunked `GATED_DELTA_NET` prefill (2048×-scaled FP16 hi/lo split, zero `maintenance1` dependency; `98/98` parity, `14.21 → 7.67 ms/chunk` `1.85×`, `ctx_32k` `-310 ms`, `ctx_49k` `-291 ms`).
+- `0047`: **Phase 13A-3** — Prefill `MUL_MAT_ID` `Q4_K`/`Q5_K` `gate+up+SwiGLU` fusion (`mul_mm_id_glu_cm1.comp`, `f32acc`, `1,302/1,302` parity + `20/20` standalone CPU-vs-Vulkan1 `NMSE = 3.18e-5`, `+3.33%` `p8192`, `ctx_32k` `-304 ms`, `ctx_49k` `-441 ms`).
+- `0048`: **Phase 13B-1** — 64-WG 512-thread 2-lane/block warp-reduced `Q8_0_HC_DOWN_SILU` decode shader (`q8_0_hc_down_silu.comp`, `393 GB/s`, `5.75 us/call`, `20/20` CPU-vs-Vulkan1 `NMSE = 3.5e-8`, `-141 us/step` on `T=2+CD`, `-102 us/step` on `T=1`).
+- `0049`: **Phase 13C-1 (`qwen4-opt13-rc1`)** — Lazy on-demand CPU Vision (`--no-mmproj-offload --mmproj-idle-unload <sec>`) with text-only bypass and zero-leak `mtmd_free` + `malloc_trim(0)` unload (`0 MiB` R9700 VRAM, `3/3` vision smokes `1.09–1.12 s`, `0%` text regression, `-220.2 MiB` net `VmRSS` post-unload vs startup).
 
 ---
 

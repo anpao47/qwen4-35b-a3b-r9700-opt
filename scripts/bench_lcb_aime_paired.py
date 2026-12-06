@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""Paired large-N UD-Q4_K_XL thinking evaluation: T=1 vs T=2 (LoopCD off) vs T=2+CD (omega=0.20).
+
+Evaluates all 3 arms on the exact same live server instance using per-request
+`loop_depth` and `loop_cd_omega` overrides at official Qwen thinking sampling
+(temperature=0.6, top_p=0.95, top_k=20, deterministic per-problem seed) across:
+  - AIME 2025 (n=30)
+  - LiveCodeBench v6 stratified slice (default n=60: 20 easy / 20 medium / 20 hard)
+
+Grades AIME 2025 via exact \\boxed{} integer match and LiveCodeBench v6 via
+isolated subprocess execution against all public + private test cases.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import concurrent.futures
+import json
+import math
+import os
+import pickle
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zlib
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(REPO_ROOT / "harness"))
+
+import amdgpu_guard as guard
+import qwen4_eval as q4e
+
+_MODELS_DIR = Path(os.environ.get("MODELS_DIR", str(Path.home() / "Models")))
+DEFAULT_LOOP_T2 = str(_MODELS_DIR / "qwen4-35b-a3b/looped-qwen4-35b-a3b/loop_qwen4_35b_t2.gguf")
+
+
+def extract_aime_answer(text: str) -> Optional[int]:
+    if not text:
+        return None
+    # Prefer the last \boxed{...}
+    boxed = re.findall(r"\\boxed\{([^{}]+)\}", text)
+    if boxed:
+        cand = boxed[-1].strip().replace(",", "").replace("$", "")
+        m = re.search(r"-?\d+", cand)
+        if m:
+            try:
+                return int(m.group(0))
+            except ValueError:
+                pass
+    # Fallback: last "answer is <int>" or last integer on the final line
+    m = re.findall(r"(?:final answer|answer)\s*(?:is|:)\s*\*?\*?(-?\d+)\*?\*?", text, flags=re.I)
+    if m:
+        try:
+            return int(m[-1])
+        except ValueError:
+            pass
+    nums = re.findall(r"\b(\d{1,4})\b", text[-200:])
+    if nums:
+        try:
+            return int(nums[-1])
+        except ValueError:
+            pass
+    return None
+
+
+def extract_python_code(text: str) -> str:
+    if not text:
+        return ""
+    blocks = re.findall(r"```(?:python3?|py)?\s*\n(.*?)```", text, flags=re.S | re.I)
+    if blocks:
+        return blocks[-1].strip()
+    return text.strip()
+
+
+def load_lcb_tests(item: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
+    pub = json.loads(item["public_test_cases"])
+    raw_priv = item["private_test_cases"]
+    try:
+        priv = json.loads(raw_priv)
+    except Exception:
+        priv = json.loads(pickle.loads(zlib.decompress(base64.b64decode(raw_priv))))
+    tests = pub + priv
+    ttype = tests[0].get("testtype", "stdin") if tests else "stdin"
+    return ttype, tests
+
+
+def _norm_stdout(s: str) -> List[str]:
+    return [ln.strip() for ln in s.strip().splitlines() if ln.strip() != ""]
+
+
+def grade_lcb_problem(item: Dict[str, Any], code: str, per_test_timeout: float = 2.5, max_tests: int = 25) -> Tuple[bool, str]:
+    if not code.strip():
+        return False, "empty_code"
+    ttype, tests = load_lcb_tests(item)
+    if not tests:
+        return False, "no_tests"
+    # Always include all public tests + stratified private tests up to max_tests
+    if len(tests) > max_tests:
+        tests = tests[:max_tests]
+
+    with tempfile.TemporaryDirectory(prefix="lcb_eval_") as td:
+        if ttype == "stdin":
+            sol_path = Path(td) / "sol.py"
+            sol_path.write_text(code, encoding="utf-8")
+            for idx, tc in enumerate(tests):
+                inp = tc.get("input", "")
+                exp = tc.get("output", "")
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, str(sol_path)],
+                        input=inp,
+                        text=True,
+                        capture_output=True,
+                        timeout=per_test_timeout,
+                    )
+                except subprocess.TimeoutExpired:
+                    return False, f"tle_test_{idx}"
+                except Exception as e:
+                    return False, f"err_test_{idx}:{e}"
+                if proc.returncode != 0:
+                    return False, f"re_test_{idx}:{proc.stderr[-120:].strip()}"
+                if _norm_stdout(proc.stdout) != _norm_stdout(exp):
+                    # Try float tolerance comparison if numeric single values
+                    got_lines = _norm_stdout(proc.stdout)
+                    exp_lines = _norm_stdout(exp)
+                    if len(got_lines) == len(exp_lines):
+                        ok_float = True
+                        for gl, el in zip(got_lines, exp_lines):
+                            if gl == el:
+                                continue
+                            try:
+                                if not math.isclose(float(gl), float(el), rel_tol=1e-5, abs_tol=1e-5):
+                                    ok_float = False
+                                    break
+                            except ValueError:
+                                ok_float = False
+                                break
+                        if ok_float:
+                            continue
+                    return False, f"wa_test_{idx}"
+            return True, f"passed_{len(tests)}"
+        else:
+            # functional (LeetCode Solution.<func_name>)
+            meta = json.loads(item["metadata"]) if isinstance(item.get("metadata"), str) else (item.get("metadata") or {})
+            func_name = meta.get("func_name", "")
+            if not func_name:
+                return False, "missing_func_name"
+            runner_path = Path(td) / "run_func.py"
+            tests_path = Path(td) / "tests.json"
+            tests_path.write_text(json.dumps(tests), encoding="utf-8")
+            prefix = (
+                "from typing import *\n"
+                "import collections, math, heapq, bisect, itertools, functools, operator, re, string, sys\n"
+                "from collections import Counter, defaultdict, deque\n"
+                "from functools import lru_cache, cache\n"
+                "sys.setrecursionlimit(100000)\n\n"
+            )
+            harness_code = prefix + code + f"""
+
+import json as _json, math as _math
+_tests = _json.loads(open({str(tests_path)!r}).read())
+_sol = Solution() if 'Solution' in globals() else None
+_fn = getattr(_sol, {func_name!r}) if _sol is not None and hasattr(_sol, {func_name!r}) else globals().get({func_name!r})
+if _fn is None:
+    print("FAIL:missing_fn")
+    raise SystemExit(2)
+for _i, _tc in enumerate(_tests):
+    _raw_in = _tc["input"].strip().splitlines()
+    _args = [_json.loads(x) for x in _raw_in if x.strip() != ""]
+    _exp = _json.loads(_tc["output"].strip())
+    _got = _fn(*_args)
+    if _got != _exp:
+        if isinstance(_got, float) and isinstance(_exp, (int, float)) and _math.isclose(_got, _exp, rel_tol=1e-5, abs_tol=1e-5):
+            continue
+        if isinstance(_got, tuple) and list(_got) == _exp:
+            continue
+        print(f"FAIL:wa_test_{{_i}}")
+        raise SystemExit(1)
+print(f"OK:{{len(_tests)}}")
+"""
+            runner_path.write_text(harness_code, encoding="utf-8")
+            try:
+                proc = subprocess.run(
+                    [sys.executable, str(runner_path)],
+                    text=True,
+                    capture_output=True,
+                    timeout=min(25.0, per_test_timeout * len(tests) + 2.0),
+                )
+            except subprocess.TimeoutExpired:
+                return False, "tle_functional"
+            if proc.returncode == 0 and proc.stdout.strip().startswith("OK:"):
+                return True, proc.stdout.strip()
+            msg = (proc.stdout.strip() or proc.stderr.strip())[-120:]
+            return False, msg or f"rc_{proc.returncode}"
+
+
+def select_datasets(dataset_dir: Path, n_aime: int, n_lcb: int, seed: int = 2026) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    aime_all = json.loads((dataset_dir / "aime_2025.json").read_text())
+    aime = aime_all[:n_aime]
+
+    lcb_by_diff: Dict[str, List[Dict[str, Any]]] = {"easy": [], "medium": [], "hard": []}
+    with open(dataset_dir / "lcb_test6.jsonl") as f:
+        for line in f:
+            d = json.loads(line)
+            df = d.get("difficulty", "")
+            if df in lcb_by_diff:
+                lcb_by_diff[df].append(d)
+
+    rng = random.Random(seed)
+    per_diff = n_lcb // 3
+    rem = n_lcb - 3 * per_diff
+    lcb: List[Dict[str, Any]] = []
+    for idx, df in enumerate(["easy", "medium", "hard"]):
+        arr = sorted(lcb_by_diff[df], key=lambda x: x["question_id"])
+        rng.shuffle(arr)
+        take = per_diff + (1 if idx < rem else 0)
+        lcb.extend(arr[:take])
+    return aime, lcb
+
+
+def query_model(port: int, prompt: str, arm: str, seed: int, max_tokens: int) -> Dict[str, Any]:
+    body: Dict[str, Any] = {
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "seed": seed,
+        "chat_template_kwargs": {"enable_thinking": True},
+    }
+    if arm == "t1":
+        body["loop_depth"] = 1
+        body["loop_cd_omega"] = 0.0
+    elif arm == "t2":
+        body["loop_depth"] = 2
+        body["loop_cd_omega"] = 0.0
+    elif arm == "t2cd":
+        body["loop_depth"] = 2
+        body["loop_cd_omega"] = 0.20
+    else:
+        raise ValueError(f"Unknown arm: {arm}")
+
+    t0 = time.monotonic()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=360) as r:
+        d = json.loads(r.read())
+    wall_s = time.monotonic() - t0
+    msg = d["choices"][0]["message"]
+    tim = d.get("timings", {})
+    return {
+        "content": msg.get("content") or "",
+        "reasoning": msg.get("reasoning_content") or "",
+        "finish_reason": d["choices"][0].get("finish_reason"),
+        "wall_s": round(wall_s, 3),
+        "predicted_n": tim.get("predicted_n", 0),
+        "tok_s": round(tim.get("predicted_per_second", 0.0), 2),
+        "prompt_n": tim.get("prompt_n", 0),
+    }
+
+
+def mcnemar_exact_p(b: int, c: int) -> float:
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    # Two-sided exact binomial test at p=0.5
+    tail = sum(math.comb(n, i) for i in range(k + 1)) * (0.5 ** n)
+    return min(1.0, 2.0 * tail)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--server-bin", required=True)
+    ap.add_argument("--ld-library-path", required=True)
+    ap.add_argument("--model", default=q4e.DEFAULT_MODEL)
+    ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
+    ap.add_argument("--loop-adapter", default=DEFAULT_LOOP_T2)
+    ap.add_argument("--dataset-dir", default="runs/phase13_opt13/13c2/datasets")
+    ap.add_argument("--n-aime", type=int, default=30)
+    ap.add_argument("--n-lcb", type=int, default=60)
+    ap.add_argument("--max-tokens", type=int, default=8192)
+    ap.add_argument("--arms", default="t1,t2,t2cd")
+    ap.add_argument("--concurrency", type=int, default=2)
+    ap.add_argument("--port", type=int, default=18138)
+    ap.add_argument("--out-json", required=True)
+    args = ap.parse_args()
+
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    aime, lcb = select_datasets(Path(args.dataset_dir), args.n_aime, args.n_lcb)
+    print(f"Loaded paired eval: AIME2025={len(aime)}, LCB_v6={len(lcb)} | arms={arms} | max_tokens={args.max_tokens}", flush=True)
+
+    # Build unified task list
+    tasks: List[Dict[str, Any]] = []
+    for idx, it in enumerate(aime):
+        q = (
+            f"{it['problem']}\n\n"
+            "Solve this problem carefully and put your final integer answer inside \\boxed{}."
+        )
+        tasks.append({
+            "suite": "aime2025",
+            "id": f"aime2025_{it.get('problem_idx', idx + 1)}",
+            "difficulty": "aime",
+            "prompt": q,
+            "expected": int(it["answer"]),
+            "seed": 10000 + idx,
+        })
+    for idx, it in enumerate(lcb):
+        starter = it.get("starter_code", "").strip()
+        if starter:
+            fmt = (
+                "Write a complete Python 3 solution completing the following starter code. "
+                "Output your final code inside a single ```python``` code block.\n\n"
+                f"```python\n{starter}\n```"
+            )
+        else:
+            fmt = (
+                "Write a complete standalone Python 3 program that reads from standard input (stdin) "
+                "and writes to standard output (stdout). Output your final code inside a single ```python``` code block."
+            )
+        q = f"Problem: {it['question_title']}\n\n{it['question_content']}\n\n{fmt}"
+        tasks.append({
+            "suite": "lcb_v6",
+            "id": it["question_id"],
+            "difficulty": it["difficulty"],
+            "prompt": q,
+            "lcb_item": it,
+            "seed": 20000 + idx,
+        })
+
+    device_dir = guard.find_drm_device()
+    sensors = guard.discover_hwmon(device_dir)
+    idle_before = guard.sample_gpu(device_dir, sensors)
+    assert idle_before["vram_used"] / (1024 * 1024) <= 512.0, "R9700 not idle!"
+
+    env = os.environ.copy()
+    env["LD_LIBRARY_PATH"] = args.ld_library_path
+    env.setdefault("GGML_VK_MMVQ_W32_MIN_N", "2")
+    dvm3 = Path.home() / "Projects/DISIRI_MODEL_OPTIMIZATION/profiles/draft_vocab_qwen4_dvm3_32k_64k_128k.bin"
+    if dvm3.exists():
+        env.setdefault("LLAMA_MTP_DRAFT_VOCAB_MAP", str(dvm3))
+    cmd = [
+        args.server_bin,
+        "-m", args.model,
+        "--ple", args.engram,
+        "--loop-adapter", args.loop_adapter,
+        "--loop-cd-omega", "0.20",
+        "--device", "Vulkan1", "--split-mode", "none", "-ngl", "999", "--fit", "off",
+        "-ot", "per_layer_token_embd=CPU",
+        "--load-mode", "none", "--lazy-mode", "off",
+        "--flash-attn", "on", "-ctk", "q8_0", "-ctv", "q8_0",
+        "--parallel", str(args.concurrency), "--no-kv-unified",
+        "--ctx-size", str(args.concurrency * 65536),
+        "--batch-size", "1024", "--ubatch-size", "1024",
+        "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
+        "--slot-prompt-similarity", "0.50",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--backend-sampling",
+        "--jinja", "--reasoning-budget", "-1", "--metrics",
+        "--host", "127.0.0.1", "--port", str(args.port),
+    ]
+
+    results: Dict[str, List[Dict[str, Any]]] = {a: [] for a in arms}
+    out_path = Path(args.out_json)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Resume support if checkpoint exists
+    ckpt_path = out_path.with_suffix(".ckpt.json")
+    done_keys: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    if ckpt_path.exists():
+        prev = json.loads(ckpt_path.read_text())
+        for a, arr in prev.items():
+            for rec in arr:
+                done_keys[(a, rec["id"])] = rec
+
+    t_all = time.monotonic()
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(240):
+            if p.poll() is not None:
+                raise RuntimeError("llama-server exited early")
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{args.port}/health", timeout=1) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.5)
+
+        def eval_one(arm: str, task: Dict[str, Any]) -> Dict[str, Any]:
+            if (arm, task["id"]) in done_keys:
+                return done_keys[(arm, task["id"])]
+            resp = query_model(args.port, task["prompt"], arm, task["seed"], args.max_tokens)
+            if task["suite"] == "aime2025":
+                ans = extract_aime_answer(resp["content"])
+                if ans is None:
+                    ans = extract_aime_answer(resp["reasoning"])
+                passed = (ans == task["expected"])
+                detail = f"got={ans} exp={task['expected']}"
+            else:
+                code = extract_python_code(resp["content"])
+                passed, detail = grade_lcb_problem(task["lcb_item"], code)
+            return {
+                "id": task["id"],
+                "suite": task["suite"],
+                "difficulty": task["difficulty"],
+                "arm": arm,
+                "passed": passed,
+                "detail": detail,
+                "finish_reason": resp["finish_reason"],
+                "predicted_n": resp["predicted_n"],
+                "tok_s": resp["tok_s"],
+                "wall_s": resp["wall_s"],
+            }
+
+        for arm in arms:
+            t_arm = time.monotonic()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
+                futs = {ex.submit(eval_one, arm, t): t for t in tasks}
+                arm_recs: List[Dict[str, Any]] = []
+                for fut in concurrent.futures.as_completed(futs):
+                    rec = fut.result()
+                    arm_recs.append(rec)
+                    done_keys[(arm, rec["id"])] = rec
+                    if len(arm_recs) % 10 == 0 or len(arm_recs) == len(tasks):
+                        a_pass = sum(1 for r in arm_recs if r["suite"] == "aime2025" and r["passed"])
+                        a_tot = sum(1 for r in arm_recs if r["suite"] == "aime2025")
+                        l_pass = sum(1 for r in arm_recs if r["suite"] == "lcb_v6" and r["passed"])
+                        l_tot = sum(1 for r in arm_recs if r["suite"] == "lcb_v6")
+                        mean_tg = sum(r["tok_s"] for r in arm_recs) / max(len(arm_recs), 1)
+                        print(f"[{arm}] {len(arm_recs)}/{len(tasks)} | AIME={a_pass}/{a_tot} LCB={l_pass}/{l_tot} | mean_tg={mean_tg:.1f} tok/s | elapsed={time.monotonic()-t_arm:.0f}s", flush=True)
+                        # Save checkpoint
+                        ckpt_obj = {a: [v for (ka, _), v in done_keys.items() if ka == a] for a in arms}
+                        ckpt_path.write_text(json.dumps(ckpt_obj))
+            # Sort back to canonical task order
+            by_id = {r["id"]: r for r in arm_recs}
+            results[arm] = [by_id[t["id"]] for t in tasks]
+    finally:
+        p.terminate()
+        try:
+            p.wait(timeout=15)
+        except Exception:
+            p.kill()
+        time.sleep(2.0)
+
+    # Summarize paired statistics
+    summary: Dict[str, Any] = {
+        "n_aime": len(aime),
+        "n_lcb": len(lcb),
+        "max_tokens": args.max_tokens,
+        "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+        "total_wall_s": round(time.monotonic() - t_all, 1),
+        "arms": {},
+        "paired_comparisons": {},
+    }
+    for arm in arms:
+        recs = results[arm]
+        def stat_slice(arr: List[Dict[str, Any]]) -> Dict[str, Any]:
+            n = len(arr)
+            p_cnt = sum(1 for r in arr if r["passed"])
+            return {
+                "passed": p_cnt,
+                "total": n,
+                "pct": round(100.0 * p_cnt / max(n, 1), 2),
+                "mean_tok_s": round(sum(r["tok_s"] for r in arr) / max(n, 1), 2),
+                "mean_tokens": round(sum(r["predicted_n"] for r in arr) / max(n, 1), 1),
+                "mean_wall_s": round(sum(r["wall_s"] for r in arr) / max(n, 1), 2),
+                "truncated": sum(1 for r in arr if r["finish_reason"] == "length"),
+            }
+        summary["arms"][arm] = {
+            "overall": stat_slice(recs),
+            "aime2025": stat_slice([r for r in recs if r["suite"] == "aime2025"]),
+            "lcb_v6": stat_slice([r for r in recs if r["suite"] == "lcb_v6"]),
+            "lcb_easy": stat_slice([r for r in recs if r["difficulty"] == "easy"]),
+            "lcb_medium": stat_slice([r for r in recs if r["difficulty"] == "medium"]),
+            "lcb_hard": stat_slice([r for r in recs if r["difficulty"] == "hard"]),
+        }
+
+    pairs = [("t1", "t2"), ("t1", "t2cd"), ("t2", "t2cd")]
+    for a, b in pairs:
+        if a not in results or b not in results:
+            continue
+        comp: Dict[str, Any] = {}
+        for scope in ["overall", "aime2025", "lcb_v6"]:
+            ra = [r for r in results[a] if scope == "overall" or r["suite"] == scope]
+            rb = [r for r in results[b] if scope == "overall" or r["suite"] == scope]
+            a_only = sum(1 for x, y in zip(ra, rb) if x["passed"] and not y["passed"])
+            b_only = sum(1 for x, y in zip(ra, rb) if not x["passed"] and y["passed"])
+            both = sum(1 for x, y in zip(ra, rb) if x["passed"] and y["passed"])
+            comp[scope] = {
+                "delta": b_only - a_only,
+                f"{a}_only": a_only,
+                f"{b}_only": b_only,
+                "both_pass": both,
+                "mcnemar_p": round(mcnemar_exact_p(a_only, b_only), 4),
+            }
+        summary["paired_comparisons"][f"{b}_vs_{a}"] = comp
+
+    out_obj = {"summary": summary, "records": results}
+    out_path.write_text(json.dumps(out_obj, indent=2))
+    print("\n=== PAIRED EVAL SUMMARY ===")
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

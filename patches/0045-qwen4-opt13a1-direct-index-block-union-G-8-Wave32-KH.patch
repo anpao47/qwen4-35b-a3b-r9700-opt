@@ -1,0 +1,1674 @@
+From 0eaff33033cc5be249aea7bfae38ca606046ece5 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 00:17:58 -0500
+Subject: [PATCH 45/50] qwen4-opt13a1: direct-index block-union G=8 Wave32
+ KHR_coopmat sparse FlashAttention prefill
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |  97 ++++
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |  15 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 415 +++++++++++++++++-
+ .../vulkan-shaders/fa_sparse_from_topk.comp   | 109 +++++
+ .../fa_sparse_union_from_topk.comp            | 185 ++++++++
+ .../vulkan-shaders/flash_attn_sparse_cm1.comp | 369 ++++++++++++++++
+ .../flash_attn_sparse_union_cm1.comp          | 336 ++++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   7 +
+ 8 files changed, 1532 insertions(+), 1 deletion(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_from_topk.comp
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_union_from_topk.comp
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_cm1.comp
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_union_cm1.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 935c27c3b..cf321d801 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -1423,6 +1423,103 @@ struct vk_op_flash_attn_sparse_compact_push_constants {
+     uint32_t n_kv_max;
+ };
+ 
++struct vk_op_fa_sparse_from_topk_push_constants {
++    uint32_t n_kv;
++    uint32_t n_top;
++    uint32_t n_pick;
++    uint32_t n_blk;
++    uint32_t n_extra;
++    uint32_t has_score;
++    uint32_t n_kv_max;
++    uint32_t ne1;
++    uint32_t ne2;
++    uint32_t k_offset;
++    uint32_t s_offset;
++    uint32_t b_offset;
++    uint32_t e_offset;
++    uint32_t d_offset;
++};
++
++struct vk_op_fa_sparse_union_from_topk_push_constants {
++    uint32_t n_kv;
++    uint32_t n_top;
++    uint32_t n_pick;
++    uint32_t n_blk;
++    uint32_t n_extra;
++    uint32_t has_score;
++    uint32_t G;
++    uint32_t nem1;
++    uint32_t nem2;
++    uint32_t n_blocks_per_slice;
++    uint32_t total_blocks;
++    uint32_t stride_u;
++    uint32_t k_offset;
++    uint32_t s_offset;
++    uint32_t b_offset;
++    uint32_t e_offset;
++    uint32_t d_offset;
++};
++
++struct vk_fa_sparse_union_cm1_push_constants {
++    uint32_t N_tok;
++    uint32_t KV;
++    uint32_t n_kv_cache;
++    uint32_t G;
++    uint32_t neq2;
++    uint32_t nek2;
++    uint32_t nev2;
++    uint32_t nek3;
++    uint32_t nev3;
++    uint32_t ne3;
++    uint32_t nem1;
++    uint32_t nem2;
++    uint32_t nem3;
++    uint32_t gqa_ratio;
++    uint32_t n_blocks_per_slice;
++    uint32_t total_blocks;
++    uint32_t stride_u;
++    uint32_t q_nb1_v4;
++    uint32_t q_nb2_v4;
++    uint32_t q_nb3_v4;
++    uint32_t k_stride;
++    uint32_t k_nb2;
++    uint32_t k_nb3;
++    uint32_t v_stride;
++    uint32_t v_nb2;
++    uint32_t v_nb3;
++    float    scale;
++};
++
++struct vk_fa_sparse_cm1_push_constants {
++    uint32_t N_tok;
++    uint32_t KV;
++    uint32_t n_kv_cache;
++    uint32_t n_kv_max;
++    uint32_t neq2;
++    uint32_t nek2;
++    uint32_t nev2;
++    uint32_t nek3;
++    uint32_t nev3;
++    uint32_t ne3;
++    uint32_t nem1;
++    uint32_t nem2;
++    uint32_t nem3;
++    uint32_t gqa_ratio;
++    uint32_t q_nb1_v4;
++    uint32_t q_nb2_v4;
++    uint32_t q_nb3_v4;
++    uint32_t k_stride;
++    uint32_t k_nb2;
++    uint32_t k_nb3;
++    uint32_t v_stride;
++    uint32_t v_nb2;
++    uint32_t v_nb3;
++    uint32_t m_nb1;
++    uint32_t m_nb2;
++    uint32_t m_nb3;
++    float    scale;
++};
++
+ template <typename T> void init_pushconst_tensor_offsets(ggml_backend_vk_context * ctx, T &p, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * src2, const ggml_tensor * src3, ggml_tensor * dst) {
+     GGML_UNUSED(p);
+     GGML_UNUSED(src0);
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 9f9460e41..1ab1c671a 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1130,6 +1130,10 @@ struct vk_device_struct {
+     vk_pipeline pipeline_fa_sparse_compact;
+     vk_pipeline pipeline_fa_sparse_compact_subgroup;
+     bool fa_sparse_compact_use_subgroups;
++    vk_pipeline pipeline_fa_sparse_from_topk;
++    std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>, vk_pipeline> pipeline_fa_sparse_cm1;
++    vk_pipeline pipeline_fa_sparse_union_from_topk;
++    std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>, vk_pipeline> pipeline_fa_sparse_union_cm1;
+ 
+     vk_pipeline pipeline_flash_attn_split_k_reduce;
+     std::map<vk_xe_fa_pipeline_state, std::pair<vk_pipeline, vk_pipeline>> pipeline_xe_fa_decode_dual_phases;
+@@ -1486,6 +1490,17 @@ struct ggml_backend_vk_context {
+     bool fused_gdn_beta_gate_prep {};
+     bool fused_qwen4_ple_gate {};
+     bool fused_moe_weighted_sum {};
++    struct direct_sparse_info {
++        int32_t  n_kv_max;
++        uint32_t union_G;          // 0 = per-token, 4 or 8 = block-union
++        uint32_t nem1;
++        uint32_t nem2;
++        uint32_t nem3;
++        uint32_t n_blocks_per_slice;
++        uint32_t total_blocks;
++        uint32_t stride_u;
++    };
++    std::unordered_map<const ggml_tensor *, direct_sparse_info> direct_sparse_topk_masks;
+     enum inkling2_fusion_mode {
+         INKLING2_NONE = 0,
+         INKLING2_SITU,
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 74f4eeada..5eb981436 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -3889,6 +3889,43 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         }
+     }
+     ggml_vk_create_pipeline(device, device->pipeline_fa_kv_rows_copy, "fa_kv_rows_copy", fa_kv_rows_copy_len, fa_kv_rows_copy_data, "main", 3, 5 * sizeof(uint32_t), {256 * 8, 1, 1}, {}, 1);
++    ggml_vk_create_pipeline(device, device->pipeline_fa_sparse_from_topk, "fa_sparse_from_topk", fa_sparse_from_topk_len, fa_sparse_from_topk_data, "main", 5, sizeof(vk_op_fa_sparse_from_topk_push_constants), {1, 1, 1}, {256u}, 1);
++    if (device->subgroup_arithmetic && device->subgroup_require_full_support) {
++        ggml_vk_create_pipeline(device, device->pipeline_fa_sparse_union_from_topk, "fa_sparse_union_from_topk", fa_sparse_union_from_topk_len, fa_sparse_union_from_topk_data, "main", 5, sizeof(vk_op_fa_sparse_union_from_topk_push_constants), {1, 1, 1}, {256u}, 1, true, true, device->subgroup_size);
++    }
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    for (auto & sp : device->pipeline_fa_sparse_union_cm1) {
++        if (!sp.second->compiled) {
++            const uint32_t hsk   = std::get<0>(sp.first);
++            const uint32_t hsv   = std::get<1>(sp.first);
++            const uint32_t flags = std::get<2>(sp.first);
++            const uint32_t q8    = std::get<3>(sp.first);
++            const std::string pname = "fa_sparse_union_cm1_" + std::string(q8 ? "q8_0" : "f16") +
++                "_hsk" + std::to_string(hsk) + "_hsv" + std::to_string(hsv) + "_f" + std::to_string(flags);
++            GGML_UNUSED(q8);
++            ggml_vk_create_pipeline(device, sp.second, pname.c_str(),
++                fa_sparse_union_cm1_f16_cm1_len,
++                fa_sparse_union_cm1_f16_cm1_data,
++                "main", 6, sizeof(vk_fa_sparse_union_cm1_push_constants),
++                { 1, 1, 1 }, { hsk, hsv, flags }, 1, true, true, 32u);
++        }
++    }
++        for (auto & sp : device->pipeline_fa_sparse_cm1) {
++        if (!sp.second->compiled) {
++            const uint32_t hsk   = std::get<0>(sp.first);
++            const uint32_t hsv   = std::get<1>(sp.first);
++            const uint32_t flags = std::get<2>(sp.first);
++            const uint32_t q8    = std::get<3>(sp.first);
++            const std::string pname = "fa_sparse_cm1_" + std::string(q8 ? "q8_0" : "f16") +
++                "_hsk" + std::to_string(hsk) + "_hsv" + std::to_string(hsv) + "_f" + std::to_string(flags);
++            ggml_vk_create_pipeline(device, sp.second, pname.c_str(),
++                q8 ? fa_sparse_cm1_q8_0_cm1_len : fa_sparse_cm1_f16_cm1_len,
++                q8 ? fa_sparse_cm1_q8_0_cm1_data : fa_sparse_cm1_f16_cm1_data,
++                "main", 7, sizeof(vk_fa_sparse_cm1_push_constants),
++                { 1, 1, 1 }, { hsk, hsv, flags }, 1, true, true, 32u);
++        }
++    }
++#endif
+ 
+     if (device->subgroup_clustered && device->subgroup_require_full_support) {
+         ggml_vk_create_pipeline(device, device->pipeline_quantize_q8_1_x4, "quantize_q8_1_x4", quantize_q8_1_x4_subgroup_len, quantize_q8_1_x4_subgroup_data, "main", 2, sizeof(vk_quantize_q8_1_push_constants), {32 * device->subgroup_size / 8, 1, 1}, { device->subgroup_size }, 1, true, true);
+@@ -9269,6 +9306,69 @@ void ggml_vk_top_k_mask(ggml_backend_vk_context * ctx, vk_context& subctx, ggml_
+     const ggml_tensor * extra  = dst->src[4];
+     VK_LOG_DEBUG("ggml_vk_top_k_mask(" << mask << ", " << top_k << ", " << score << ", " << blocks << ", " << extra << ", " << dst << ")");
+ 
++    if (auto it = ctx->direct_sparse_topk_masks.find(dst); it != ctx->direct_sparse_topk_masks.end()) {
++        const auto & info = it->second;
++        const vk_subbuffer k_buf = ggml_vk_tensor_subbuffer(ctx, top_k, true);
++        const vk_subbuffer s_buf = score  ? ggml_vk_tensor_subbuffer(ctx, score,  true) : k_buf;
++        const vk_subbuffer b_buf = blocks ? ggml_vk_tensor_subbuffer(ctx, blocks, true) : k_buf;
++        const vk_subbuffer e_buf = extra  ? ggml_vk_tensor_subbuffer(ctx, extra,  true) : k_buf;
++        const vk_subbuffer d_buf = ggml_vk_tensor_subbuffer(ctx, dst,   true);
++
++        if (info.union_G > 0u) {
++            vk_pipeline pipeline = ctx->device->pipeline_fa_sparse_union_from_topk;
++            GGML_ASSERT(pipeline != nullptr);
++            ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++            vk_op_fa_sparse_union_from_topk_push_constants pc = {
++                (uint32_t)mask->ne[0],
++                (uint32_t)top_k->ne[0],
++                (uint32_t)(blocks ? blocks->ne[1] : score ? score->ne[0] : mask->ne[0]),
++                blocks ? (uint32_t)blocks->ne[0] : 0u,
++                extra  ? (uint32_t)extra->ne[0]  : 0u,
++                score  ? 1u : 0u,
++                info.union_G,
++                info.nem1,
++                info.nem2,
++                info.n_blocks_per_slice,
++                info.total_blocks,
++                info.stride_u,
++                (uint32_t)(get_misalign_bytes(ctx, top_k) / sizeof(int32_t)),
++                score  ? (uint32_t)(get_misalign_bytes(ctx, score)  / sizeof(uint32_t)) : 0u,
++                blocks ? (uint32_t)(get_misalign_bytes(ctx, blocks) / sizeof(int32_t))  : 0u,
++                extra  ? (uint32_t)(get_misalign_bytes(ctx, extra)  / sizeof(int32_t))  : 0u,
++                (uint32_t)(get_misalign_bytes(ctx, dst) / sizeof(uint32_t)),
++            };
++            ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { k_buf, s_buf, b_buf, e_buf, d_buf }, pc,
++                { info.n_blocks_per_slice, info.nem2, info.nem3 });
++            return;
++        }
++
++        vk_pipeline pipeline = ctx->device->pipeline_fa_sparse_from_topk;
++        GGML_ASSERT(pipeline != nullptr);
++        ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++        vk_op_fa_sparse_from_topk_push_constants pc = {
++            (uint32_t)mask->ne[0],
++            (uint32_t)top_k->ne[0],
++            (uint32_t)(blocks ? blocks->ne[1] : score ? score->ne[0] : mask->ne[0]),
++            blocks ? (uint32_t)blocks->ne[0] : 0u,
++            extra  ? (uint32_t)extra->ne[0]  : 0u,
++            score  ? 1u : 0u,
++            (uint32_t)info.n_kv_max,
++            (uint32_t)dst->ne[1],
++            (uint32_t)dst->ne[2],
++            (uint32_t)(get_misalign_bytes(ctx, top_k) / sizeof(int32_t)),
++            score  ? (uint32_t)(get_misalign_bytes(ctx, score)  / sizeof(uint32_t)) : 0u,
++            blocks ? (uint32_t)(get_misalign_bytes(ctx, blocks) / sizeof(int32_t))  : 0u,
++            extra  ? (uint32_t)(get_misalign_bytes(ctx, extra)  / sizeof(int32_t))  : 0u,
++            (uint32_t)(get_misalign_bytes(ctx, dst) / sizeof(int32_t)),
++        };
++
++        ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { k_buf, s_buf, b_buf, e_buf, d_buf }, pc,
++            { (uint32_t)dst->ne[1], (uint32_t)dst->ne[2], (uint32_t)dst->ne[3] });
++        return;
++    }
++
+     vk_pipeline pipeline = dst->type == GGML_TYPE_F16 ? ctx->device->pipeline_top_k_mask_f16 : ctx->device->pipeline_top_k_mask_f32;
+     GGML_ASSERT(pipeline != nullptr);
+ 
+@@ -10607,6 +10707,106 @@ static bool ggml_vk_flash_attn_cm2_bias_stage_shmem_support(const vk_device& dev
+     return uint64_t(bias_sh) + iq_shmem + device->coopmat2_reserved_shmem <= device->properties.limits.maxComputeSharedMemorySize;
+ }
+ 
++static bool ggml_vk_fa_sparse_cm1_eligible(ggml_backend_vk_context * ctx, const ggml_tensor * dst, bool * out_use_q8 = nullptr) {
++#if !defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    GGML_UNUSED(ctx); GGML_UNUSED(dst); GGML_UNUSED(out_use_q8);
++    return false;
++#else
++    static const bool disable_cm1    = getenv("GGML_VK_FA_SPARSE_CM1_DISABLE") != nullptr;
++    static const bool disable_sparse = getenv("GGML_VK_FA_SPARSE_DISABLE") != nullptr;
++    static const char * env_q8       = getenv("GGML_VK_FA_SPARSE_Q8");
++    const bool allow_q8_direct       = (env_q8 != nullptr && atoi(env_q8) != 0);
++    if (disable_cm1 || disable_sparse) {
++        return false;
++    }
++    const auto & dev = ctx->device;
++    if (!dev->coopmat_support || !dev->coopmat_support_16x16x16_f32acc ||
++        !dev->subgroup_basic || !dev->subgroup_shuffle || !dev->subgroup_vote ||
++        !dev->subgroup_require_full_support || !dev->subgroup_size_control ||
++        dev->subgroup_min_size > 32u || dev->subgroup_max_size < 32u) {
++        return false;
++    }
++    const ggml_tensor * q       = dst->src[0];
++    const ggml_tensor * k       = dst->src[1];
++    const ggml_tensor * v       = dst->src[2];
++    const ggml_tensor * mask    = dst->src[3];
++    const ggml_tensor * kv_rows = dst->src[5];
++    const ggml_tensor * bias    = dst->src[6];
++    if (!mask || kv_rows || bias) {
++        return false;
++    }
++    const int32_t n_kv_max = ggml_get_op_params_i32(dst, 4);
++    float max_bias = 0.0f, logit_softcap = 0.0f;
++    memcpy(&max_bias,      (const float *)dst->op_params + 1, sizeof(float));
++    memcpy(&logit_softcap, (const float *)dst->op_params + 2, sizeof(float));
++    if (n_kv_max <= 0 || max_bias != 0.0f || logit_softcap != 0.0f) {
++        return false;
++    }
++    if (q->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 || mask->type != GGML_TYPE_F16) {
++        return false;
++    }
++    const uint32_t HSK = (uint32_t)q->ne[0];
++    const uint32_t HSV = (uint32_t)v->ne[0];
++    const uint32_t N   = (uint32_t)q->ne[1];
++    const uint32_t KV  = (uint32_t)k->ne[1];
++    if (N < 32u || HSK < 32u || HSK > 256u || HSV < 64u || HSV > 256u || (HSK % 32u) != 0u || (HSV % 64u) != 0u) {
++        return false;
++    }
++    if (k->type != v->type || (k->type != GGML_TYPE_F16 && k->type != GGML_TYPE_Q8_0)) {
++        return false;
++    }
++    const bool is_q8 = (k->type == GGML_TYPE_Q8_0);
++    if (is_q8 && ((HSK % 32u) != 0u || (HSV % 32u) != 0u)) {
++        return false;
++    }
++    if (k->ne[2] == 0 || k->ne[2] != v->ne[2] || (q->ne[2] % k->ne[2]) != 0) {
++        return false;
++    }
++    const uint32_t qk_ratio = (uint32_t)(q->ne[2] / k->ne[2]);
++    if (qk_ratio <= 1u || qk_ratio > 16u) {
++        return false;
++    }
++    if (mask->ne[0] != KV || mask->ne[1] != N || mask->ne[2] > 1) {
++        return false;
++    }
++    if ((int64_t)KV < std::max<int64_t>(4096, 6 * (int64_t)n_kv_max)) {
++        return false;
++    }
++    if (N > dev->properties.limits.maxComputeWorkGroupCount[0] ||
++        (uint32_t)k->ne[2] > dev->properties.limits.maxComputeWorkGroupCount[1] ||
++        (uint32_t)q->ne[3] > dev->properties.limits.maxComputeWorkGroupCount[2]) {
++        return false;
++    }
++    if (get_misalign_bytes(ctx, q) != 0 || get_misalign_bytes(ctx, k) != 0 ||
++        get_misalign_bytes(ctx, v) != 0 || get_misalign_bytes(ctx, dst) != 0 ||
++        get_misalign_bytes(ctx, mask) != 0) {
++        return false;
++    }
++    if (((q->nb[1] | q->nb[2] | q->nb[3]) % 16u) != 0u) {
++        return false;
++    }
++    const bool use_q8 = is_q8 && allow_q8_direct;
++    if (use_q8) {
++        if ((k->nb[1] % 34u) != 0u || (k->nb[2] % 34u) != 0u || (k->nb[3] % 34u) != 0u ||
++            (v->nb[1] % 34u) != 0u || (v->nb[2] % 34u) != 0u || (v->nb[3] % 34u) != 0u) {
++            return false;
++        }
++    } else if (!is_q8) {
++        if (((k->nb[1] | k->nb[2] | k->nb[3] | v->nb[1] | v->nb[2] | v->nb[3]) % 16u) != 0u) {
++            return false;
++        }
++    }
++    const uint64_t sparse_idx_bytes = sizeof(int32_t) * (uint64_t)n_kv_max * mask->ne[1] * mask->ne[2] * mask->ne[3];
++    if (sparse_idx_bytes > dev->properties.limits.maxStorageBufferRange || sparse_idx_bytes > dev->max_buffer_size) {
++        return false;
++    }
++    if (out_use_q8) {
++        *out_use_q8 = use_q8;
++    }
++    return true;
++#endif
++}
++
+ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * q, const ggml_tensor * k, const ggml_tensor * v, const ggml_tensor * mask, const ggml_tensor * sinks, ggml_tensor * dst) {
+     VK_LOG_DEBUG("ggml_vk_flash_attn((" << q << ", name=" << q->name << ", type=" << q->type << ", ne0=" << q->ne[0] << ", ne1=" << q->ne[1] << ", ne2=" << q->ne[2] << ", ne3=" << q->ne[3] << ", nb0=" << q->nb[0] << ", nb1=" << q->nb[1] << ", nb2=" << q->nb[2] << ", nb3=" << q->nb[3];
+     std::cerr << "), (" << k << ", name=" << k->name << ", type=" << k->type << ", ne0=" << k->ne[0] << ", ne1=" << k->ne[1] << ", ne2=" << k->ne[2] << ", ne3=" << k->ne[3] << ", nb0=" << k->nb[0] << ", nb1=" << k->nb[1] << ", nb2=" << k->nb[2] << ", nb3=" << k->nb[3];
+@@ -10727,7 +10927,10 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+     const uint32_t cm2_min_reuse = KV >= 8192 ? 4096 : 8192;
+     // Query reuse must cover the conversion and synchronization cost.
+     const bool cm2_dequant_kv = KV >= 4096 && neq1 >= cm2_min_queries && (uint64_t) neq1 * qk_ratio >= cm2_min_reuse;
+-    const bool use_dequant_kv = ((k_quant && v_quant) || kv_raw_strided) && neq1 >= 64 &&
++    bool sparse_cm1_use_q8 = false;
++    const bool sparse_cm1_eligible = ggml_vk_fa_sparse_cm1_eligible(ctx, dst, &sparse_cm1_use_q8);
++    const bool sparse_cm1_direct_q8 = sparse_cm1_eligible && sparse_cm1_use_q8;
++    const bool use_dequant_kv = !sparse_cm1_direct_q8 && ((k_quant && v_quant) || kv_raw_strided) && neq1 >= 64 &&
+                                 is_dense_kv_cache(k) && is_dense_kv_cache(v) &&
+                                 k_nel <= UINT32_MAX && v_nel <= UINT32_MAX &&
+                                 k_sz <= ctx->device->properties.limits.maxStorageBufferRange &&
+@@ -11188,6 +11391,127 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+         v_buf = v_dst;
+     }
+ 
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    if (sparse_cm1_eligible && (sparse_cm1_direct_q8 || k_type_eff == GGML_TYPE_F16)) {
++        const ggml_tensor * mask_base = (mask->op == GGML_OP_RESHAPE && mask->src[0] != nullptr) ? mask->src[0] : mask;
++        auto ds_it = ctx->direct_sparse_topk_masks.find(mask_base);
++        const bool direct_sparse = ds_it != ctx->direct_sparse_topk_masks.end();
++
++        if (direct_sparse && ds_it->second.union_G > 0u && !sparse_cm1_direct_q8) {
++            const auto & uinfo = ds_it->second;
++            const uint32_t cm1_flags = (sinks != nullptr ? 2u : 0u);
++            const auto cm1_key = std::make_tuple(HSK, HSV, cm1_flags, 0u);
++            vk_pipeline u_pl = nullptr;
++            {
++                std::lock_guard<std::mutex> guard(ctx->device->compile_mutex);
++                auto it = ctx->device->pipeline_fa_sparse_union_cm1.find(cm1_key);
++                if (it != ctx->device->pipeline_fa_sparse_union_cm1.end()) {
++                    u_pl = it->second;
++                } else {
++                    ctx->device->pipeline_fa_sparse_union_cm1[cm1_key] = u_pl = std::make_shared<vk_pipeline_struct>();
++                }
++            }
++            ggml_pipeline_request_descriptor_sets(ctx, u_pl, 1);
++
++            const uint32_t k_unit = sparse_cm1_direct_q8 ? 34u : 16u;
++            const uint32_t v_unit = sparse_cm1_direct_q8 ? 34u : 16u;
++            const uint32_t k_s = sparse_cm1_direct_q8 ? (uint32_t)(nbk1 / 34u) : (uint32_t)(k_stride / 8u);
++            const uint32_t v_s = sparse_cm1_direct_q8 ? (uint32_t)(nbv1 / 34u) : (uint32_t)(v_stride / 8u);
++
++            const vk_fa_sparse_union_cm1_push_constants u_pc = {
++                (uint32_t)neq1, KV, (uint32_t)nek1, uinfo.union_G,
++                (uint32_t)neq2, (uint32_t)nek2, (uint32_t)nev2,
++                (uint32_t)nek3, (uint32_t)nev3, (uint32_t)neq3,
++                nem1, nem2, nem3, qk_ratio,
++                uinfo.n_blocks_per_slice, uinfo.total_blocks, uinfo.stride_u,
++                (uint32_t)(nbq1 / 16u), (uint32_t)(nbq2 / 16u), (uint32_t)(nbq3 / 16u),
++                k_s, (uint32_t)(nbk2_eff / k_unit), (uint32_t)(nbk3_eff / k_unit),
++                v_s, (uint32_t)(nbv2_eff / v_unit), (uint32_t)(nbv3_eff / v_unit),
++                scale,
++            };
++
++            ggml_vk_dispatch_pipeline(ctx, subctx, u_pl,
++                { q_buf, k_buf, v_buf, sinks_buf, dst_buf, mask_buf },
++                u_pc, { uinfo.n_blocks_per_slice, (uint32_t)nek2, (uint32_t)neq3 });
++            if (use_dequant_kv) {
++                ctx->prealloc_x_need_sync = true;
++            }
++            return;
++        }
++
++        vk_subbuffer sparse_idx_buf = mask_buf;
++        if (!direct_sparse) {
++            const uint64_t sc_bytes = sizeof(int32_t) * (uint64_t)n_kv_max * nem1 * nem2 * nem3;
++            vk_pipeline sc_pl = ctx->device->fa_sparse_compact_use_subgroups
++                ? ctx->device->pipeline_fa_sparse_compact_subgroup
++                : ctx->device->pipeline_fa_sparse_compact;
++            ggml_pipeline_request_descriptor_sets(ctx, sc_pl, 1);
++            if (ctx->prealloc_size_y < sc_bytes) {
++                ctx->prealloc_size_y = sc_bytes;
++                ggml_vk_preallocate_buffers(ctx, subctx);
++            }
++            if (ctx->prealloc_y_need_sync) {
++                ggml_vk_sync_buffers(ctx, subctx);
++            }
++            sparse_idx_buf = ggml_vk_subbuffer(ctx, ctx->prealloc_y, 0);
++            const vk_op_flash_attn_sparse_compact_push_constants sc_pc = {
++                KV, nem1, nem2,
++                (uint32_t)(mask->nb[1] / sizeof(ggml_fp16_t)),
++                (uint32_t)(mask->nb[2] / sizeof(ggml_fp16_t)),
++                (uint32_t)(mask->nb[3] / sizeof(ggml_fp16_t)),
++                (uint32_t)n_kv_max,
++            };
++            ggml_vk_dispatch_pipeline(ctx, subctx, sc_pl, { mask_buf, sparse_idx_buf }, sc_pc, { nem1, nem2, nem3 });
++            ggml_vk_sync_buffers(ctx, subctx);
++            ctx->prealloc_y_need_sync = true;
++            ctx->prealloc_y_last_pipeline_used = nullptr;
++            ctx->prealloc_y_last_tensor_used = nullptr;
++        }
++
++        const uint32_t cm1_flags = (direct_sparse ? 1u : 0u) | (sinks != nullptr ? 2u : 0u);
++        const uint32_t cm1_q8    = sparse_cm1_direct_q8 ? 1u : 0u;
++        const auto cm1_key = std::make_tuple(HSK, HSV, cm1_flags, cm1_q8);
++        vk_pipeline cm1_pl = nullptr;
++        {
++            std::lock_guard<std::mutex> guard(ctx->device->compile_mutex);
++            auto it = ctx->device->pipeline_fa_sparse_cm1.find(cm1_key);
++            if (it != ctx->device->pipeline_fa_sparse_cm1.end()) {
++                cm1_pl = it->second;
++            } else {
++                ctx->device->pipeline_fa_sparse_cm1[cm1_key] = cm1_pl = std::make_shared<vk_pipeline_struct>();
++            }
++        }
++        ggml_pipeline_request_descriptor_sets(ctx, cm1_pl, 1);
++
++        const uint32_t k_unit = sparse_cm1_direct_q8 ? 34u : 16u;
++        const uint32_t v_unit = sparse_cm1_direct_q8 ? 34u : 16u;
++        const uint32_t k_s = sparse_cm1_direct_q8 ? (uint32_t)(nbk1 / 34u) : (uint32_t)(k_stride / 8u);
++        const uint32_t v_s = sparse_cm1_direct_q8 ? (uint32_t)(nbv1 / 34u) : (uint32_t)(v_stride / 8u);
++
++        const vk_fa_sparse_cm1_push_constants sp_pc = {
++            (uint32_t)neq1, KV, (uint32_t)nek1, (uint32_t)n_kv_max,
++            (uint32_t)neq2, (uint32_t)nek2, (uint32_t)nev2,
++            (uint32_t)nek3, (uint32_t)nev3, (uint32_t)neq3,
++            nem1, nem2, nem3, qk_ratio,
++            (uint32_t)(nbq1 / 16u), (uint32_t)(nbq2 / 16u), (uint32_t)(nbq3 / 16u),
++            k_s, (uint32_t)(nbk2_eff / k_unit), (uint32_t)(nbk3_eff / k_unit),
++            v_s, (uint32_t)(nbv2_eff / v_unit), (uint32_t)(nbv3_eff / v_unit),
++            (uint32_t)(mask->nb[1] / sizeof(ggml_fp16_t)),
++            (uint32_t)(mask->nb[2] / sizeof(ggml_fp16_t)),
++            (uint32_t)(mask->nb[3] / sizeof(ggml_fp16_t)),
++            scale,
++        };
++
++        ggml_vk_dispatch_pipeline(ctx, subctx, cm1_pl,
++            { q_buf, k_buf, v_buf, mask_buf, sinks_buf, dst_buf, sparse_idx_buf },
++            sp_pc, { (uint32_t)neq1, (uint32_t)nek2, (uint32_t)neq3 });
++        if (use_dequant_kv) {
++            ctx->prealloc_x_need_sync = true;
++        }
++        return;
++    }
++#endif
++
+     uint32_t mask_n_head_log2 = ((sinks != nullptr) << 24) | n_head_log2;
+ 
+     if (use_mask_opt)
+@@ -18488,6 +18812,7 @@ void ggml_vk_cleanup(ggml_backend_vk_context * ctx) {
+     ctx->prealloc_y_last_tensor_used = nullptr;
+     ctx->prealloc_y_last_k_padded = false;
+     ctx->prealloc_split_k_last_ids = nullptr;
++    ctx->direct_sparse_topk_masks.clear();
+ 
+     ctx->prealloc_size_x = 0;
+     ctx->prealloc_size_y = 0;
+@@ -21043,6 +21368,94 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     ctx->prealloc_y_last_tensor_used = nullptr;
+     ctx->prealloc_y_last_k_padded = false;
+     ctx->prealloc_split_k_last_ids = nullptr;
++    ctx->direct_sparse_topk_masks.clear();
++    static const bool disable_direct_sparse = getenv("GGML_VK_FA_SPARSE_DIRECT_DISABLE") != nullptr;
++    if (!disable_direct_sparse) {
++        std::unordered_map<const ggml_tensor *, int> use_cnt;
++        use_cnt.reserve((size_t)cgraph->n_nodes * 2u);
++        for (int i = 0; i < cgraph->n_nodes; ++i) {
++            const ggml_tensor * nd = cgraph->nodes[i];
++            for (int k = 0; k < GGML_MAX_SRC; ++k) {
++                if (nd->src[k]) {
++                    use_cnt[nd->src[k]]++;
++                }
++            }
++        }
++        for (int i = 0; i < cgraph->n_nodes; ++i) {
++            const ggml_tensor * fa = cgraph->nodes[i];
++            if (fa->op != GGML_OP_FLASH_ATTN_EXT || !fa->src[3]) {
++                continue;
++            }
++            if (!ggml_vk_fa_sparse_cm1_eligible(ctx, fa)) {
++                continue;
++            }
++            const ggml_tensor * m = fa->src[3];
++            const ggml_tensor * tkm = m;
++            if (m->op == GGML_OP_RESHAPE && m->src[0] != nullptr) {
++                if (use_cnt[m] != 1 || (m->flags & GGML_TENSOR_FLAG_OUTPUT) != 0) {
++                    continue;
++                }
++                tkm = m->src[0];
++            }
++            if (tkm->op != GGML_OP_TOP_K_MASK || use_cnt[tkm] != 1 ||
++                (tkm->flags & GGML_TENSOR_FLAG_OUTPUT) != 0 ||
++                tkm->type != GGML_TYPE_F16 || tkm->view_src != nullptr ||
++                !ggml_is_contiguous(tkm) || get_misalign_bytes(ctx, tkm) != 0) {
++                continue;
++            }
++            const ggml_tensor * keep   = tkm->src[0];
++            const ggml_tensor * top_k  = tkm->src[1];
++            const ggml_tensor * score  = tkm->src[2];
++            const ggml_tensor * blocks = tkm->src[3];
++            const ggml_tensor * extra  = tkm->src[4];
++            if (!keep || keep->op != GGML_OP_FILL || ggml_get_op_params_f32(keep, 0) != 0.0f) {
++                continue;
++            }
++            if (!top_k || !ggml_is_contiguous(top_k) ||
++                (score  && !ggml_is_contiguous(score)) ||
++                (blocks && (!ggml_is_contiguous(blocks) || blocks->ne[0] > 8)) ||
++                (extra  && !ggml_is_contiguous(extra))) {
++                continue;
++            }
++            const int32_t n_kv_max = ggml_get_op_params_i32(fa, 4);
++            const int64_t n_blk    = blocks ? blocks->ne[0] : 1;
++            const int64_t n_extra  = extra ? extra->ne[0] : 0;
++            const int64_t tkm_rows = tkm->ne[1] * tkm->ne[2] * tkm->ne[3];
++            const int64_t m_rows   = m->ne[1] * m->ne[2] * m->ne[3];
++            if (n_kv_max <= 0 || tkm_rows != m_rows ||
++                top_k->ne[0] * n_blk + n_extra > n_kv_max ||
++                (uint64_t)4 * (uint64_t)n_kv_max > (uint64_t)2 * (uint64_t)tkm->ne[0]) {
++                continue;
++            }
++            ggml_backend_vk_context::direct_sparse_info dsi{};
++            dsi.n_kv_max = n_kv_max;
++            dsi.nem1     = (uint32_t)m->ne[1];
++            dsi.nem2     = (uint32_t)m->ne[2];
++            dsi.nem3     = (uint32_t)m->ne[3];
++            static const bool disable_union = getenv("GGML_VK_FA_SPARSE_UNION_DISABLE") != nullptr;
++            const uint32_t qk_r   = (uint32_t)(fa->src[0]->ne[2] / fa->src[1]->ne[2]);
++            const uint32_t n_pick = (uint32_t)(blocks ? blocks->ne[1] : score ? score->ne[0] : tkm->ne[0]);
++            const bool can_union_w32 = ctx->device->pipeline_fa_sparse_union_from_topk != nullptr &&
++                ctx->device->properties.limits.maxComputeSharedMemorySize >= 36864u;
++            if (!disable_union && can_union_w32 && (qk_r == 8u || qk_r == 16u) &&
++                n_pick <= 32768u && (uint64_t)tkm->ne[0] < (1ULL << 24) &&
++                n_blk <= 4 && n_extra <= 8 && dsi.nem1 >= 32u) {
++                const uint32_t G = (qk_r == 8u) ? 8u : 4u;
++                const uint32_t n_bps = CEIL_DIV(dsi.nem1, G);
++                const uint32_t tot_b = n_bps * dsi.nem2 * dsi.nem3;
++                const uint32_t max_u = std::min<uint32_t>((uint32_t)tkm->ne[0], G * (uint32_t)n_kv_max) + G * (uint32_t)n_extra;
++                const uint32_t str_u = (max_u + 31u) & ~31u;
++                const uint64_t req_b = sizeof(uint32_t) * ((uint64_t)tot_b + (uint64_t)tot_b * (uint64_t)str_u);
++                if (req_b <= ggml_nbytes(tkm)) {
++                    dsi.union_G            = G;
++                    dsi.n_blocks_per_slice = n_bps;
++                    dsi.total_blocks       = tot_b;
++                    dsi.stride_u           = str_u;
++                }
++            }
++            ctx->direct_sparse_topk_masks[tkm] = dsi;
++        }
++    }
+ 
+     if (ctx->prealloc_size_add_rms_partials) {
+         ggml_vk_preallocate_buffers(ctx, nullptr);
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_from_topk.comp b/ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_from_topk.comp
+new file mode 100644
+index 000000000..21e719629
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_from_topk.comp
+@@ -0,0 +1,109 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++
++layout(constant_id = 0) const uint BLOCK_SIZE = 256;
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++layout(push_constant) uniform parameter {
++    uint n_kv;
++    uint n_top;
++    uint n_pick;
++    uint n_blk;
++    uint n_extra;
++    uint has_score;
++    uint n_kv_max;
++    uint ne1;
++    uint ne2;
++    uint k_offset;
++    uint s_offset;
++    uint b_offset;
++    uint e_offset;
++    uint d_offset;
++};
++
++layout(binding = 0, std430) readonly  buffer K { int  data_k[]; };
++layout(binding = 1, std430) readonly  buffer S { uint data_s[]; };
++layout(binding = 2, std430) readonly  buffer B { int  data_b[]; };
++layout(binding = 3, std430) readonly  buffer E { int  data_e[]; };
++layout(binding = 4, std430) writeonly buffer D { int  data_d[]; };
++
++shared uint sh_scan[BLOCK_SIZE];
++
++bool is_live(const uint s) {
++    return s != 0xFF800000u && (s & 0x7FFFFFFFu) <= 0x7F800000u;
++}
++
++void main() {
++    const uint tid = gl_LocalInvocationIndex;
++    const uint i1  = gl_WorkGroupID.x;
++    const uint i2  = gl_WorkGroupID.y;
++    const uint i3  = gl_WorkGroupID.z;
++
++    const uint row      = i1 + ne1 * (i2 + ne2 * i3);
++    const uint k_row    = k_offset + row * n_top;
++    const uint s_row    = s_offset + row * n_pick;
++    const uint e_row    = e_offset + row * n_extra;
++    const uint d_row    = d_offset + row * n_kv_max;
++    const uint total_in = n_top + n_extra;
++
++    uint out_pos = 0;
++
++    for (uint base = 0; base < total_in; base += BLOCK_SIZE) {
++        const uint idx = base + tid;
++        uint cnt = 0;
++        int vals[8];
++
++        if (idx < n_top) {
++            const int p = data_k[k_row + idx];
++            if (p >= 0 && uint(p) < n_pick) {
++                if (has_score == 0u || is_live(data_s[s_row + uint(p)])) {
++                    if (n_blk == 0u) {
++                        if (uint(p) < n_kv) {
++                            vals[0] = p;
++                            cnt = 1u;
++                        }
++                    } else {
++                        for (uint k = 0u; k < n_blk; ++k) {
++                            const int c = data_b[b_offset + uint(p) * n_blk + k];
++                            if (c >= 0 && uint(c) < n_kv) {
++                                vals[cnt++] = c;
++                            }
++                        }
++                    }
++                }
++            }
++        } else if (idx < total_in) {
++            const int c = data_e[e_row + (idx - n_top)];
++            if (c >= 0 && uint(c) < n_kv) {
++                vals[0] = c;
++                cnt = 1u;
++            }
++        }
++
++        // Inclusive prefix sum over BLOCK_SIZE threads
++        sh_scan[tid] = cnt;
++        barrier();
++        for (uint off = 1u; off < BLOCK_SIZE; off <<= 1u) {
++            uint add = (tid >= off) ? sh_scan[tid - off] : 0u;
++            barrier();
++            sh_scan[tid] += add;
++            barrier();
++        }
++
++        const uint my_pos = out_pos + sh_scan[tid] - cnt;
++        out_pos += sh_scan[BLOCK_SIZE - 1u];
++
++        for (uint k = 0u; k < cnt; ++k) {
++            if (my_pos + k < n_kv_max) {
++                data_d[d_row + my_pos + k] = vals[k];
++            }
++        }
++        barrier();
++    }
++
++    for (uint s = min(out_pos, n_kv_max) + tid; s < n_kv_max; s += BLOCK_SIZE) {
++        data_d[d_row + s] = -1;
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_union_from_topk.comp b/ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_union_from_topk.comp
+new file mode 100644
+index 000000000..4f7583cd8
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/fa_sparse_union_from_topk.comp
+@@ -0,0 +1,185 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_arithmetic : require
++
++layout(constant_id = 0) const uint BLOCK_SIZE = 256;
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++layout(push_constant) uniform parameter {
++    uint n_kv;
++    uint n_top;
++    uint n_pick;
++    uint n_blk;
++    uint n_extra;
++    uint has_score;
++    uint G;
++    uint nem1;
++    uint nem2;
++    uint n_blocks_per_slice;
++    uint total_blocks;
++    uint stride_u;
++    uint k_offset;
++    uint s_offset;
++    uint b_offset;
++    uint e_offset;
++    uint d_offset;
++};
++
++layout(binding = 0, std430) readonly  buffer K { int  data_k[]; };
++layout(binding = 1, std430) readonly  buffer S { uint data_s[]; };
++layout(binding = 2, std430) readonly  buffer B { int  data_b[]; };
++layout(binding = 3, std430) readonly  buffer E { int  data_e[]; };
++layout(binding = 4, std430) writeonly buffer D { uint data_d[]; };
++
++// Up to 32768 pools (128K KV with kpool=4), 1 byte bitmask per pool (G <= 8)
++shared uint pool_bm[8192];
++shared uint sg_totals[16];
++
++bool is_live(const uint s) {
++    return s != 0xFF800000u && (s & 0x7FFFFFFFu) <= 0x7F800000u;
++}
++
++void main() {
++    const uint tid = gl_LocalInvocationIndex;
++    const uint sg  = gl_SubgroupID;
++    const uint b   = gl_WorkGroupID.x;
++    const uint i2  = gl_WorkGroupID.y;
++    const uint i3  = gl_WorkGroupID.z;
++
++    const uint slice_idx    = i2 + nem2 * i3;
++    const uint blk_linear   = slice_idx * n_blocks_per_slice + b;
++    const uint entries_base = d_offset + total_blocks + blk_linear * stride_u;
++
++    const uint n_words = (n_pick + 3u) >> 2u;
++    for (uint i = tid; i < n_words; i += BLOCK_SIZE) {
++        pool_bm[i] = 0u;
++    }
++    barrier();
++
++    for (uint g = 0u; g < G; ++g) {
++        const uint tok_s = b * G + g;
++        if (tok_s >= nem1) {
++            break;
++        }
++        const uint row   = slice_idx * nem1 + tok_s;
++        const uint k_row = k_offset + row * n_top;
++        const uint s_row = s_offset + row * n_pick;
++        const uint bit   = 1u << g;
++
++        for (uint k = tid; k < n_top; k += BLOCK_SIZE) {
++            const int p = data_k[k_row + k];
++            if (p >= 0 && uint(p) < n_pick) {
++                if (has_score == 0u || is_live(data_s[s_row + uint(p)])) {
++                    atomicOr(pool_bm[uint(p) >> 2u], bit << ((uint(p) & 3u) * 8u));
++                }
++            }
++        }
++    }
++    barrier();
++
++    // Process 4 pools per thread per chunk (1 word = 4 bytes -> 4x fewer barriers!)
++    uint out_pos = 0u;
++    for (uint wbase = 0u; wbase < n_words; wbase += BLOCK_SIZE) {
++        const uint wi = wbase + tid;
++        const uint word = (wi < n_words) ? pool_bm[wi] : 0u;
++        uint cnt = 0u;
++        uint vals[16];
++
++        if (word != 0u) {
++            for (uint bi = 0u; bi < 4u; ++bi) {
++                const uint bm = (word >> (bi * 8u)) & 0xFFu;
++                const uint p  = wi * 4u + bi;
++                if (bm != 0u && p < n_pick) {
++                    if (n_blk == 0u) {
++                        if (p < n_kv) {
++                            vals[cnt++] = (bm << 24u) | p;
++                        }
++                    } else {
++                        for (uint k = 0u; k < n_blk; ++k) {
++                            const int c = data_b[b_offset + p * n_blk + k];
++                            if (c >= 0 && uint(c) < n_kv) {
++                                vals[cnt++] = (bm << 24u) | uint(c);
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        const uint sg_exc = subgroupExclusiveAdd(cnt);
++        const uint sg_sum = subgroupAdd(cnt);
++        if (subgroupElect()) {
++            sg_totals[sg] = sg_sum;
++        }
++        barrier();
++
++        uint wg_prefix = 0u;
++        uint wg_total  = 0u;
++        for (uint s = 0u; s < gl_NumSubgroups; ++s) {
++            if (s < sg) {
++                wg_prefix += sg_totals[s];
++            }
++            wg_total += sg_totals[s];
++        }
++
++        const uint my_pos = out_pos + wg_prefix + sg_exc;
++        out_pos += wg_total;
++
++        for (uint k = 0u; k < cnt; ++k) {
++            if (my_pos + k < stride_u) {
++                data_d[entries_base + my_pos + k] = vals[k];
++            }
++        }
++        barrier();
++    }
++
++    if (tid == 0u) {
++        if (n_extra > 0u) {
++            uint t_cells[64];
++            uint t_bms[64];
++            uint nt = 0u;
++            for (uint g = 0u; g < G; ++g) {
++                const uint tok_s = b * G + g;
++                if (tok_s >= nem1) {
++                    break;
++                }
++                const uint row   = slice_idx * nem1 + tok_s;
++                const uint e_row = e_offset + row * n_extra;
++                const uint bit   = 1u << g;
++                for (uint ei = 0u; ei < n_extra; ++ei) {
++                    const int c = data_e[e_row + ei];
++                    if (c >= 0 && uint(c) < n_kv) {
++                        const uint uc = uint(c);
++                        bool found = false;
++                        for (uint t = 0u; t < nt; ++t) {
++                            if (t_cells[t] == uc) {
++                                t_bms[t] |= bit;
++                                found = true;
++                                break;
++                            }
++                        }
++                        if (!found && nt < 64u) {
++                            t_cells[nt] = uc;
++                            t_bms[nt]   = bit;
++                            nt++;
++                        }
++                    }
++                }
++            }
++            for (uint t = 0u; t < nt; ++t) {
++                if (out_pos < stride_u) {
++                    data_d[entries_base + out_pos] = (t_bms[t] << 24u) | t_cells[t];
++                    out_pos++;
++                }
++            }
++        }
++        const uint pad_end = min((out_pos + 31u) & ~31u, stride_u);
++        for (uint p = out_pos; p < pad_end; ++p) {
++            data_d[entries_base + p] = 0u;
++        }
++        data_d[d_offset + blk_linear] = out_pos;
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_cm1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_cm1.comp
+new file mode 100644
+index 000000000..1315c962f
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_cm1.comp
+@@ -0,0 +1,369 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_8bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_shuffle : require
++#extension GL_KHR_shader_subgroup_vote : require
++#extension GL_KHR_shader_subgroup_ballot : require
++#extension GL_KHR_cooperative_matrix : enable
++#extension GL_KHR_memory_scope_semantics : enable
++
++#include "types.glsl"
++
++layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
++
++layout(constant_id = 0) const uint32_t HSK   = 256;
++layout(constant_id = 1) const uint32_t HSV   = 256;
++layout(constant_id = 2) const uint32_t Flags = 0;
++
++const bool SPARSE_MASK_ZERO = (Flags & 1u) != 0u;
++const bool HAS_SINKS        = (Flags & 2u) != 0u;
++
++const uint32_t D_MAX       = (HSK > HSV) ? HSK : HSV;
++const uint32_t KVSH_STRIDE = D_MAX / 4u + 2u;   // f16vec4 per row
++const uint32_t QSH_STRIDE  = HSK / 4u + 2u;     // f16vec4 per row
++const uint32_t SSH_STRIDE  = 4u;                // vec4 per row (16 floats)
++const uint32_t PSH_STRIDE  = 8u + 2u;           // f16vec4 per row (32 f16s + pad)
++const uint32_t D_HALF      = HSK / 32u;         // 16-tiles per split-K half (8 for HSK=256)
++const uint32_t V_PER_SG    = HSV / 64u;         // 16-tiles per subgroup (4 for HSV=256)
++
++#define NEG_FLT_MAX_OVER_2 uintBitsToFloat(0xFEFFFFFFu)
++const float FATTN_KQ_MAX_OFFSET = 3.0f * 0.6931f;
++const float FL_TAU = 1.0f;
++
++layout(push_constant) uniform parameter {
++    uint32_t N_tok;
++    uint32_t KV;
++    uint32_t n_kv_cache;
++    uint32_t n_kv_max;
++    uint32_t neq2;
++    uint32_t nek2;
++    uint32_t nev2;
++    uint32_t nek3;
++    uint32_t nev3;
++    uint32_t ne3;
++    uint32_t nem1;
++    uint32_t nem2;
++    uint32_t nem3;
++    uint32_t gqa_ratio;
++    uint32_t q_nb1_v4;
++    uint32_t q_nb2_v4;
++    uint32_t q_nb3_v4;
++    uint32_t k_stride;
++    uint32_t k_nb2;
++    uint32_t k_nb3;
++    uint32_t v_stride;
++    uint32_t v_nb2;
++    uint32_t v_nb3;
++    uint32_t m_nb1;
++    uint32_t m_nb2;
++    uint32_t m_nb3;
++    float    scale;
++} p;
++
++layout(binding = 0, std430) readonly  buffer QV4 { vec4 data_qv4[]; };
++#if defined(FA_KV_Q8_0)
++layout(binding = 1, std430) readonly  buffer KQ8 { block_q8_0_packed16 data_k_q8[]; };
++layout(binding = 2, std430) readonly  buffer VQ8 { block_q8_0_packed16 data_v_q8[]; };
++#else
++layout(binding = 1, std430) readonly  buffer KU4 { uvec4 data_ku4[]; };
++layout(binding = 2, std430) readonly  buffer VU4 { uvec4 data_vu4[]; };
++#endif
++layout(binding = 3, std430) readonly  buffer M   { float16_t data_m[]; };
++layout(binding = 4, std430) readonly  buffer S   { float data_s[]; };
++layout(binding = 5, std430) writeonly buffer OV4 { vec4 data_ov4[]; };
++layout(binding = 6, std430) readonly  buffer KI  { int32_t data_kv_indices[]; };
++
++shared f16vec4 qsh[16u * QSH_STRIDE];
++shared f16vec4 kvsh[32u * KVSH_STRIDE];
++shared vec4    ssh[4u * 16u * SSH_STRIDE];
++shared f16vec4 psh[16u * PSH_STRIDE];
++shared int32_t idx_sh[32u];
++shared float   mask_sh[32u];
++
++void main() {
++    const uint32_t tid     = gl_LocalInvocationIndex;
++    const uint32_t sg      = gl_SubgroupID;             // 0..3
++    const uint32_t lane    = gl_SubgroupInvocationID;   // 0..31
++    const uint32_t tok     = gl_WorkGroupID.x;
++    const uint32_t kv_head = gl_WorkGroupID.y;
++    const uint32_t iq3     = gl_WorkGroupID.z;
++
++    if (tok >= p.N_tok) {
++        return;
++    }
++
++    const uint32_t iq2_base = kv_head * p.gqa_ratio;
++    const uint32_t ik3      = iq3 / (p.ne3 / p.nek3);
++    const uint32_t iv3      = iq3 / (p.ne3 / p.nev3);
++
++    const uint32_t k_base = kv_head * p.k_nb2 + ik3 * p.k_nb3;
++    const uint32_t v_base = kv_head * p.v_nb2 + iv3 * p.v_nb3;
++
++    const uint32_t m_i2 = iq2_base % p.nem2;
++    const uint32_t m_i3 = iq3 % p.nem3;
++    const uint32_t kv_indices_base = ((m_i3 * p.nem2 + m_i2) * p.nem1 + tok) * p.n_kv_max;
++    const uint32_t m_base          = m_i3 * p.m_nb3 + m_i2 * p.m_nb2 + tok * p.m_nb1;
++
++    // Load Q [16 x HSK] scaled by p.scale into qsh (4 waves x 4 rows each)
++    const uint32_t hsk_v4 = HSK / 4u;
++    [[unroll]] for (uint32_t ri = 0u; ri < 4u; ++ri) {
++        const uint32_t r = sg * 4u + ri;
++        if (r < p.gqa_ratio) {
++            const uint32_t q_row = tok * p.q_nb1_v4 + (iq2_base + r) * p.q_nb2_v4 + iq3 * p.q_nb3_v4;
++            for (uint32_t d = lane; d < hsk_v4; d += 32u) {
++                qsh[r * QSH_STRIDE + d] = f16vec4(data_qv4[q_row + d] * p.scale);
++            }
++        } else {
++            for (uint32_t d = lane; d < hsk_v4; d += 32u) {
++                qsh[r * QSH_STRIDE + d] = f16vec4(0.0);
++            }
++        }
++    }
++    barrier();
++
++    // Each wave keeps ONLY its D_HALF (8) tiles of Qa in registers (~32 VGPRs)
++    const uint32_t k_half_id = sg & 1u;
++    const uint32_t c_tile_id = sg >> 1u; // 0: KV rows 0..15, 1: KV rows 16..31
++    coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> Qa[D_HALF];
++    [[unroll]] for (uint32_t d = 0u; d < D_HALF; ++d) {
++        coopMatLoad(Qa[d], qsh, (k_half_id * D_HALF + d) * 4u, QSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++    }
++
++    // Each wave keeps ONLY V_PER_SG (4) tiles of Oacc in registers (~32 VGPRs)
++    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> Oacc[V_PER_SG];
++    [[unroll]] for (uint32_t u = 0u; u < V_PER_SG; ++u) {
++        Oacc[u] = coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
++    }
++
++    const uint32_t lr = lane >> 1u;  // 0..15
++    const uint32_t lc = lane & 1u;   // 0..1 (8 cols per 16-tile -> 16 cols across 2 tiles)
++    const uint32_t c0 = lc * 8u;
++    const bool row_valid = lr < p.gqa_ratio;
++    const uint32_t my_ssh = sg * 16u * SSH_STRIDE;
++
++    float M = NEG_FLT_MAX_OVER_2;
++    float L = 0.0;
++
++    const uint32_t n_tiles = (p.n_kv_max + 31u) / 32u;
++
++    [[dont_unroll]]
++    for (uint32_t j = 0u; j < n_tiles; ++j) {
++        // Load 32 sparse indices + mask values (all 4 waves load the same 32 indices into regs for broadcast, sg 0 stores mask_sh)
++        const uint32_t lin = j * 32u + lane;
++        const int32_t raw_idx = (lin < p.n_kv_max) ? data_kv_indices[kv_indices_base + lin] : -1;
++        const bool idx_valid  = uint32_t(raw_idx) < p.n_kv_cache;
++
++        if (subgroupAll(!idx_valid)) {
++            break;
++        }
++
++        if (sg == 0u) {
++            idx_sh[lane] = raw_idx;
++            if (idx_valid) {
++                mask_sh[lane] = SPARSE_MASK_ZERO ? 0.0 : float(data_m[m_base + uint32_t(raw_idx)]);
++            } else {
++                mask_sh[lane] = NEG_FLT_MAX_OVER_2;
++            }
++        }
++
++        // Load K [32 x HSK] into kvsh (4 waves x 8 rows each, 32 lanes coalesce 1 full row)
++        [[unroll]] for (uint32_t ri = 0u; ri < 8u; ++ri) {
++            const uint32_t r = sg * 8u + ri;
++            const int32_t kcol_i = subgroupBroadcast(raw_idx, r);
++            if (uint32_t(kcol_i) < p.n_kv_cache) {
++                const uint32_t kcol = uint32_t(kcol_i);
++#if defined(FA_KV_Q8_0)
++                if (lane < (HSK / 8u)) {
++                    const uint32_t blk = lane >> 2u;
++                    const uint32_t sub = lane & 3u;
++                    const uint32_t ib  = k_base + kcol * p.k_stride + blk;
++                    const float16_t d_scale = data_k_q8[ib].d;
++                    const i8vec2 b0 = unpack8(int32_t(data_k_q8[ib].qs[sub * 4u + 0u])).xy;
++                    const i8vec2 b1 = unpack8(int32_t(data_k_q8[ib].qs[sub * 4u + 1u])).xy;
++                    const i8vec2 b2 = unpack8(int32_t(data_k_q8[ib].qs[sub * 4u + 2u])).xy;
++                    const i8vec2 b3 = unpack8(int32_t(data_k_q8[ib].qs[sub * 4u + 3u])).xy;
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = f16vec4(b0.x, b0.y, b1.x, b1.y) * d_scale;
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = f16vec4(b2.x, b2.y, b3.x, b3.y) * d_scale;
++                }
++#else
++                if (lane < (HSK / 8u)) {
++                    const uvec4 v = data_ku4[k_base + kcol * p.k_stride + lane];
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = f16vec4(unpackFloat2x16(v.x), unpackFloat2x16(v.y));
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = f16vec4(unpackFloat2x16(v.z), unpackFloat2x16(v.w));
++                }
++#endif
++            } else {
++                if (lane < (HSK / 8u)) {
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = f16vec4(0.0);
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = f16vec4(0.0);
++                }
++            }
++        }
++        barrier();
++
++        // Split-K Q @ K^T: each wave computes 16x16 partial over D_HALF (8) d-tiles
++        coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> Sacc =
++            coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
++        const uint32_t kv_row_base = c_tile_id * 16u * KVSH_STRIDE;
++        const uint32_t d_base_v4   = k_half_id * D_HALF * 4u;
++        [[unroll]] for (uint32_t d = 0u; d < D_HALF; ++d) {
++            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> Kb;
++            coopMatLoad(Kb, kvsh, kv_row_base + d_base_v4 + d * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
++            Sacc = coopMatMulAdd(Qa[d], Kb, Sacc);
++        }
++
++        coopMatStore(Sacc, ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++        barrier();
++
++        // Reduce the 2 split-K halves for both 16-col tiles (redundant across all 4 waves so each has M, L, alpha)
++        const uint32_t off_lr = lr * SSH_STRIDE + lc * 2u;
++        vec4 s0 = ssh[0u * 16u * SSH_STRIDE + off_lr + 0u] + ssh[1u * 16u * SSH_STRIDE + off_lr + 0u];
++        vec4 s1 = ssh[0u * 16u * SSH_STRIDE + off_lr + 1u] + ssh[1u * 16u * SSH_STRIDE + off_lr + 1u];
++        vec4 s2 = ssh[2u * 16u * SSH_STRIDE + off_lr + 0u] + ssh[3u * 16u * SSH_STRIDE + off_lr + 0u];
++        vec4 s3 = ssh[2u * 16u * SSH_STRIDE + off_lr + 1u] + ssh[3u * 16u * SSH_STRIDE + off_lr + 1u];
++
++        const vec4 m0 = vec4(mask_sh[c0 + 0u],  mask_sh[c0 + 1u],  mask_sh[c0 + 2u],  mask_sh[c0 + 3u]);
++        const vec4 m1 = vec4(mask_sh[c0 + 4u],  mask_sh[c0 + 5u],  mask_sh[c0 + 6u],  mask_sh[c0 + 7u]);
++        const vec4 m2 = vec4(mask_sh[c0 + 16u], mask_sh[c0 + 17u], mask_sh[c0 + 18u], mask_sh[c0 + 19u]);
++        const vec4 m3 = vec4(mask_sh[c0 + 20u], mask_sh[c0 + 21u], mask_sh[c0 + 22u], mask_sh[c0 + 23u]);
++        const vec4 neg_thresh = vec4(NEG_FLT_MAX_OVER_2 * 0.5);
++        s0 = mix(s0 + m0, vec4(NEG_FLT_MAX_OVER_2), lessThanEqual(m0, neg_thresh));
++        s1 = mix(s1 + m1, vec4(NEG_FLT_MAX_OVER_2), lessThanEqual(m1, neg_thresh));
++        s2 = mix(s2 + m2, vec4(NEG_FLT_MAX_OVER_2), lessThanEqual(m2, neg_thresh));
++        s3 = mix(s3 + m3, vec4(NEG_FLT_MAX_OVER_2), lessThanEqual(m3, neg_thresh));
++
++        vec4 vmax = max(max(s0, s1), max(s2, s3));
++        float mx = max(max(vmax.x, vmax.y), max(vmax.z, vmax.w));
++        mx = max(mx, subgroupShuffleXor(mx, 1u));
++
++        const bool tile_row_active = row_valid && (mx > NEG_FLT_MAX_OVER_2 * 0.5);
++        if (subgroupAll(!tile_row_active)) {
++            barrier();
++            continue;
++        }
++
++        const float mx_off = tile_row_active ? (mx + FATTN_KQ_MAX_OFFSET) : NEG_FLT_MAX_OVER_2;
++        if (subgroupAny(tile_row_active && (mx_off > M + FL_TAU))) {
++            const float Mn = max(M, mx_off);
++            const float alpha = (M > NEG_FLT_MAX_OVER_2 * 0.5) ? exp(M - Mn) : 0.0;
++            const bool o_empty = subgroupAll(M <= NEG_FLT_MAX_OVER_2 * 0.5);
++            M = Mn;
++            L *= alpha;
++            if (!o_empty) {
++                barrier(); // ensure all waves finished reading ssh[0..3] before reusing own ssh[sg]
++                [[unroll]] for (uint32_t u = 0u; u < V_PER_SG; ++u) {
++                    coopMatStore(Oacc[u], ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                    subgroupMemoryBarrierShared();
++                    ssh[my_ssh + off_lr + 0u] *= alpha;
++                    ssh[my_ssh + off_lr + 1u] *= alpha;
++                    subgroupMemoryBarrierShared();
++                    coopMatLoad(Oacc[u], ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                }
++            }
++        }
++
++        vec4 p0 = vec4(0.0), p1 = vec4(0.0), p2 = vec4(0.0), p3 = vec4(0.0);
++        if (row_valid && M > NEG_FLT_MAX_OVER_2 * 0.5) {
++            p0 = exp(s0 - M);
++            p1 = exp(s1 - M);
++            p2 = exp(s2 - M);
++            p3 = exp(s3 - M);
++            vec4 psum = p0 + p1 + p2 + p3;
++            L += psum.x + psum.y + psum.z + psum.w;
++        }
++        if (sg == 0u) {
++            psh[lr * PSH_STRIDE + lc * 2u + 0u] = f16vec4(p0);
++            psh[lr * PSH_STRIDE + lc * 2u + 1u] = f16vec4(p1);
++            psh[lr * PSH_STRIDE + lc * 2u + 4u] = f16vec4(p2);
++            psh[lr * PSH_STRIDE + lc * 2u + 5u] = f16vec4(p3);
++        }
++
++        // Load V [32 x HSV] into kvsh (4 waves x 8 rows each)
++        [[unroll]] for (uint32_t ri = 0u; ri < 8u; ++ri) {
++            const uint32_t r = sg * 8u + ri;
++            const int32_t vcol_i = subgroupBroadcast(raw_idx, r);
++            if (uint32_t(vcol_i) < p.n_kv_cache) {
++                const uint32_t vcol = uint32_t(vcol_i);
++#if defined(FA_KV_Q8_0)
++                if (lane < (HSV / 8u)) {
++                    const uint32_t blk = lane >> 2u;
++                    const uint32_t sub = lane & 3u;
++                    const uint32_t ib  = v_base + vcol * p.v_stride + blk;
++                    const float16_t d_scale = data_v_q8[ib].d;
++                    const i8vec2 b0 = unpack8(int32_t(data_v_q8[ib].qs[sub * 4u + 0u])).xy;
++                    const i8vec2 b1 = unpack8(int32_t(data_v_q8[ib].qs[sub * 4u + 1u])).xy;
++                    const i8vec2 b2 = unpack8(int32_t(data_v_q8[ib].qs[sub * 4u + 2u])).xy;
++                    const i8vec2 b3 = unpack8(int32_t(data_v_q8[ib].qs[sub * 4u + 3u])).xy;
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = f16vec4(b0.x, b0.y, b1.x, b1.y) * d_scale;
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = f16vec4(b2.x, b2.y, b3.x, b3.y) * d_scale;
++                }
++#else
++                if (lane < (HSV / 8u)) {
++                    const uvec4 v = data_vu4[v_base + vcol * p.v_stride + lane];
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = f16vec4(unpackFloat2x16(v.x), unpackFloat2x16(v.y));
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = f16vec4(unpackFloat2x16(v.z), unpackFloat2x16(v.w));
++                }
++#endif
++            } else {
++                if (lane < (HSV / 8u)) {
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = f16vec4(0.0);
++                    kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = f16vec4(0.0);
++                }
++            }
++        }
++        barrier();
++
++        // O += P @ V (each wave handles its V_PER_SG = 4 tiles = 64 HSV columns)
++        coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> Pa0, Pa1;
++        coopMatLoad(Pa0, psh, 0u, PSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++        coopMatLoad(Pa1, psh, 4u, PSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++
++        const uint32_t v_col_base = sg * V_PER_SG * 4u;
++        [[unroll]] for (uint32_t u = 0u; u < V_PER_SG; ++u) {
++            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> Vb0, Vb1;
++            coopMatLoad(Vb0, kvsh, 0u  * KVSH_STRIDE + v_col_base + u * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++            coopMatLoad(Vb1, kvsh, 16u * KVSH_STRIDE + v_col_base + u * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++            Oacc[u] = coopMatMulAdd(Pa0, Vb0, Oacc[u]);
++            Oacc[u] = coopMatMulAdd(Pa1, Vb1, Oacc[u]);
++        }
++        barrier();
++    }
++
++    // Finalize L, optional sinks, and write O
++    L += subgroupShuffleXor(L, 1u);
++
++    float oscale = 1.0;
++    if (HAS_SINKS && row_valid) {
++        const float sink = data_s[iq2_base + lr];
++        float ms = 1.0;
++        float vs = 1.0;
++        if (sink > M) {
++            ms = exp(M - sink);
++        } else {
++            vs = exp(sink - M);
++        }
++        L = L * ms + vs;
++        oscale = ms;
++    }
++    oscale *= (L == 0.0) ? 0.0 : (1.0 / L);
++
++    const uint32_t o_row_v4 = (iq3 * p.N_tok * p.neq2 * HSV + tok * p.neq2 * HSV + (iq2_base + lr) * HSV) / 4u;
++    const uint32_t v_col_base = sg * V_PER_SG * 4u;
++    const uint32_t off_lr = lr * SSH_STRIDE + lc * 2u;
++    [[unroll]] for (uint32_t u = 0u; u < V_PER_SG; ++u) {
++        coopMatStore(Oacc[u], ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++        subgroupMemoryBarrierShared();
++        if (row_valid) {
++            data_ov4[o_row_v4 + v_col_base + u * 4u + lc * 2u + 0u] = ssh[my_ssh + off_lr + 0u] * oscale;
++            data_ov4[o_row_v4 + v_col_base + u * 4u + lc * 2u + 1u] = ssh[my_ssh + off_lr + 1u] * oscale;
++        }
++        subgroupMemoryBarrierShared();
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_union_cm1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_union_cm1.comp
+new file mode 100644
+index 000000000..1f196d37f
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_sparse_union_cm1.comp
+@@ -0,0 +1,336 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_shuffle : require
++#extension GL_KHR_shader_subgroup_vote : require
++#extension GL_KHR_shader_subgroup_ballot : require
++#extension GL_KHR_cooperative_matrix : enable
++#extension GL_KHR_memory_scope_semantics : enable
++
++#include "types.glsl"
++
++#if defined(UNION_G16)
++const uint32_t NUM_SG = 8u;
++layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
++#else
++const uint32_t NUM_SG = 4u;
++layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
++#endif
++
++layout(constant_id = 0) const uint32_t HSK   = 256;
++layout(constant_id = 1) const uint32_t HSV   = 256;
++layout(constant_id = 2) const uint32_t Flags = 0;
++
++const bool HAS_SINKS = (Flags & 2u) != 0u;
++
++const uint32_t D_MAX       = (HSK > HSV) ? HSK : HSV;
++const uint32_t KVSH_STRIDE = D_MAX / 4u + 2u;   // uvec2 (4 f16) per row (528B)
++const uint32_t SSH_STRIDE  = 8u + 1u;           // vec4 per row (144B; holds 32 f32 OR 32 packed f16)
++const uint32_t ROWS_PER_SG = 32u / NUM_SG;      // 8 for NUM_SG=4, 4 for NUM_SG=8
++
++#define NEG_FLT_MAX_OVER_2 uintBitsToFloat(0xFEFFFFFFu)
++const float FATTN_KQ_MAX_OFFSET = 3.0f * 0.6931f;
++const float FL_TAU = 8.0f;
++
++layout(push_constant) uniform parameter {
++    uint32_t N_tok;
++    uint32_t KV;
++    uint32_t n_kv_cache;
++    uint32_t G;
++    uint32_t neq2;
++    uint32_t nek2;
++    uint32_t nev2;
++    uint32_t nek3;
++    uint32_t nev3;
++    uint32_t ne3;
++    uint32_t nem1;
++    uint32_t nem2;
++    uint32_t nem3;
++    uint32_t gqa_ratio;
++    uint32_t n_blocks_per_slice;
++    uint32_t total_blocks;
++    uint32_t stride_u;
++    uint32_t q_nb1_v4;
++    uint32_t q_nb2_v4;
++    uint32_t q_nb3_v4;
++    uint32_t k_stride;
++    uint32_t k_nb2;
++    uint32_t k_nb3;
++    uint32_t v_stride;
++    uint32_t v_nb2;
++    uint32_t v_nb3;
++    float    scale;
++} p;
++
++layout(binding = 0, std430) readonly  buffer QV4 { vec4 data_qv4[]; };
++layout(binding = 1, std430) readonly  buffer KU4 { uvec4 data_ku4[]; };
++layout(binding = 2, std430) readonly  buffer VU4 { uvec4 data_vu4[]; };
++layout(binding = 3, std430) readonly  buffer S   { float data_s[]; };
++layout(binding = 4, std430) writeonly buffer OV4 { vec4 data_ov4[]; };
++layout(binding = 5, std430) readonly  buffer UN  { uint32_t data_union[]; };
++
++// NUM_SG=4: 16.5 + 9.0 + 0.125 = 25.6 KB (2 WGs/CU = 8 Wave32s/CU!)
++// NUM_SG=8: 16.5 + 18.0 + 0.125 = 34.6 KB (1 WG/CU = 8 Wave32s/CU!)
++shared uvec2    kvsh[32u * KVSH_STRIDE];
++shared vec4     ssh[NUM_SG * 16u * SSH_STRIDE];
++shared uint32_t entry_sh[32u];
++
++void main() {
++    const uint32_t sg      = gl_SubgroupID;             // 0..NUM_SG-1
++    const uint32_t lane    = gl_SubgroupInvocationID;   // 0..31
++    const uint32_t b       = gl_WorkGroupID.x;
++    const uint32_t kv_head = gl_WorkGroupID.y;
++    const uint32_t iq3     = gl_WorkGroupID.z;
++
++    const uint32_t toks_per_wave = p.G / NUM_SG;
++    const uint32_t iq2_base = kv_head * p.gqa_ratio;
++    const uint32_t ik3      = iq3 / (p.ne3 / p.nek3);
++    const uint32_t iv3      = iq3 / (p.ne3 / p.nev3);
++
++    const uint32_t k_base = kv_head * p.k_nb2 + ik3 * p.k_nb3;
++    const uint32_t v_base = kv_head * p.v_nb2 + iv3 * p.v_nb3;
++
++    const uint32_t m_i2 = iq2_base % p.nem2;
++    const uint32_t m_i3 = iq3 % p.nem3;
++    const uint32_t slice_idx    = m_i2 + p.nem2 * m_i3;
++    const uint32_t blk_linear   = slice_idx * p.n_blocks_per_slice + b;
++    const uint32_t U_b          = data_union[blk_linear];
++    const uint32_t entries_base = p.total_blocks + blk_linear * p.stride_u;
++
++    // Stage Q into Qa[HSK/16] in pairs of waves through kvsh (32 rows at a time, 0 extra LDS!)
++    const uint32_t hsk_v4 = HSK / 4u;
++    coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> Qa[HSK / 16u];
++
++    for (uint32_t pair = 0u; pair < NUM_SG / 2u; ++pair) {
++        if ((sg >> 1u) == pair) {
++            const uint32_t local_sg = sg & 1u;
++            [[unroll]] for (uint32_t r = 0u; r < 16u; ++r) {
++                const uint32_t g_in_wg = sg * toks_per_wave + (r / p.gqa_ratio);
++                const uint32_t tok = b * p.G + g_in_wg;
++                const uint32_t qh  = iq2_base + (r % p.gqa_ratio);
++                const uint32_t dst_row = (local_sg * 16u + r) * KVSH_STRIDE;
++                const bool valid_q = (tok < p.N_tok) && (r < toks_per_wave * p.gqa_ratio);
++                const uint32_t q_row = tok * p.q_nb1_v4 + qh * p.q_nb2_v4 + iq3 * p.q_nb3_v4;
++                for (uint32_t d = lane; d < hsk_v4; d += 32u) {
++                    f16vec4 qv = valid_q ? f16vec4(data_qv4[q_row + d] * p.scale) : f16vec4(0.0);
++                    kvsh[dst_row + d] = uvec2(packFloat2x16(qv.xy), packFloat2x16(qv.zw));
++                }
++            }
++            subgroupMemoryBarrierShared();
++            const uint32_t q_off = (local_sg * 16u) * KVSH_STRIDE;
++            [[unroll]] for (uint32_t d = 0u; d < HSK / 16u; ++d) {
++                coopMatLoad(Qa[d], kvsh, q_off + d * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++            }
++        }
++        barrier();
++    }
++
++    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> Oacc[HSV / 16u];
++    [[unroll]] for (uint32_t t = 0u; t < HSV / 16u; ++t) {
++        Oacc[t] = coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
++    }
++
++    const uint32_t lr = lane >> 1u; // 0..15
++    const uint32_t lc = lane & 1u;  // 0..1
++    const uint32_t c0 = lc * 8u;
++
++    const uint32_t my_g_in_wg = sg * toks_per_wave + (lr / p.gqa_ratio);
++    const uint32_t my_tok     = b * p.G + my_g_in_wg;
++    const uint32_t my_qh      = iq2_base + (lr % p.gqa_ratio);
++    const bool     row_valid  = (my_tok < p.N_tok) && (lr < toks_per_wave * p.gqa_ratio);
++    const uint32_t my_bit     = 1u << my_g_in_wg;
++    const uint32_t my_ssh     = sg * 16u * SSH_STRIDE;
++
++    const uint32_t bm_shift  = (p.G > 8u) ? 16u : 24u;
++    const uint32_t cell_mask = (p.G > 8u) ? 0xFFFFu : 0x00FFFFFFu;
++
++    float M = NEG_FLT_MAX_OVER_2;
++    float L = 0.0;
++
++    const uint32_t n_tiles = (U_b + 31u) / 32u;
++
++    [[dont_unroll]]
++    for (uint32_t j = 0u; j < n_tiles; ++j) {
++        const uint32_t raw_ent = data_union[entries_base + j * 32u + lane];
++        if (sg == 0u) {
++            entry_sh[lane] = raw_ent;
++        }
++
++        // Load K [32 x HSK] into kvsh (NUM_SG waves x ROWS_PER_SG rows each)
++        [[unroll]] for (uint32_t ri = 0u; ri < ROWS_PER_SG; ++ri) {
++            const uint32_t r = sg * ROWS_PER_SG + ri;
++            const uint32_t ent = subgroupBroadcast(raw_ent, r);
++            if (lane < (HSK / 8u)) {
++                uvec4 v = ((ent >> bm_shift) != 0u) ? data_ku4[k_base + (ent & cell_mask) * p.k_stride + lane] : uvec4(0u);
++                kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = v.xy;
++                kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = v.zw;
++            }
++        }
++        barrier();
++
++        // Early skip Q@K^T + Softmax + P@V if NONE of this wave tokens attend to ANY of the 32 KV entries!
++        const uint32_t wave_bits = ((1u << toks_per_wave) - 1u) << (sg * toks_per_wave);
++        const bool wave_has_any = subgroupAny(((raw_ent >> bm_shift) & wave_bits) != 0u);
++        bool wave_active = false;
++
++        if (wave_has_any) {
++        // S = Qa @ K^T [16 x 32]
++        coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> Sacc0 =
++            coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
++        coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> Sacc1 =
++            coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
++
++        [[unroll]] for (uint32_t d = 0u; d < HSK / 16u; ++d) {
++            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> Kb0, Kb1;
++            coopMatLoad(Kb0, kvsh, 0u  * KVSH_STRIDE + d * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
++            coopMatLoad(Kb1, kvsh, 16u * KVSH_STRIDE + d * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
++            Sacc0 = coopMatMulAdd(Qa[d], Kb0, Sacc0);
++            Sacc1 = coopMatMulAdd(Qa[d], Kb1, Sacc1);
++        }
++
++        subgroupMemoryBarrierShared();
++        coopMatStore(Sacc0, ssh, my_ssh + 0u, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++        coopMatStore(Sacc1, ssh, my_ssh + 4u, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++        subgroupMemoryBarrierShared();
++
++        vec4 s0 = ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 0u];
++        vec4 s1 = ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 1u];
++        vec4 s2 = ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 4u];
++        vec4 s3 = ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 5u];
++
++        bvec4 v0 = bvec4(((entry_sh[c0 + 0u]  >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 1u]  >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 2u]  >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 3u]  >> bm_shift) & my_bit) != 0u);
++        bvec4 v1 = bvec4(((entry_sh[c0 + 4u]  >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 5u]  >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 6u]  >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 7u]  >> bm_shift) & my_bit) != 0u);
++        bvec4 v2 = bvec4(((entry_sh[c0 + 16u] >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 17u] >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 18u] >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 19u] >> bm_shift) & my_bit) != 0u);
++        bvec4 v3 = bvec4(((entry_sh[c0 + 20u] >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 21u] >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 22u] >> bm_shift) & my_bit) != 0u,
++                         ((entry_sh[c0 + 23u] >> bm_shift) & my_bit) != 0u);
++
++        s0 = mix(vec4(NEG_FLT_MAX_OVER_2), s0, v0);
++        s1 = mix(vec4(NEG_FLT_MAX_OVER_2), s1, v1);
++        s2 = mix(vec4(NEG_FLT_MAX_OVER_2), s2, v2);
++        s3 = mix(vec4(NEG_FLT_MAX_OVER_2), s3, v3);
++
++        vec4 vmax = max(max(s0, s1), max(s2, s3));
++        float mx = max(max(vmax.x, vmax.y), max(vmax.z, vmax.w));
++        mx = max(mx, subgroupShuffleXor(mx, 1u));
++
++        const bool tile_row_active = row_valid && (mx > NEG_FLT_MAX_OVER_2 * 0.5);
++        wave_active = subgroupAny(tile_row_active);
++
++        if (wave_active) {
++            const float mx_off = tile_row_active ? (mx + FATTN_KQ_MAX_OFFSET) : NEG_FLT_MAX_OVER_2;
++            if (subgroupAny(tile_row_active && (mx_off > M + FL_TAU))) {
++                const float Mn = max(M, mx_off);
++                const float alpha = (M > NEG_FLT_MAX_OVER_2 * 0.5) ? exp(M - Mn) : 0.0;
++                const bool o_empty = subgroupAll(M <= NEG_FLT_MAX_OVER_2 * 0.5);
++                M = Mn;
++                L *= alpha;
++                if (!o_empty) {
++                    [[unroll]] for (uint32_t t = 0u; t < HSV / 16u; ++t) {
++                        coopMatStore(Oacc[t], ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                        subgroupMemoryBarrierShared();
++                        ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 0u] *= alpha;
++                        ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 1u] *= alpha;
++                        subgroupMemoryBarrierShared();
++                        coopMatLoad(Oacc[t], ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                    }
++                }
++            }
++        }
++
++        vec4 p0 = vec4(0.0), p1 = vec4(0.0), p2 = vec4(0.0), p3 = vec4(0.0);
++        if (wave_active && row_valid && M > NEG_FLT_MAX_OVER_2 * 0.5) {
++            p0 = exp(s0 - M);
++            p1 = exp(s1 - M);
++            p2 = exp(s2 - M);
++            p3 = exp(s3 - M);
++            vec4 psum = p0 + p1 + p2 + p3;
++            L += psum.x + psum.y + psum.z + psum.w;
++        }
++
++        // Pack P [16 x 32] f16 directly into ssh (FL_PACK=2, zero psh LDS!)
++        subgroupMemoryBarrierShared();
++        ssh[my_ssh + lr * SSH_STRIDE + lc + 0u] = vec4(
++            uintBitsToFloat(packFloat2x16(f16vec2(p0.xy))),
++            uintBitsToFloat(packFloat2x16(f16vec2(p0.zw))),
++            uintBitsToFloat(packFloat2x16(f16vec2(p1.xy))),
++            uintBitsToFloat(packFloat2x16(f16vec2(p1.zw)))
++        );
++        ssh[my_ssh + lr * SSH_STRIDE + lc + 2u] = vec4(
++            uintBitsToFloat(packFloat2x16(f16vec2(p2.xy))),
++            uintBitsToFloat(packFloat2x16(f16vec2(p2.zw))),
++            uintBitsToFloat(packFloat2x16(f16vec2(p3.xy))),
++            uintBitsToFloat(packFloat2x16(f16vec2(p3.zw)))
++        );
++
++        } // end if (wave_has_any)
++
++        barrier();
++        [[unroll]] for (uint32_t ri = 0u; ri < ROWS_PER_SG; ++ri) {
++            const uint32_t r = sg * ROWS_PER_SG + ri;
++            const uint32_t ent = subgroupBroadcast(raw_ent, r);
++            if (lane < (HSV / 8u)) {
++                uvec4 v = ((ent >> bm_shift) != 0u) ? data_vu4[v_base + (ent & cell_mask) * p.v_stride + lane] : uvec4(0u);
++                kvsh[r * KVSH_STRIDE + lane * 2u + 0u] = v.xy;
++                kvsh[r * KVSH_STRIDE + lane * 2u + 1u] = v.zw;
++            }
++        }
++        barrier();
++
++        if (wave_active) {
++            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> Pa0, Pa1;
++            coopMatLoad(Pa0, ssh, my_ssh + 0u, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++            coopMatLoad(Pa1, ssh, my_ssh + 2u, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++            [[unroll]] for (uint32_t t = 0u; t < HSV / 16u; ++t) {
++                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> Vb0, Vb1;
++                coopMatLoad(Vb0, kvsh, 0u  * KVSH_STRIDE + t * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                coopMatLoad(Vb1, kvsh, 16u * KVSH_STRIDE + t * 4u, KVSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++                Oacc[t] = coopMatMulAdd(Pa0, Vb0, Oacc[t]);
++                Oacc[t] = coopMatMulAdd(Pa1, Vb1, Oacc[t]);
++            }
++        }
++        barrier();
++    }
++
++    L += subgroupShuffleXor(L, 1u);
++
++    float oscale = 1.0;
++    if (HAS_SINKS && row_valid) {
++        const float sink = data_s[my_qh];
++        float ms = 1.0;
++        float vs = 1.0;
++        if (sink > M) {
++            ms = exp(M - sink);
++        } else {
++            vs = exp(sink - M);
++        }
++        L = L * ms + vs;
++        oscale = ms;
++    }
++    oscale *= (L == 0.0) ? 0.0 : (1.0 / L);
++
++    const uint32_t o_row_v4 = (iq3 * p.N_tok * p.neq2 * HSV + my_tok * p.neq2 * HSV + my_qh * HSV) / 4u;
++    [[unroll]] for (uint32_t t = 0u; t < HSV / 16u; ++t) {
++        subgroupMemoryBarrierShared();
++        coopMatStore(Oacc[t], ssh, my_ssh, SSH_STRIDE, gl_CooperativeMatrixLayoutRowMajor);
++        subgroupMemoryBarrierShared();
++        if (row_valid) {
++            data_ov4[o_row_v4 + t * 4u + lc * 2u + 0u] = ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 0u] * oscale;
++            data_ov4[o_row_v4 + t * 4u + lc * 2u + 1u] = ssh[my_ssh + lr * SSH_STRIDE + lc * 2u + 1u] * oscale;
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index beee77722..0af7bbe6d 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -991,6 +991,13 @@ void process_shaders() {
+ 
+     string_to_spv("fa_sparse_compact", "flash_attn_sparse_compact.comp", {});
+     string_to_spv("fa_sparse_compact_subgroup", "flash_attn_sparse_compact.comp", {{"USE_SUBGROUPS", "1"}});
++    string_to_spv("fa_sparse_from_topk", "fa_sparse_from_topk.comp", {});
++    string_to_spv("fa_sparse_union_from_topk", "fa_sparse_union_from_topk.comp", {});
++#if defined(GGML_VULKAN_COOPMAT_GLSLC_SUPPORT)
++    string_to_spv("fa_sparse_cm1_f16", "flash_attn_sparse_cm1.comp", {}, true, true, false, false);
++    string_to_spv("fa_sparse_cm1_q8_0", "flash_attn_sparse_cm1.comp", {{"FA_KV_Q8_0", "1"}}, true, true, false, false);
++    string_to_spv("fa_sparse_union_cm1_f16", "flash_attn_sparse_union_cm1.comp", {}, true, true, false, false);
++#endif
+     string_to_spv("fa_kv_rows_copy", "flash_attn_kv_rows_copy.comp", {});
+ 
+     string_to_spv("quantize_q8_1", "quantize_q8_1.comp", {});
+-- 
+2.43.0
+

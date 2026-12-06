@@ -747,3 +747,76 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 # Switch to certified Phase 12 pure T=1 mode (2x64K, zero regression vs opt10/opt11):
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt12_engram_q8
 ```
+
+---
+
+## 17. Phase 13 (`qwen4-opt13-rc1`, Patches `0045`–`0050`): Prefill Breakthroughs, High-Occupancy HC Decode, Always-On Lazy Vision & Paired `n=90` Routing Validation
+
+**Release Candidate**: **`qwen4-opt13-rc1`** (commit `bc8344bfb`, patches `0045..0050` on top of `qwen4-opt12-rc1` `ab271cc81`)  
+**Promoted Production Profile**: **`qwen4_opt13_dynamic_t2cd`** (`UD-Q4_K_XL` + `engram-Q8_0` + `loop_qwen4_35b_t2.gguf` + `--loop-cd-omega 0.20 --loop-auto-thinking` + always-on zero-VRAM lazy CPU Vision `--mmproj mmproj-BF16.gguf --no-mmproj-offload --mmproj-idle-unload 10`, `2 × 64K`)  
+**Optional Certified Profiles**: **`qwen4_opt13_engram_q8`** (`T=1` `2×64K` + always-on lazy Vision) and **`qwen4_opt13_loop_t3_2x64k`** (`T=3` `2×64K` + always-on lazy Vision), retaining all prior Phase 10–12 profiles intact for instant rollback.
+
+### Track 1 (`13A`) — Lossless RDNA 4 Vulkan Prefill Breakthroughs
+1. **13A-1 (`0045` + `0050`) — Direct-Index Block-Union `G=8` Wave32 `KHR_coopmat` Sparse FlashAttention Prefill**:
+   - Eliminates `TOP_K_MASK` dense `f16` mask materialization and `fa_sparse_compact` dense-row scanning on QSA `top-k=512` prefill by writing compact block-union `(bitmask << 24) | kv_cell` lists directly from `TOP_K` (`fa_sparse_union_from_topk.comp`, `fa_sparse_from_topk.comp`) and consuming them in Wave32 `16×16×16` `KHR_coopmat` shaders (`flash_attn_sparse_union_cm1.comp`, `flash_attn_sparse_cm1.comp`).
+   - **Ablation (`13a1/longctx_t1_final.json`)**: `ctx_32k` TTFT `9.499 s → 8.905 s` (`3,664.7 tok/s`), `ctx_49k` TTFT `14.538 s → 13.429 s` (`3,644.1 tok/s`), `dual_32k` `21.202 s → 19.378 s`.
+   - **Patch `0050` Root-Cause Fix**: Gate 3D concurrent `dual_32k` caught an intermittent corruption on `slot1_32k` when a `32 <= N < 64` remainder ubatch triggered `direct_sparse_topk_masks` (which only checked `N >= 32`) while `use_dequant_kv` for `Q8_0` KV required `N >= 64`, causing `ggml_vk_flash_attn` to fall through to dense `Q8_0` FA reading `int32_t` indices as an `f16` mask. Syncing `ggml_vk_fa_sparse_cm1_eligible` strictly with `use_dequant_kv` and adding a hard `GGML_ASSERT` eliminating silent fallthrough fixed the bug cleanly (**7/7 consecutive `dual_32k` `2/2` PASS**, `6,030/6,030` `FLASH_ATTN_EXT` + `38/38` `TOP_K_MASK` parity).
+2. **13A-2 (`0046`) — Wave32 `V=64, NSUB=16, C=16, PAD=4` `KHR_coopmat` Chunked `GATED_DELTA_NET` Prefill**:
+   - Parallelizes `GDN_DIRECT_STATE_STORE` prefill (`n >= 64`) using `2048×`-scaled FP16 hi/lo split `KHR_coopmat` (no `maintenance1` dependency), leaving decode (`n <= 4`) 100% untouched.
+   - **Result (`13a2/longctx_t1.json`)**: `98/98` `GATED_DELTA_NET` parity PASS; GDN prefill `14.21 ms → 7.67 ms/chunk` (`-6.54 ms`, **`1.85×`**); `ctx_32k` `8.905 s → 8.595 s` (`3,798.4 tok/s`), `ctx_49k` `13.429 s → 13.138 s` (`3,725.0 tok/s`).
+3. **13A-3 (`0047`) — Prefill `MUL_MAT_ID` `Q4_K`/`Q5_K` `gate+up+SwiGLU` Fusion (`mul_mm_id_glu_cm1.comp`)**:
+   - Fuses MoE `gate + up + SwiGLU` inside `KHR_coopmat` `mul_mm_id` (`f32acc`, `n >= 32`), eliminating the `1024×8×512` intermediate VRAM round-trip across all 40/56 layers.
+   - **Result (`13a3/longctx_t1.json`)**: **`1,302/1,302`** `MUL_MAT_ID` parity PASS + **20/20** standalone CPU-vs-Vulkan1 parity (`NMSE = 3.18e-5`, closer to FP32 than Phase 12's `f16acc` baseline); `+3.33%` ABBA `p8192`; `ctx_32k` `8.595 s → 8.291 s` (`3,936.5 tok/s`), `ctx_49k` `13.138 s → 12.697 s` (`3,854.2 tok/s`), `dual_32k` `17.597 s`.
+
+### Track 2 (`13B`) — Decode Micro-Kernel Bottlenecks (1 Kept, 1 Cleanly Reverted)
+1. **13B-1 (`0048`) — 64-WG 512-Thread 2-Lane/Block Warp-Reduced `Q8_0_HC_DOWN_SILU` (`q8_0_hc_down_silu.comp`)**:
+   - Replaced the under-occupied `m=260, k=8192` decode kernel with a single-iteration 64-WG × 512-thread (2 lanes/block, zero loop-carried shuffle stalls) warp-reduced shader after ablating 7 variants (including pre-quantized `Q8_1_x4`, 128t/1024t, and 130-WG).
+   - **Result**: **20/20** exact CPU-vs-Vulkan1 parity (`NMSE = 3.5e-8` across `nt=1..4`, `K=4096/8192`, `M=256/260`), running at **`393 GB/s` (`5.75 us/call`)**, saving **`-141 us/step`** on `T=2+CD` (`784.9 → 644.3 us`) and **`-102 us/step`** on `T=1` (`582.0 → 479.8 us`) with zero extra barriers or memory.
+2. **13B-2 (Unfused `MUL_MAT_ID` & `f32` MoE Router `m=256 n=3` Audit — Cleanly Reverted)**:
+   - Profiling traced the 12 unfused `T=2+CD` `down_proj` layers (`MUL_MAT_ID` + `MOE_WEIGHTED_SUM` `37.55–40.11 us` vs `MUL_MAT_ID_MUL` + `MULTI_ADD` `34.57–38.49 us`) to a true delta of only `~25–35 us/step` (`< 0.2%`).
+   - On the `f32` MoE router (`m=256, n=3, k=2048`), unfused `MUL_MAT_VEC` (`4.86 us`, `431.5 GB/s`) + `TOPK_MOE` (`3.60 us` RADV dispatch floor = `8.46 us`) beat a 64-WG fused `router_topk_moe.comp` (`15.36 us/call`, `1.82×` slower due to RADV device-scope atomic L2 flush overhead). Cleanly reverted.
+
+### Track 3 (`13C`) — Always-On Zero-VRAM Lazy CPU Vision & Paired Large-N `UD-Q4_K_XL` Routing Validation
+1. **13C-1 (`0049`) — Lazy On-Demand CPU Vision & `--mmproj-idle-unload <sec>`**:
+   - Defers `mtmd_context` loading until the first multimodal request, bypasses `mmproj` completely on pure-text requests (`0 ms`, `0 MiB`), advertises `/props` `{"vision": true}` at startup, and unloads cleanly after idle timeout via `mtmd_free` + `malloc_trim(0)`.
+   - **Result (`runs/phase13_opt13/13c1/`, `gate1_d3cold/gate1_report.json`)**: **`0 MiB` R9700 VRAM** used by Vision (`5,011.8 MiB` free VRAM on `dynamic_t2cd` `2×64K`), **`3/3` Vision smokes PASS** (`diagram` `1.113 s` incl. `380 ms` cold lazy load, `code_bug` `1.124 s`, `chart_ocr` `1.092 s`), **100% zero-leak `VmRSS` unload** (`21,518.1 MiB` startup → `22,448.5 MiB` active Vision → `21,297.9 MiB` post-5s unload, `-220.2 MiB` net vs startup), and `0%` text regression (`qualify10` `10/10`, mixed-depth `hermes_cache` `5/5`, `0` cross-depth leaks). Always-on lazy Vision is therefore merged directly into the default `qwen4_opt13_*` profiles.
+2. **13C-2 — Paired Large-N `UD-Q4_K_XL` Routing Evaluation (`scripts/bench_lcb_aime_paired.py`, `runs/phase13_opt13/13c2/paired_aime25_lcbv6.json`)**:
+   - Reproducible paired evaluation on **AIME 2025 (`n=30`) + stratified LiveCodeBench v6 (`n=60`: 20 easy / 20 medium / 20 hard)** at official thinking sampling (`temp=0.6, top_p=0.95, top_k=20`, deterministic per-problem seeds, `max_tokens=6144`, `270` total evaluations on local `UD-Q4_K_XL` + `engram-Q8_0`):
+
+| Arm (Local `UD-Q4_K_XL` + `engram-Q8_0`, `max_tokens=6144`) | Overall (`n=90`) | AIME 2025 (`n=30`) | LCB v6 (`n=60`: E / M / H) | Discordant vs `T=1` (McNemar `p`) | Mean Decode |
+|---|---:|---:|---:|---:|---:|
+| **`T=1` (Baseline)** | `45/90` (`50.00%`) | `16/30` (`53.33%`) | `29/60` (`48.33%`: `16 / 10 / 3`) | — | `121.85 tok/s` |
+| **`T=2` (`LoopCD off`)** | `50/90` (`55.56%`, `+5.56 pp`) | **`21/30` (`70.00%`, `+16.7 pp`)** | `29/60` (`48.33%`: **`20`** `/ 8 / 1`) | `12–7` (`+5`, `p=0.359`) | `94.01 tok/s` |
+| **`T=2+CD (ω=0.20)` (Winner)** | **`53/90` (`58.89%`, `+8.89 pp`)** | **`21/30` (`70.00%`, `+16.7 pp`)** | **`32/60` (`53.33%`, `+5.0 pp`: `18 / 12 / 2`)** | **`14–6` (`+8`, `p=0.115`)** (`10–7` vs `T=2`) | `93.29 tok/s` |
+
+   - **Routing Decision**: `T=2+CD (ω=0.20)` delivers consistent positive paired lifts on both AIME 2025 (`+16.7 pp`, discordant `7–2`) and LiveCodeBench v6 (`+5.0 pp`, discordant `7–4`) while beating `T=2` (`LoopCD off`) by `+3.33 pp` (`10–7`). `--loop-auto-thinking --loop-cd-omega 0.20` is therefore retained as the certified live default, with fast `T=1` automatically used for non-thinking/JSON workloads and opt-in `qwen4_opt13_engram_q8` / `qwen4_opt13_loop_t3_2x64k` available via `disiri_model_ctl.py`.
+
+### Track 4 (`13D`) — Four-Gate Certification Evidence (`qwen4-opt13-rc1`, `bc8344bfb`)
+- **Gate 1 — Uninterrupted 20s Idle D3cold Safety (`runs/phase13_opt13/gate1_d3cold/gate1_report.json`)**:
+  - **`qwen4_opt13_dynamic_t2cd` (`2×64K` + Always-On Lazy Vision)**: **PASS** (`3/3` Vision smokes `1.092–1.124 s`, `mmproj_unloaded: true`, `runtime_status: suspended`, **`5,011.8 MiB` free VRAM**, **`95.4 MiB` GTT**, post-D3cold Vision wakeup **`2.412 s` PASS**, `idle_recovered: true`; desktop background RAM baseline was `~1.4 GiB` heavier than Phase 12, giving `7,082.8 MiB` cold RAM on `dynamic_t2cd` and `8,061.2 MiB` on `engram_q8`, while `VmRSS` audit proved `100%` + `220.2 MiB` net unload).
+- **Gate 2 — Full Vulkan1 Parity & Loop Math (`runs/phase13_opt13/gate2_parity.json`, commit `bc8344bfb`)**:
+  - **`test-backend-ops -b Vulkan1`**: **`25,721 / 25,721` PASSED (`rc = 0`, 100.000%, `267.36 s`)**, `verify_loop_math.py` **bit-exact PASS** on both `t2` and `t3` (`all_ok: true`).
+- **Gate 3 — ABBA, `0K..49K` Scaling & Full Live Server Suites (`runs/phase13_opt13/gate3_rc1/`)**:
+  - **ABBA `llama-bench` (`abba_opt13_vs_opt12.json`)**: `p2048 @ d=0` **`5,284.1 tok/s` (`+6.29%`)**, `p8192 @ d=0` **`4,997.4 tok/s` (`+5.83%`)**, `p512 @ d=8192` **`3,666.9 tok/s` (`+9.61%`)**, `p8192 @ d=8192` **`4,602.1 tok/s` (`+10.33%`)**.
+  - **Long-Context `0K..49K` `pp1024` Warm Scaling (`scaling_0k_49k.json`)**: `d=0` `4,955.0`, `d=8K` `4,469.5`, `d=16K` `4,488.7`, **`d=32K` `4,240.6 tok/s` (`+14.8%` vs Phase 12)**, **`d=49K` `4,046.4 tok/s` (`+20.2%` vs Phase 12)**.
+  - **`22/22` Holdout (`qualify10.json`, `qualify12.json`)**: **`10/10` + `12/12` = `22/22` PASS** (`qualify10` mean `137.68` / peak **`151.60 tok/s`**, `qualify12` `6/6` MT peak `151.19` + `6/6` concurrent waves, `0.0 MiB` swap, `95.3–98.2 MiB` GTT, `idle_recovered: true`).
+  - **Phase 6 Server Suite (`bc8344bfb`, `phase6_suite_t1.json` & `phase6_suite_dynamic_t2cd.json`, both with always-on lazy Vision)**:
+    - `T=1`: `ctx_32k` **PASS** (**`3,850.5` pp / `8.476 s` TTFT**, `-1.023 s`), `ctx_49k` **PASS** (**`3,819.2` pp / `12.814 s` TTFT**, `-1.724 s`), `dual_32k` **`2/2` PASS (`19.402 s`, `-1.800 s`, + 5/5 consecutive verification)**, Official Thinking **`2/2` PASS (`170.49 tok/s` mean)**, Sustained JSON **`8/8` PASS (`189.06 tok/s`, `13.314 ms/step`)**.
+    - `dynamic_t2cd`: `ctx_32k` **PASS** (**`3,832.3` pp / `8.516 s` TTFT**, `-0.983 s`), `ctx_49k` **PASS** (**`3,819.2` pp / `12.814 s` TTFT**, `-1.724 s`), `dual_32k` **`2/2` PASS (`19.466 s`, `-1.736 s`)**, Sustained JSON **`8/8` PASS (`187.36 tok/s`, `13.494 ms/step`)**.
+  - **Mixed-Depth Hermes Cache (`hermes_mixed_depth.json`)**: **5/5 scenarios PASS** (`A`: `55.53 ms` mean / `49.17 ms` min / `99.47%`; `B`: `99.07 ms` / `99.25%`; `C`: `93.75%` / `254.1 ms`; `D`: `retained=True`, `99.84%`, `60.26 ms`; `E`: `retained_11k_t2_slot=True`, `zero_cross_depth_contamination=True` (`0` leaks), `98.92%` 11K retention, `T=1` JSON `184.07 tok/s`, `0.0 MiB` swap).
+  - **`quality24` (`quality24_t2cd.json`)**: `20/24` (`code 6/10`, `math 8/8`, `agent 6/6`, `135.94 tok/s`, `69.41%` MTP, `2.387 tok/step`).
+- **Gate 4 — 60-Minute Guarded Soak on `qwen4_opt13_dynamic_t2cd` (`2×64K` + Always-On Lazy Vision)** (`runs/phase13_opt13/soak_opt13_rc1_dynamic_t2cd_60m/gate4_opt13_rc1_dynamic_t2cd_soak_60m.summary.json`):
+  - **`1,128 / 1,128` tasks passed (`100.0%`, `282` cycles, `3,602.87 s`)**, `0` failures, `0` HTTP errors, `0` guard trips.
+  - **Q1 `122.54 tok/s` → Q4 `122.57 tok/s` (`+0.02%` drift, `< 1%` gate)**, **`4,518.3 MiB` min free VRAM** (`-6.16 MiB` drift), **`98.2 MiB` locked GTT**, **`33,840.1 MiB` (`33.05 GiB`) min free RAM**, **`0.0 MiB` swap delta**, **`0.0% → 0.0%` engram page-cache**, peak hotspot `88.0°C`, peak VRAM `80.0°C`, `278.22 Wh`, `idle_recovered: true`.
+
+### Phase 13 Profile Switching (`disiri_model_ctl.py`)
+```bash
+# Switch to certified Phase 13 Dynamic T=1/T=2+CD + Always-On Lazy CPU Vision champion (2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt13_dynamic_t2cd
+
+# Switch to certified Phase 13 pure T=1 + Always-On Lazy CPU Vision mode (2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt13_engram_q8
+
+# Switch to certified Phase 13 Looped T=3 + Always-On Lazy CPU Vision at full 2x64K:
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt13_loop_t3_2x64k
+```

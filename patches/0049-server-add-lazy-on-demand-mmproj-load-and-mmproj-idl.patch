@@ -1,0 +1,403 @@
+From 9bf79c0b3def604bfd4be39e6f954c717152caa5 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 04:54:12 -0500
+Subject: [PATCH 49/50] server: add lazy on-demand mmproj load and
+ --mmproj-idle-unload <sec> with text-only bypass (13C-1)
+
+---
+ common/arg.cpp                  |   7 ++
+ common/common.h                 |   1 +
+ tools/server/server-context.cpp | 207 ++++++++++++++++++++++++++++----
+ tools/server/server-queue.cpp   |   5 +
+ tools/server/server-queue.h     |   5 +
+ 5 files changed, 203 insertions(+), 22 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 06ae00b82..b661a888a 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2592,6 +2592,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.mmproj_use_gpu = value;
+         }
+     ).set_examples(mmproj_examples).set_env("LLAMA_ARG_MMPROJ_OFFLOAD"));
++    add_opt(common_arg(
++        {"--mmproj-idle-unload"}, "SECONDS",
++        string_format("seconds of multimodal inactivity before unloading mmproj from memory; also enables lazy on-demand loading (0 = always resident, default: %d)", params.mmproj_idle_unload_s),
++        [](common_params & params, int value) {
++            params.mmproj_idle_unload_s = std::max(0, value);
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_MMPROJ_IDLE_UNLOAD"));
+     add_opt(common_arg(
+         // note: "-mmdev" must sort after "--rpc" in the preset map, else RPC devices are not registered yet
+         {"-mmdev", "--mmproj-device"}, "DEVICE",
+diff --git a/common/common.h b/common/common.h
+index cc7c4536a..0b23d342b 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -632,6 +632,7 @@ struct common_params {
+     bool mmproj_use_gpu = true;                 // use GPU for multimodal model
+     ggml_backend_dev_t mmproj_device = nullptr; // GPU device to use for multimodal model
+     bool no_mmproj = false;                     // explicitly disable multimodal model
++    int32_t mmproj_idle_unload_s = 0;           // unload mmproj after N seconds idle (also enables lazy load; 0 = always resident)
+     std::vector<std::string> image;             // path to image file(s) ; TODO: change the name to "media"
+     int image_min_tokens = -1;
+     int image_max_tokens = -1;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 1e1a55370..4c5307cf0 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -28,6 +28,9 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <cinttypes>
++#if defined(__GLIBC__)
++#include <malloc.h>
++#endif
+ #include <deque>
+ #include <exception>
+ #include <memory>
+@@ -1349,6 +1352,63 @@ public:
+ 
+     mtmd_context * mctx = nullptr;
+     mtmd_helper_cap mtmd_cap = {};
++    bool mmproj_configured = false;
++    mtmd_context_params mmproj_mparams = mtmd_context_params_default();
++    std::mutex mmproj_mutex;
++    std::atomic<int> mmproj_active_users{0};
++    std::atomic<int64_t> mmproj_last_used_ms{0};
++
++    struct mmproj_guard {
++        server_context_impl * srv = nullptr;
++        mtmd_context * mctx = nullptr;
++        mmproj_guard() = default;
++        mmproj_guard(server_context_impl * s, mtmd_context * m) : srv(s), mctx(m) {}
++        mmproj_guard(mmproj_guard && o) noexcept : srv(o.srv), mctx(o.mctx) { o.srv = nullptr; o.mctx = nullptr; }
++        mmproj_guard & operator=(mmproj_guard && o) noexcept {
++            if (this != &o) { release(); srv = o.srv; mctx = o.mctx; o.srv = nullptr; o.mctx = nullptr; }
++            return *this;
++        }
++        mmproj_guard(const mmproj_guard &) = delete;
++        mmproj_guard & operator=(const mmproj_guard &) = delete;
++        void release() {
++            if (srv) {
++                srv->mmproj_last_used_ms.store(ggml_time_ms(), std::memory_order_release);
++                srv->mmproj_active_users.fetch_sub(1, std::memory_order_acq_rel);
++                srv = nullptr;
++                mctx = nullptr;
++            }
++        }
++        ~mmproj_guard() { release(); }
++    };
++
++    mmproj_guard acquire_mmproj() {
++        if (!mmproj_configured && mctx == nullptr) {
++            return {};
++        }
++        std::lock_guard<std::mutex> lk(mmproj_mutex);
++        if (mctx == nullptr && mmproj_configured && !params_base.mmproj.path.empty()) {
++            const int64_t t0 = ggml_time_us();
++            mctx = mtmd_init_from_file(params_base.mmproj.path.c_str(), model_tgt, mmproj_mparams);
++            if (mctx == nullptr) {
++                SRV_ERR("[mtmd] failed to lazy-load multimodal model, '%s'\n", params_base.mmproj.path.c_str());
++                return {};
++            }
++            SRV_INF("[mtmd] lazy-loaded multimodal model '%s' in %.1f ms\n",
++                params_base.mmproj.path.c_str(), (ggml_time_us() - t0) / 1000.0);
++        }
++        if (mctx != nullptr) {
++            mmproj_active_users.fetch_add(1, std::memory_order_acq_rel);
++            mmproj_last_used_ms.store(ggml_time_ms(), std::memory_order_release);
++            return mmproj_guard(this, mctx);
++        }
++        return {};
++    }
++
++    bool has_mmproj_configured() const {
++        return mctx != nullptr || mmproj_configured;
++    }
++
++    void maybe_unload_mmproj();
+     // note: video_params.ffmpeg_bin_dir points into params_base, which outlives this struct
+     mtmd_helper_init_opt init_opt = mtmd_helper_init_opt_default();
+     const llama_vocab * vocab = nullptr;
+@@ -1477,8 +1537,15 @@ private:
+         ctx_tgt = nullptr;
+         model_tgt = nullptr;
+ 
+-        mtmd_free(mctx);
+-        mctx = nullptr;
++        {
++            std::lock_guard<std::mutex> lk(mmproj_mutex);
++            for (auto & slot : slots) {
++                slot.mbatch.reset();
++                slot.mctx = nullptr;
++            }
++            mtmd_free(mctx);
++            mctx = nullptr;
++        }
+     }
+ 
+     void handle_sleeping_state(bool new_state) {
+@@ -1735,12 +1802,23 @@ private:
+                 }
+             }
+ 
+-            mctx = mtmd_init_from_file(mmproj_path.c_str(), model_tgt, mparams);
+-            if (mctx == nullptr) {
+-                SRV_ERR("failed to load multimodal model, '%s'\n", mmproj_path.c_str());
+-                return false;
++            mmproj_configured = true;
++            mmproj_mparams = mparams;
++            mmproj_mparams.progress_callback = nullptr;
++            mmproj_mparams.progress_callback_user_data = nullptr;
++
++            if (params_base.mmproj_idle_unload_s > 0) {
++                mctx = nullptr;
++                SRV_INF("[mtmd] lazy multimodal enabled for '%s' (idle unload: %d s, 0 MiB resident at startup)\n",
++                        mmproj_path.c_str(), params_base.mmproj_idle_unload_s);
++            } else {
++                mctx = mtmd_init_from_file(mmproj_path.c_str(), model_tgt, mparams);
++                if (mctx == nullptr) {
++                    SRV_ERR("failed to load multimodal model, '%s'\n", mmproj_path.c_str());
++                    return false;
++                }
++                SRV_INF("loaded multimodal model, '%s'\n", mmproj_path.c_str());
+             }
+-            SRV_INF("loaded multimodal model, '%s'\n", mmproj_path.c_str());
+ 
+             init_opt.video_params.fps_target = params_base.video_fps;
+             init_opt.video_params.timestamp_interval_ms = params_base.video_timestamp_interval_ms;
+@@ -1756,9 +1834,17 @@ private:
+                 params_base.n_cache_reuse = 0;
+                 SRV_WRN("%s\n", "cache_reuse is not supported by multimodal, it will be disabled");
+             }
++        } else {
++            mmproj_configured = false;
+         }
+ 
+         mtmd_cap = mtmd_helper_get_capabilities(model_tgt, mctx);
++        if (mmproj_configured && mctx == nullptr) {
++            const auto mcaps = mtmd_get_cap_from_file(mmproj_path.c_str());
++            mtmd_cap.vision = mcaps.inp_vision;
++            mtmd_cap.audio  = mcaps.inp_audio;
++            mtmd_cap.audio_gen = mcaps.gen_audio;
++        }
+         // the helper only knows about the built-in video decoder
+         mtmd_cap.video = mtmd_cap.video || (mtmd_cap.vision && init_opt.video_params.decoder != nullptr);
+ 
+@@ -1878,7 +1964,7 @@ private:
+             slot.n_ctx   = n_ctx_slot();
+ 
+             slot.mctx                   = mctx;
+-            slot.prompt.tokens.has_mtmd = mctx != nullptr;
++            slot.prompt.tokens.has_mtmd = has_mmproj_configured();
+ 
+             if (has_cap_tts()) {
+                 slot.tts.ctx.init(ctx_tgt, mctx);
+@@ -1999,6 +2085,10 @@ private:
+         });
+         queue_tasks.on_update_slots([this]() {
+             update_slots();
++            maybe_unload_mmproj();
++        });
++        queue_tasks.on_idle_tick([this]() {
++            maybe_unload_mmproj();
+         });
+         queue_tasks.on_sleeping_state([this](bool sleeping) {
+             handle_sleeping_state(sleeping);
+@@ -4853,10 +4943,16 @@ private:
+ 
+                         // encode on the worker thread, so we can still handle metrics tasks
+                         size_t n_tokens_out = 0;
+-                        int32_t res = 0;
+-                        queue_tasks.yield_to_queue([&]() {
+-                            res = process_mtmd_chunk(slot, slot.mbatch, cur_token_idx, n_tokens_out);
+-                        });
++                        int32_t res = -1;
++                        {
++                            auto mm_guard = acquire_mmproj();
++                            if (mm_guard.mctx != nullptr) {
++                                slot.mctx = mm_guard.mctx;
++                                queue_tasks.yield_to_queue([&]() {
++                                    res = process_mtmd_chunk(slot, slot.mbatch, cur_token_idx, n_tokens_out);
++                                });
++                            }
++                        }
+ 
+                         if (res != 0) {
+                             SLT_ERR(slot, "failed to process mtmd chunk, res = %d\n", res);
+@@ -5117,8 +5213,12 @@ private:
+ 
+             const auto & chunk = input_tokens.find_chunk(cur_token_idx);
+ 
+-            float * embd = slot.mbatch ? mtmd_batch_get_output_embd(slot.mbatch.get(), chunk.get()) : nullptr;
+-            if (!embd) {
++            auto mm_guard = acquire_mmproj();
++            if (mm_guard.mctx != nullptr) {
++                slot.mctx = mm_guard.mctx;
++            }
++            float * embd = (mm_guard.mctx && slot.mbatch) ? mtmd_batch_get_output_embd(slot.mbatch.get(), chunk.get()) : nullptr;
++            if (!embd && mm_guard.mctx != nullptr) {
+                 // encode on the worker thread, so we can still handle metrics tasks
+                 int32_t res = 0;
+                 queue_tasks.yield_to_queue([&]() {
+@@ -5127,7 +5227,7 @@ private:
+                 embd = res == 0 ? mtmd_batch_get_output_embd(slot.mbatch.get(), chunk.get()) : nullptr;
+             }
+ 
+-            if (!embd || !add_mtmd_chunk(slot, chunk.get(), embd, batch)) {
++            if (!mm_guard.mctx || !embd || !add_mtmd_chunk(slot, chunk.get(), embd, batch)) {
+                 SLT_ERR(slot, "%s", "failed to process mtmd chunk\n");
+                 // the batch must not keep the entries of a released slot
+                 batch.truncate(n_tokens_prev);
+@@ -5689,6 +5789,36 @@ private:
+     }
+ };
+ 
++void server_context_impl::maybe_unload_mmproj() {
++    if (params_base.mmproj_idle_unload_s <= 0 || !mmproj_configured) {
++        return;
++    }
++    std::lock_guard<std::mutex> lk(mmproj_mutex);
++    if (mctx == nullptr || mmproj_active_users.load(std::memory_order_acquire) > 0) {
++        return;
++    }
++    for (const auto & slot : slots) {
++        if (slot.is_processing() && (slot.mbatch != nullptr || (slot.task && slot.task->tokens.has_mtmd))) {
++            mmproj_last_used_ms.store(ggml_time_ms(), std::memory_order_release);
++            return;
++        }
++    }
++    const int64_t now  = ggml_time_ms();
++    const int64_t last = mmproj_last_used_ms.load(std::memory_order_acquire);
++    if (last > 0 && (now - last) >= (int64_t)params_base.mmproj_idle_unload_s * 1000) {
++        SRV_INF("[mtmd] unloading idle multimodal model after %.1f s\n", (now - last) / 1000.0);
++        for (auto & slot : slots) {
++            slot.mbatch.reset();
++            slot.mctx = nullptr;
++        }
++        mtmd_free(mctx);
++        mctx = nullptr;
++#if defined(__GLIBC__)
++        malloc_trim(0);
++#endif
++    }
++}
++
+ //
+ // server_context (public API)
+ //
+@@ -5740,7 +5870,7 @@ server_context_meta server_context::get_meta() const {
+         /* model_tags              */ impl->model_tags,
+         /* model_path              */ impl->params_base.model.path,
+         /* model_output_modalities */ server_model_output_modalities(impl->model_tgt, impl->has_cap_chat(), impl->has_cap_tts()),
+-        /* has_mtmd                */ impl->mctx != nullptr,
++        /* has_mtmd                */ impl->has_mmproj_configured(),
+         /* has_inp_image           */ impl->chat_params.allow_image,
+         /* has_inp_audio           */ impl->chat_params.allow_audio,
+         /* has_inp_video           */ impl->chat_params.allow_video,
+@@ -5860,11 +5990,40 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+         // process prompt
+         std::vector<server_tokens> inputs;
+ 
+-        if (res_type != TASK_RESPONSE_TYPE_NONE && ctx_server.mctx != nullptr) {
+-            // This is the case used by OAI compatible chat path with MTMD. TODO It can be moved to the path below.
+-            inputs.push_back(process_mtmd_prompt(ctx_server.mctx, prompt.get<std::string>(), files, ctx_server.init_opt));
++        auto prompt_has_media = [](const json & p) -> bool {
++            auto check_one = [](const json & o) -> bool {
++                return o.is_object() && (
++                    (o.contains("multimodal_data") && !o.at("multimodal_data").empty()) ||
++                    (o.contains("image_data") && !o.at("image_data").empty())
++                );
++            };
++            if (p.is_array()) {
++                for (const auto & e : p) {
++                    if (check_one(e)) return true;
++                }
++                return false;
++            }
++            return check_one(p);
++        };
++        if (res_type != TASK_RESPONSE_TYPE_NONE && ctx_server.has_mmproj_configured()) {
++            if (!files.empty()) {
++                auto mm_guard = ctx_server.acquire_mmproj();
++                if (!mm_guard.mctx) {
++                    throw std::runtime_error("Failed to lazy-load multimodal model");
++                }
++                inputs.push_back(process_mtmd_prompt(mm_guard.mctx, prompt.get<std::string>(), files, ctx_server.init_opt));
++            } else {
++                // Pure text chat request: bypass mmproj completely so idle vision stays unloaded (0 MiB)
++                inputs = tokenize_input_prompts(ctx_server.vocab, nullptr, prompt, true, true, ctx_server.init_opt);
++            }
++        } else if (ctx_server.has_mmproj_configured() && prompt_has_media(prompt)) {
++            auto mm_guard = ctx_server.acquire_mmproj();
++            if (!mm_guard.mctx) {
++                throw std::runtime_error("Failed to lazy-load multimodal model");
++            }
++            inputs = tokenize_input_prompts(ctx_server.vocab, mm_guard.mctx, prompt, true, true, ctx_server.init_opt);
+         } else {
+-            // Everything else, including multimodal completions.
++            // Everything else (pure text or resident mmproj)
+             inputs = tokenize_input_prompts(ctx_server.vocab, ctx_server.mctx, prompt, true, true, ctx_server.init_opt);
+         }
+ 
+@@ -7790,11 +7949,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_count_tokens(const s
+ 
+     // TODO @ngxson : refactor this code block, move this to server-common and reuse it in other places
+     size_t n_tokens;
+-    if (ctx_server.mctx != nullptr) {
++    if (ctx_server.has_mmproj_configured() && !files.empty()) {
+         if (!prompt.is_string()) {
+             throw std::runtime_error("for mtmd, input prompt must be a string.");
+         }
+-        n_tokens = process_mtmd_prompt(ctx_server.mctx, prompt.get<std::string>(), files, ctx_server.init_opt, true).size();
++        auto mm_guard = ctx_server.acquire_mmproj();
++        if (!mm_guard.mctx) {
++            throw std::runtime_error("Failed to lazy-load multimodal model");
++        }
++        n_tokens = process_mtmd_prompt(mm_guard.mctx, prompt.get<std::string>(), files, ctx_server.init_opt, true).size();
+     } else {
+         n_tokens = tokenize_mixed(ctx_server.vocab, prompt, true, true).size();
+     }
+diff --git a/tools/server/server-queue.cpp b/tools/server/server-queue.cpp
+index d5975c815..62afb0dde 100644
+--- a/tools/server/server-queue.cpp
++++ b/tools/server/server-queue.cpp
+@@ -362,6 +362,11 @@ void server_queue::start_loop(int64_t idle_sleep_ms) {
+                 if (res) {
+                     break; // new task arrived or terminate
+                 }
++                if (callback_idle_tick) {
++                    lock.unlock();
++                    callback_idle_tick();
++                    lock.lock();
++                }
+                 // otherwise, loop again to check sleeping condition
+             }
+         }
+diff --git a/tools/server/server-queue.h b/tools/server/server-queue.h
+index c788b8045..12881cb1c 100644
+--- a/tools/server/server-queue.h
++++ b/tools/server/server-queue.h
+@@ -45,6 +45,7 @@ private:
+     // callback functions
+     std::function<bool(server_task &&, bool)> callback_new_task;
+     std::function<void(void)>                 callback_update_slots;
++    std::function<void(void)>                 callback_idle_tick;
+     std::vector<std::function<void(bool)>>    callback_sleeping_state;
+ 
+ public:
+@@ -132,6 +133,10 @@ public:
+         callback_update_slots = std::move(callback);
+     }
+ 
++    void on_idle_tick(std::function<void(void)> callback) {
++        callback_idle_tick = std::move(callback);
++    }
++
+     // Register callback for sleeping state change; multiple callbacks are allowed
+     // for example: register order cb0, cb1, cb2
+     // entering sleep: queue.sleeping = true --> cb0(true) --> cb1(true) --> cb2(true)
+-- 
+2.43.0
+

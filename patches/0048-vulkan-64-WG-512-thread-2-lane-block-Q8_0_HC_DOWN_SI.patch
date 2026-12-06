@@ -1,0 +1,203 @@
+From 1c25b9db2448f0cf1562526596b41d0c65382da3 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 04:39:59 -0500
+Subject: [PATCH 48/50] vulkan: 64-WG 512-thread 2-lane/block Q8_0_HC_DOWN_SILU
+ for full RDNA4 CU occupancy (13B-1)
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |   2 +-
+ .../vulkan-shaders/q8_0_hc_down_silu.comp     | 108 ++++++++++--------
+ 2 files changed, 59 insertions(+), 51 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 086a0569f..f6541b7fe 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -14843,7 +14843,7 @@ static void ggml_vk_q8_0_hc_down_silu(ggml_backend_vk_context * ctx, vk_context&
+         info.scale,
+     };
+ 
+-    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, d0_buf, d1_buf }, pc, { (info.m + 1u) / 2u, 1u, 1u });
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, d0_buf, d1_buf }, pc, { std::max(std::min(info.m, 64u), (info.m + 4u) / 5u), 1u, 1u });
+ }
+ 
+ struct vk_fused_prob_sampler_info {
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_down_silu.comp b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_down_silu.comp
+index 9edd518fd..b2f18eac1 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_down_silu.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/q8_0_hc_down_silu.comp
+@@ -6,95 +6,101 @@
+ #extension GL_EXT_integer_dot_product : require
+ #extension GL_KHR_shader_subgroup_basic : require
+ #extension GL_KHR_shader_subgroup_arithmetic : require
++#extension GL_KHR_shader_subgroup_shuffle : require
+ 
+ #include "types.glsl"
+ 
+ layout(constant_id = 0) const uint NUM_COLS = 1;
+ 
+-// 2 output rows per WG (130 WGs -> 2 WGs/CU across 64 CUs), 256 threads = 8 Wave32s,
+-// 1 Q8_0 block per thread (1 single iteration for k=8192!) with pack32(i16vec2) + DP4A.
+-layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
++// 64 WGs across 64 CUs (1 WG/CU, zero tail wave), up to 5 rows/WG, 512 threads = 16 Wave32s/CU.
++// 2 consecutive lanes share 1 Q8_0 block (16 floats = 4 vec4s/lane, 1-op xor max, 1 single iter for k=8192).
++layout(local_size_x = 512, local_size_y = 1, local_size_z = 1) in;
+ 
+ layout(binding = 0, std430) readonly  buffer A  { block_q8_0_packed16 data_a[]; };
+ layout(binding = 1, std430) readonly  buffer B  { vec4 data_b[]; };
+-layout(binding = 2, std430) writeonly buffer D0 { float data_d0[]; }; // lo_inject [260, nt] (writes rows >= n_lo)
+-layout(binding = 3, std430) writeonly buffer D1 { float data_d1[]; }; // silu lo   [256, nt] (writes rows < n_lo)
++layout(binding = 2, std430) writeonly buffer D0 { float data_d0[]; };
++layout(binding = 3, std430) writeonly buffer D1 { float data_d1[]; };
+ 
+ layout(push_constant) uniform parameter {
+     uint m;
+     uint n_lo;
+-    uint n_blocks; // k / 32 (256 for k=8192)
+-    uint nbb1;     // in floats (divisible by 4)
++    uint n_blocks;
++    uint nbb1;
+     uint nbd0_1;
+     uint nbd1_1;
+-    uint b_off;    // in floats (divisible by 4)
++    uint b_off;
+     uint d0_off;
+     uint d1_off;
+     float scale;
+ } p;
+ 
+-shared float sh_part[8][2][NUM_COLS];
++#define MAX_ROWS 5u
++shared float sh_part[16][MAX_ROWS][NUM_COLS];
+ 
+ void main() {
+-    const uint row0 = gl_WorkGroupID.x * 2u;
+-    if (row0 >= p.m) {
++    const uint wg      = gl_WorkGroupID.x;
++    const uint num_wgs = gl_NumWorkGroups.x;
++    if (wg >= p.m) {
+         return;
+     }
+-    const uint tid  = gl_LocalInvocationID.x;
+-    const uint sg   = gl_SubgroupID;
+-    const uint lane = gl_SubgroupInvocationID;
++    const uint tid    = gl_LocalInvocationID.x;
++    const uint sg     = gl_SubgroupID;
++    const uint lane   = gl_SubgroupInvocationID;
++    const uint blk0   = tid >> 1u;  // 0..255 (256 blocks/iter = 1 single iter for k=8192!)
++    const uint half_b = tid & 1u;   // 0 or 1 (4 vec4s = 16 floats per lane)
++    const uint q_off  = half_b * 8u;
+ 
+     const uint b_off_v4 = p.b_off >> 2u;
+     const uint nbb1_v4  = p.nbb1 >> 2u;
+ 
+-    float acc[2][NUM_COLS];
+-    [[unroll]] for (uint r = 0u; r < 2u; ++r) {
++    float acc[MAX_ROWS][NUM_COLS];
++    [[unroll]] for (uint r = 0u; r < MAX_ROWS; ++r) {
+         [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+             acc[r][c] = 0.0f;
+         }
+     }
+ 
+-    for (uint blk = tid; blk < p.n_blocks; blk += 256u) {
+-        int32_t bq[NUM_COLS][8];
++    for (uint blk = blk0; blk < p.n_blocks; blk += 256u) {
++        int32_t bq[NUM_COLS][4];
+         float   db[NUM_COLS];
+         [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+-            const uint b_base = b_off_v4 + c * nbb1_v4 + blk * 8u;
+-            vec4 bv[8];
+-            float amax = 0.0f;
+-            [[unroll]] for (uint g = 0u; g < 8u; ++g) {
+-                const vec4 x = data_b[b_base + g];
+-                bv[g] = x;
+-                const vec4 ax = abs(x);
+-                amax = max(amax, max(max(ax.x, ax.y), max(ax.z, ax.w)));
+-            }
++            const uint b_base = b_off_v4 + c * nbb1_v4 + blk * 8u + half_b * 4u;
++            const vec4 bv0 = data_b[b_base     ];
++            const vec4 bv1 = data_b[b_base + 1u];
++            const vec4 bv2 = data_b[b_base + 2u];
++            const vec4 bv3 = data_b[b_base + 3u];
++            const vec4 ax  = max(max(abs(bv0), abs(bv1)), max(abs(bv2), abs(bv3)));
++            float amax = max(max(ax.x, ax.y), max(ax.z, ax.w));
++            amax = max(amax, subgroupShuffleXor(amax, 1u));
+             db[c] = amax * (1.0f / 127.0f);
+             const float inv_amax = amax > 0.0f ? (1.0f / amax) : 0.0f;
+-            [[unroll]] for (uint g = 0u; g < 8u; ++g) {
+-                bq[c][g] = int32_t(packSnorm4x8(bv[g] * inv_amax));
+-            }
++            bq[c][0] = int32_t(packSnorm4x8(bv0 * inv_amax));
++            bq[c][1] = int32_t(packSnorm4x8(bv1 * inv_amax));
++            bq[c][2] = int32_t(packSnorm4x8(bv2 * inv_amax));
++            bq[c][3] = int32_t(packSnorm4x8(bv3 * inv_amax));
+         }
+ 
+-        [[unroll]] for (uint r = 0u; r < 2u; ++r) {
+-            const uint row = row0 + r;
++        [[unroll]] for (uint r = 0u; r < MAX_ROWS; ++r) {
++            const uint row = wg + r * num_wgs;
+             if (row < p.m) {
+                 const uint bidx = row * p.n_blocks + blk;
+                 const float da  = float(data_a[bidx].d);
+-                int32_t aq[8];
+-                [[unroll]] for (uint g = 0u; g < 8u; ++g) {
+-                    aq[g] = pack32(i16vec2(data_a[bidx].qs[2u * g], data_a[bidx].qs[2u * g + 1u]));
+-                }
++                const int32_t aq0 = pack32(i16vec2(data_a[bidx].qs[q_off     ], data_a[bidx].qs[q_off + 1u]));
++                const int32_t aq1 = pack32(i16vec2(data_a[bidx].qs[q_off + 2u], data_a[bidx].qs[q_off + 3u]));
++                const int32_t aq2 = pack32(i16vec2(data_a[bidx].qs[q_off + 4u], data_a[bidx].qs[q_off + 5u]));
++                const int32_t aq3 = pack32(i16vec2(data_a[bidx].qs[q_off + 6u], data_a[bidx].qs[q_off + 7u]));
+                 [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+-                    int32_t qsum = 0;
+-                    [[unroll]] for (uint g = 0u; g < 8u; ++g) {
+-                        qsum += dotPacked4x8EXT(aq[g], bq[c][g]);
+-                    }
++                    const int32_t qsum = dotPacked4x8EXT(aq0, bq[c][0])
++                                       + dotPacked4x8EXT(aq1, bq[c][1])
++                                       + dotPacked4x8EXT(aq2, bq[c][2])
++                                       + dotPacked4x8EXT(aq3, bq[c][3]);
+                     acc[r][c] = fma(da * db[c], float(qsum), acc[r][c]);
+                 }
+             }
+         }
+     }
+ 
+-    [[unroll]] for (uint r = 0u; r < 2u; ++r) {
++    [[unroll]] for (uint r = 0u; r < MAX_ROWS; ++r) {
+         [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+             const float s = subgroupAdd(acc[r][c]);
+             if (lane == 0u) {
+@@ -104,17 +110,19 @@ void main() {
+     }
+     barrier();
+ 
+-    if (tid < 2u) {
+-        const uint row = row0 + tid;
++    if (sg < MAX_ROWS) {
++        const uint row = wg + sg * num_wgs;
+         if (row < p.m) {
+             [[unroll]] for (uint c = 0u; c < NUM_COLS; ++c) {
+-                const float v = sh_part[0][tid][c] + sh_part[1][tid][c] + sh_part[2][tid][c] + sh_part[3][tid][c]
+-                              + sh_part[4][tid][c] + sh_part[5][tid][c] + sh_part[6][tid][c] + sh_part[7][tid][c];
+-                if (row < p.n_lo) {
+-                    const float sv = v * p.scale;
+-                    data_d1[p.d1_off + c * p.nbd1_1 + row] = sv / (1.0f + exp(-sv));
+-                } else {
+-                    data_d0[p.d0_off + c * p.nbd0_1 + row] = v;
++                const float x = (lane < 16u) ? sh_part[lane][sg][c] : 0.0f;
++                const float v = subgroupAdd(x);
++                if (lane == 0u) {
++                    if (row < p.n_lo) {
++                        const float sv = v * p.scale;
++                        data_d1[p.d1_off + c * p.nbd1_1 + row] = sv / (1.0f + exp(-sv));
++                    } else {
++                        data_d0[p.d0_off + c * p.nbd0_1 + row] = v;
++                    }
+                 }
+             }
+         }
+-- 
+2.43.0
+
