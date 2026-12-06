@@ -10,8 +10,10 @@
 **Phase 7 Certified Anchor**: `qwen4-opt7-rc1` (commit `b40d6b331`, patches `0001..0025`)  
 **Phase 8 Certified Anchor**: `qwen4-opt8-rc1` (commit `027f293ac`, patches `0001..0029`)  
 **Phase 9 Certified Anchor**: `qwen4-opt9-rc1` (commit `401a13e02`, patches `0001..0035`)  
-**Phase 10 Release Candidate**: **`qwen4-opt10-rc1`** (commit `d809c2c24`, 39-patch series `0001..0039`)  
-**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,662/1,662` 60-min soak at `163.26 tok/s`, `+0.02%` drift, `0.0 MiB` swap)**
+**Phase 10 Certified Anchor**: `qwen4-opt10-rc1` (commit `d809c2c24`, patches `0001..0039`)  
+**Phase 11 Certified Anchor**: `qwen4-opt11-rc1` (commit `a59a65af0`, patches `0001..0040`)  
+**Phase 12 Release Candidate**: **`qwen4-opt12-rc1`** (commit `ab271cc81`, 44-patch series `0001..0044`)  
+**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,158/1,158` 60-min soak on `dynamic_t2cd` at `124.43 → 124.11 tok/s`, `-0.26%` drift, `5,198.6 MiB` free VRAM, `98.2 MiB` locked GTT, `0.0 MiB` swap)**
 
 ---
 
@@ -672,4 +674,76 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 
 # Switch to certified Phase 11 fast T=1 mode (2x64K, ~183-201 tok/s, zero-regression vs opt10):
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt11_engram_q8
+```
+
+---
+
+## 16. Phase 12 (`qwen4-opt12-rc1`, Patches `0041`–`0044`): KV Split, Fused LoopBridge, Dynamic Depth & Vision Co-Residency
+
+**Release Candidate**: **`qwen4-opt12-rc1`** (commit `ab271cc81`, patches `0041..0044` on top of `qwen4-opt11-rc1` `a59a65af0`)  
+**Promoted Production Profile**: **`qwen4_opt12_dynamic_t2cd`** (`UD-Q4_K_XL` + `engram-Q8_0` + `loop_qwen4_35b_t2.gguf` + `--loop-cd-omega 0.20 --loop-auto-thinking`, `2 × 64K`)  
+**Optional Certified Profiles**: **`qwen4_opt12_vision_t2cd`** (+ `--mmproj mmproj-BF16.gguf`), **`qwen4_opt12_loop_t3_2x64k`** (`12A-1` GTT-clean `T=3` at full `2×64K`), and **`qwen4_opt12_engram_q8`** (`T=1` pure speed).
+
+### Track 1 (`12A`) — Pure Lossless Engine & Memory Foundation
+1. **12A-1 (`0041`) — Whole-Layer `<= 768 MiB` Device KV Buffer Split (`src/llama-kv-cache.cpp`)**:
+   - When expected non-host device KV bytes exceed `1,536 MiB` (e.g., `T=3` `18`-layer QSA KV = `2,448 MiB > 2 GiB` RADV VRAM placement threshold), splits allocation across whole-layer `ggml_context` chunks capped at `min(buft_max_size, 768 MiB)` (`4` buffers: `680 + 680 + 680 + 408 MiB` for `T=3 @ 2×64K`). `T=1` (`1,360 MiB <= 1,536 MiB`) is 100% untouched.
+   - **Result**: Eliminated the Phase 11 `1,019 MiB` `T=3 @ 2×64K` GTT spill down to **`122.5–137.2 MiB` GTT** (`<= 256 MiB` target), unlocking full `2×64K` `T=3` (`dual_32k` `30.49 s`, `quality24` **`22/24`** at `112.61 tok/s`, `4,153 MiB` free VRAM, `0.0 MiB` active swap). On true uninterrupted 20s D3cold eviction on a `59.2 GiB` desktop host, `T=3 @ 2×64K` reaches `7,572 MiB` cold `MemAvailable` vs `8,864 MiB` at `T=3 @ 2×48K`.
+2. **12A-2 (Prefill `KHR_coopmat` `Q8_0_HC_DOWN_SILU` + `HC_POST_GATE` Audit — Ablated & Cleanly Reverted)**:
+   - `GGML_VK_PERF_LOGGER=1` on `pp1024 @ d=0` (`206.34 ms`, `4,874.7 tok/s`) showed `HC_POST_GATE` already runs coalesced `dsv4_hc_post_v4.comp` at **`703 GB/s`** (`8.59 ms` for `80×` dispatches), while `79× MUL_MAT q8_0 (m=260, n=1024, k=8192) + SCALE_SILU` (`13.77 ms`, `6.67%` of `pp1024`) already uses `quantize_q8_1_x4` + INT8 `KHR_coopmat` `mul_mmq_cm1` + `split_k`.
+   - Five custom shader ablations (FP16 WMMA `272×16`, INT8 WMMA on-the-fly B quant `272×16` & `64×64`, pre-quantized `Q8_1_x4` `64×64`, and dual-output `rms_norm_vec4_2048_mul_q8_1` + 256-thread `64×64`) matched stock at best (`173.4 us` vs `174.2 us`; dual-output cut `Q8_0_HC_DOWN_SILU` to `150.9 us` but evicted `33.6 MB` `xn` from the 64 MB L2 cache, regressing `Q8_0_HC_PRE_GATED` `+28.7 us`, net `4,867 tok/s`). Cleanly reverted per the `>= +3%` prefill gate.
+3. **12A-3 (`0042`, `0043`) — Fused Wave32/Wave64-Portable `LoopBridge` Epilogue (`loop_bridge_epilogue.comp`)**:
+   - Single 256-thread `vec4` Vulkan shader (`gl_NumSubgroups`-portable across Wave32/Wave64) with 3 modes: Mode 0 = `HCCrossPassMixer` 9-op epilogue, Mode 1 = `HCWorkspaceEntry` 13-op epilogue, Mode 2 = `LoopCD-Hidden` 9-op epilogue.
+   - Eliminates `52` dispatches/barriers per step at `T=2+CD` (all 6 fused epilogues execute in **`20.64 us` total**: `LOOP_WE_EPILOGUE 3.48 us`, `4× LOOP_MIXER_EPILOGUE 13.64 us`, `LOOP_CD_HIDDEN 3.52 us`).
+   - Direct CPU vs Vulkan1 tensor verification confirmed **`1.4e-6..3.8e-6` max abs error** across all 3 modes (single-precision machine epsilon); improved `T=2+CD` `tg64 (n=1)` from `71.28 → 73.22 tok/s` (**`+2.72%`, `-290 us/step`**), `T=3` `tg64 (n=1)` from `65.50 → 66.70 tok/s` (`-275 us/step`), `quality24` aggregate decode from `137.81 → 140.23 tok/s` (**`+2.42 tok/s`**), `qualify10` peak from `148.78 → 151.23 tok/s`, and `qualify12` peak MT from `151.58 → 155.87 tok/s` (**`+4.29 tok/s`**), with **0% `T=1` regression**.
+
+### Track 2 (`12B`) — Adaptive Recurrent Depth, Depth-Safe Slot Affinity & Exploratory Ablations
+1. **12B-1 (`0044`) — Thinking-Token-Gated `LoopCD-Hidden` (`--loop-cd-mode always|thinking`) — Ablated, Kept Opt-In**:
+   - Tracks `<think>` (`248068`) and `</think>` (`248069`) token spans per slot (`runs/phase12_opt12/12b1_cd_mode_ablation/`).
+   - Ablation (`always` vs `thinking`): tied on `quality24` (`21/24`), but `thinking` regressed `qualify10` mean (`138.70` vs `140.50 tok/s`), MTP acceptance (`70.05%` vs `70.21%`), and `think_scheduling` at the 1536 cap. Kept **`always`** as default while preserving `--loop-cd-mode thinking` as an opt-in knob.
+2. **12B-2 (`0044`) — Per-Request Dynamic `loop_depth ∈ {1, 2, 3}` & `--loop-auto-thinking` + Strict Depth-Tagged Slot Affinity**:
+   - Pre-allocates virtual caches up to `model_loop_depth`, accepts per-request JSON `loop_depth` / `loop_cd_omega`, and adds `--loop-auto-thinking` (`LLAMA_LOOP_AUTO_THINKING`) to route non-thinking chat requests (`enable_thinking=false` / `reasoning_effort=none`) to `T=1` and thinking requests to `T=2+CD` with **zero server restart**.
+   - Keys `llm_graph_params::allow_reuse()` on `(loop_depth, loop_cd_omega)` with `SMALL_GRAPH_CACHE_MAX = 8` (zero decode graph-realloc thrashing), enforces strict `server_prompt::loop_depth` isolation across LCP slot matching, `server_prompt_cache`, `can_batch_with()`, and `launch_slot_with_task()`, recycles short `<1024`-token `T=1` slots ahead of LRU to protect long `T=2` sessions from bursts of aux/JSON calls, and fixes a latent virtual-layer OOB read in `src/models/qwen4exp.cpp` (4 `build_rope(..., il)` calls in `build_qsa_sel`/`build_layer_attn` corrected to physical layer `il_w`).
+   - **Result (`runs/phase12_opt12/gate3_rc1/hermes_mixed_depth_rc1.json`)**: Single `qwen4_opt12_dynamic_t2cd` server achieves **`191.66 tok/s`** on `sustained_json` (**`+36.0%`** vs `always_t2cd` `140.96`), **`202.67 tok/s`** on mixed-depth `T=1` JSON, **`9.499 s` / `14.538 s`** `32K/49K` TTFT (`-3.38 s / -5.27 s`), **`21.202 s`** `dual_32k` (`-7.91 s`), **`131.98–155.87 tok/s`** `T=2+CD` thinking, **`16,722 / 16,726` (`99.98%` of Turn 1 prefix)** retained across interleaved `T=1` aux + `T=1` JSON + explicit `loop_depth=1` identical-prefix collision test, and **`0` cross-depth leaks** (`xdepth_cache_n = 0`).
+3. **12B-3 (Exploratory EchoLock Adaptive `T=2 ↔ T=3` Halting — Measured & Cleanly Reverted)**:
+   - Instrumented exact per-token relative innovation `r_t = ||m_1 - m_0|| / (||m_1|| + ε)` across 14 `quality24` tasks (`runs/phase12_opt12/12b3_echolock_probe/probe.json`).
+   - Found `r_t` does **not** separate hard coding failures from easy tasks: `code_1_min_window_subseq` (`prompt_r = 0.0791`, `dec_mean = 0.0902`, `dec_max = 0.1448`) fell below the median and well below easy passing tasks (`agent_2`: `0.1077 / 0.1169 / 0.4790`; `code_2..6`: `0.0985–0.1086`). Moreover, truncating `loop_qwen4_35b_t3.gguf` to `loop_depth=2` degraded coding (failed `code_1`, `code_7`, `code_9`), and mid-sequence pass-3 skipping violates Pass-3 virtual GDN/KV recurrent state (`L57..72`) and MTP `rs_replay` consistency. Cleanly reverted.
+
+### Track 3 (`12C`) — Model Precision (`UD-Q5_K_M`) & Vision (`mmproj-BF16`) Co-Residency
+1. **12C-1 (`UD-Q5_K_M` `25.16 GiB` Backbone A/B Eval — Not Promoted)**:
+   - Evaluated `Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf` (`25.16 GiB`) reusing `engram-Q8_0` + `loop_qwen4_35b_t2.gguf` (`runs/phase12_opt12/12c_eval/12c1_q5km_eval.json`).
+   - Failed Gate 1 `0.0 MiB` swap on uninterrupted 20s D3cold (`+254.2 MiB` swap at `T=1 2×64K`, `+992.3 MiB` at `T=2+CD 2×64K`, `+800.7 MiB` at `T=2+CD 2×48K`, all `< 8 GiB` cold RAM) and scored **`20/24`** (`code 6/10`, `136.08 tok/s`) at `T=2+CD` vs `UD-Q4_K_XL`'s `21–22/24` (`140.23 tok/s`, `4.90 GiB` free VRAM). *(Notable finding: unlooped `UD-Q5_K_M T=1` jumped to `21/24` (`code 7/10`) at `177.4 tok/s`, `+3/24` over `UD-Q4_K_XL T=1`, but D3cold swap blocks production promotion on a `59.2 GiB` host.)*
+2. **12C-2 (`mmproj-BF16.gguf` `0.84 GiB` Vision Co-Residency — Certified Opt-In Profile `qwen4_opt12_vision_t2cd`)**:
+   - Co-resident with `UD-Q4_K_XL` + `engram-Q8_0` + `T=2+CD` (`--loop-auto-thinking`, `2×64K`, `runs/phase12_opt12/12c_eval/12c2_vision_smoke.json`, `12c2_mmproj_qualify10.json`, `12c2_mmproj_hermes.json`).
+   - Passed **3/3 vision smokes** (`diagram` `0.46 s`, `code_bug` `1.71 s` @ `143.0 tok/s`, `chart_ocr` `0.70 s` @ `195.3 tok/s`), survived full 20s D3cold suspension and woke cleanly in **`1.76 s`** (`3,849.5 MiB` free VRAM, `98.9 MiB` GTT, `6,435.8 MiB` cold RAM / `+38 MiB` swap), and showed **0.00% text-only regression** (`qualify10` `10/10` at `137.41` agg / `140.08` mean / `150.66` peak `tok/s`, `4,156.8 MiB` free VRAM, `95.4 MiB` GTT, `0.0 MiB` swap; mixed-depth Hermes cache `5/5` scenarios PASS, `T=1` JSON `202.46 tok/s`).
+
+### Track 4 (`12D`) — Four-Gate Certification Evidence (`qwen4-opt12-rc1`, `ab271cc81`)
+- **Gate 1 — Uninterrupted 20s Idle D3cold Safety (`runs/phase12_opt12/gate1_d3cold/gate1_report.json`)**:
+  - **`qwen4_opt12_dynamic_t2cd` (`2×64K`)**: **PASS** (`runtime_status: suspended`, **`5,084.4 MiB` free VRAM**, **`95.4 → 105.0 MiB` GTT**, **`8,322.3 MiB` (`>= 8 GiB`) cold RAM**, `1.62 s` wakeup, `idle_recovered: true`).
+  - **`qwen4_opt12_engram_q8` (`T=1 2×64K`)**: **PASS** (`suspended`, `5,845.5 MiB` free VRAM, `68.3 → 79.6 MiB` GTT, **`8,713.0 MiB` cold RAM**, `1.47 s` wakeup, `idle_recovered: true`).
+  - **`T=3 2×48K` / `T=3 2×64K`**: `2×48K` `5,373.2 MiB` free VRAM / `122.5→131.1 MiB` GTT / **`8,863.6 MiB` cold RAM**; `2×64K` `4,347.2 MiB` free VRAM / **`122.5→131.1 MiB` GTT** (`<= 256 MiB`, down from `1,019 MiB` Phase 11 spill) / `7,572.3 MiB` cold RAM, `idle_recovered: true`.
+- **Gate 2 — Full Vulkan1 Parity & Loop Math (`runs/phase12_opt12/gate2_parity.json`)**:
+  - **`test-backend-ops -b Vulkan1`**: **`25,721 / 25,721` PASSED (`rc = 0`, 100.000%)**, touched ops (`MUL,SUB,ADD,SCALE,SQR,MEAN,SQRT,RMS_NORM,ROPE`) **`100%` OK**, `verify_loop_math.py` **bit-exact PASS** on both `t2` and `t3`.
+- **Gate 3 — Zero-Regression ABBA + Full Server Suites (`runs/phase12_opt12/gate3_rc1/`)**:
+  - **Matched `ub=1024` ABBA `T=1` (`opt11-rc1` vs `opt12-rc1`)** (`gate3_abba_t1_matched_ub1024.json`): Zero regression (`p2048 @ d=0` `4,946.0 → 4,949.5` `+0.07%`, `p8192 @ d=0` `4,696.9 → 4,703.4` `+0.14%`, `tg128 @ d=0` `114.27 → 114.35` `+0.07%`, `tg128 @ d=8K` `108.58 → 108.57` `-0.01%`).
+  - **`22/22` Holdout + `3/3` Smokes (`dynamic_t2cd`)** (`qualify10_dynamic_t2cd.json`, `qualify12_dynamic_t2cd.json`): **`10/10` + `12/12` = `22/22` PASS**, **`3/3` Smokes PASS** (`prob_thinking 140.89`, `prob_nonthinking 152.04`, `json_grammar 177.04 tok/s`), `qualify10` mean `140.46` / peak **`151.23 tok/s`**, `qualify12` peak MT **`155.87 tok/s`** (`+4.29 tok/s` vs Phase 11), `5,265.9 MiB` free VRAM, `96.3 MiB` GTT, `idle_recovered: true`.
+  - **Phase 6 Server Suite (`dynamic_t2cd`)** (`phase6_dynamic_t2cd.json`): `ctx_32k` **PASS** (`3,435.6` pp / **`9.499 s` TTFT** / **`135.38` tg**), `ctx_49k` **PASS** (`3,365.9` pp / **`14.538 s` TTFT** / **`140.36` tg**), `dual_32k` **`2/2` PASS** (**`21.202 s`**, `[137.71, 75.78]`), Official Thinking `131.98 tok/s` (`T=2+CD`), Sustained JSON **`8/8` PASS (`191.66 tok/s`, `12.944 ms/step`, `+36.0%` vs always-`T=2+CD`)**.
+  - **Mixed-Depth Hermes Cache (`dynamic_t2cd`)** (`hermes_mixed_depth_rc1.json`): **5/5 scenarios PASS** (`A`: `59.91 ms` / `99.47%`; `B`: `98.0 ms` / `99.25%`; `C`: `93.75%` / `258.3 ms`; `D`: `retained=True`, `99.84%`, `59.16 ms`; `E`: `retained_11k=True`, `zero_xdepth_leak=True`, `T=1` JSON **`202.67 tok/s`**, `T=2` `136.36 tok/s`).
+  - **`quality24` (`quality24_rc1.json`)**: `dynamic_t2cd` (`2×64K`) `21/24` (`code 7/10`, `math 8/8`, `agent 6/6`, **`140.23 tok/s`**, `70.21%` MTP, `4,897 MiB` free VRAM, `110.1 MiB` GTT, `0.0 MiB` swap); `t3_base` (**`2×64K`**) **`22/24` (`code 8/10`)**, **`112.61 tok/s`**, `69.99%` MTP, `4,153 MiB` free VRAM, **`137.2 MiB` GTT**, `0.0 MiB` swap.
+- **Gate 4 — 60-Minute Guarded Soak on `qwen4_opt12_dynamic_t2cd` (`2×64K`)** (`runs/phase12_opt12/soak_opt12_rc1_dynamic_t2cd_60m/gate4_opt12_rc1_dynamic_t2cd_soak_60m.summary.json`):
+  - **`1,158 / 1,158` tasks passed (`100.0%`, `289` cycles, `3,603.11 s`)**, `0` failures, `0` HTTP errors, `0` guard trips.
+  - **Q1 `124.43 tok/s` → Q4 `124.11 tok/s` (`-0.26%` drift, `< 1%` gate)**, **`5,198.6 MiB` min free VRAM** (`-2.33 MiB` drift, `+687 MiB` more free VRAM than Phase 11), **`98.2 MiB` locked GTT**, **`34,877.0 MiB` (`34.1 GiB`) min free RAM**, **`0.0 MiB` swap delta**, **`0.0% → 0.0%` engram page-cache**, peak hotspot `89.0°C`, `281.74 Wh`, `idle_recovered: true`.
+
+### Phase 12 Profile Switching (`disiri_model_ctl.py`)
+```bash
+# Switch to certified Phase 12 Dynamic T=1/T=2+CD champion (2x64K, 192-203 tok/s fast T=1 + 140-156 tok/s looped thinking):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt12_dynamic_t2cd
+
+# Switch to certified Phase 12 Vision + Dynamic T=1/T=2+CD (adds mmproj-BF16, 0% text regression):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt12_vision_t2cd
+
+# Switch to certified Phase 12 Looped T=3 at full 2x64K (12A-1 KV split, 122-137 MiB GTT, 22/24 quality24):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt12_loop_t3_2x64k
+
+# Switch to certified Phase 12 pure T=1 mode (2x64K, zero regression vs opt10/opt11):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt12_engram_q8
 ```

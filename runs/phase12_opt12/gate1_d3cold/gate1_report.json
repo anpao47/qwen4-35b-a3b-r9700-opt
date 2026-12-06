@@ -1,0 +1,58 @@
+{
+  "opt12_rc1_t1_2x64k": {
+    "ctx_size": 131072,
+    "ok": true,
+    "active_free_vram_mib": 5834.1,
+    "active_added_gtt_mib": 68.3,
+    "runtime_status_20s": "suspended",
+    "d3cold_min_ram_avail_mib": 8713.0,
+    "d3cold_max_swap_delta_mib": 3.4,
+    "wakeup_s": 1.47,
+    "wakeup_tok_s": 89.25,
+    "wake_free_vram_mib": 5845.5,
+    "wake_added_gtt_mib": 79.6,
+    "idle_recovered": true
+  },
+  "opt12_rc1_dynamic_t2cd_2x64k": {
+    "ctx_size": 131072,
+    "ok": true,
+    "active_free_vram_mib": 5074.7,
+    "active_added_gtt_mib": 95.4,
+    "runtime_status_20s": "suspended",
+    "d3cold_min_ram_avail_mib": 8322.3,
+    "d3cold_max_swap_delta_mib": 110.4,
+    "wakeup_s": 1.62,
+    "wakeup_tok_s": 121.74,
+    "wake_free_vram_mib": 5084.4,
+    "wake_added_gtt_mib": 105.0,
+    "idle_recovered": true
+  },
+  "opt12_rc1_t3_2x48k": {
+    "ctx_size": 98304,
+    "ok": true,
+    "active_free_vram_mib": 5364.6,
+    "active_added_gtt_mib": 122.5,
+    "runtime_status_20s": "suspended",
+    "d3cold_min_ram_avail_mib": 8863.6,
+    "d3cold_max_swap_delta_mib": 210.4,
+    "wakeup_s": 1.66,
+    "wakeup_tok_s": 98.61,
+    "wake_free_vram_mib": 5373.2,
+    "wake_added_gtt_mib": 131.1,
+    "idle_recovered": true
+  },
+  "opt12_rc1_t3_2x64k": {
+    "ctx_size": 131072,
+    "ok": true,
+    "active_free_vram_mib": 4338.6,
+    "active_added_gtt_mib": 122.5,
+    "runtime_status_20s": "suspended",
+    "d3cold_min_ram_avail_mib": 7572.3,
+    "d3cold_max_swap_delta_mib": 56.9,
+    "wakeup_s": 1.7,
+    "wakeup_tok_s": 97.98,
+    "wake_free_vram_mib": 4347.2,
+    "wake_added_gtt_mib": 131.1,
+    "idle_recovered": true
+  }
+}

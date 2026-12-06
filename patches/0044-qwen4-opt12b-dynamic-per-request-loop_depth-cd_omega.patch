@@ -1,0 +1,757 @@
+From ab271cc81da9540c99909c8e2a1dec2291e42aca Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 19:19:15 -0500
+Subject: [PATCH 44/44] qwen4-opt12b: dynamic per-request loop_depth/cd_omega,
+ thinking-gated LoopCD, depth-safe slot affinity, and virtual-layer build_rope
+ il_w fix
+
+---
+ common/arg.cpp                     |  20 +++++
+ common/common.h                    |   8 +-
+ include/llama.h                    |   3 +
+ src/llama-context.cpp              |  15 +++-
+ src/llama-context.h                |   7 +-
+ src/llama-graph.h                  |   8 +-
+ src/llama-model.cpp                |   8 ++
+ src/llama-model.h                  |   4 +
+ src/models/models.h                |   2 +
+ src/models/qwen4exp.cpp            |  23 +++---
+ tools/server/server-common.cpp     |   1 +
+ tools/server/server-context.cpp    | 114 +++++++++++++++++++++++++++--
+ tools/server/server-schema.cpp     |  12 +++
+ tools/server/server-slot-sched.cpp |  49 +++++++++----
+ tools/server/server-slot-sched.h   |  13 +++-
+ tools/server/server-task.h         |   5 ++
+ 16 files changed, 251 insertions(+), 41 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 076d15309..06ae00b82 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -3069,6 +3069,26 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.loop_cd_omega = std::stof(value);
+         }
+     ).set_env("LLAMA_LOOP_CD_OMEGA"));
++    add_opt(common_arg(
++        {"--loop-cd-mode"}, "always|thinking",
++        "when to apply LoopCD-Hidden: always (default) or thinking (only inside <think>...</think>)",
++        [](common_params & params, const std::string & value) {
++            if (value == "always") {
++                params.loop_cd_thinking_only = false;
++            } else if (value == "thinking") {
++                params.loop_cd_thinking_only = true;
++            } else {
++                throw std::invalid_argument("invalid --loop-cd-mode value: " + value + " (expected always or thinking)");
++            }
++        }
++    ).set_env("LLAMA_LOOP_CD_MODE"));
++    add_opt(common_arg(
++        {"--loop-auto-thinking"},
++        "automatically route chat requests with enable_thinking=false (or reasoning_effort=none) to T=1 fast path",
++        [](common_params & params) {
++            params.loop_auto_thinking = true;
++        }
++    ).set_env("LLAMA_LOOP_AUTO_THINKING"));
+     add_opt(common_arg(
+         {"--ple", "--shard"}, "FNAME,...",
+         "extra GGUF shards for the model, comma separated; may be given more than once\n"
+diff --git a/common/common.h b/common/common.h
+index 318a459dc..cc7c4536a 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -611,9 +611,11 @@ struct common_params {
+     bool no_extra_bufts    = false; // disable extra buffer types (used for weight repacking)
+     bool no_host           = false; // bypass host buffer allowing extra buffers to be used
+     bool load_mtp          = false; // load MTP/NextN layers
+-    std::string loop_adapter_path = ""; // optional recurrent-depth loop adapter GGUF
+-    int32_t     loop_depth        = 0;   // 0 = adapter default, 1 = bypass, >=2 = T passes
+-    float       loop_cd_omega     = -1.0f; // <0 = adapter default, >=0 = LoopCD-Hidden omega
++    std::string loop_adapter_path     = "";    // optional recurrent-depth loop adapter GGUF
++    int32_t     loop_depth            = 0;     // 0 = adapter default, 1 = bypass, >=2 = T passes
++    float       loop_cd_omega         = -1.0f; // <0 = adapter default, >=0 = LoopCD-Hidden omega
++    bool        loop_cd_thinking_only = false; // apply LoopCD-Hidden only inside <think>...</think>
++    bool        loop_auto_thinking    = false; // auto-route enable_thinking=false chat requests to T=1
+ 
+     bool single_turn       = false; // single turn chat conversation
+ 
+diff --git a/include/llama.h b/include/llama.h
+index 50baa9d17..d55f8d756 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -607,6 +607,8 @@ extern "C" {
+     LLAMA_API int32_t llama_model_n_embd_out   (const struct llama_model * model);
+     LLAMA_API int32_t llama_model_n_layer      (const struct llama_model * model);
+     LLAMA_API int32_t llama_model_n_layer_nextn(const struct llama_model * model);
++    LLAMA_API int32_t llama_model_loop_depth   (const struct llama_model * model);
++    LLAMA_API float   llama_model_loop_cd_omega(const struct llama_model * model);
+     LLAMA_API int32_t llama_model_n_head       (const struct llama_model * model);
+     LLAMA_API int32_t llama_model_n_head_kv    (const struct llama_model * model);
+     LLAMA_API int32_t llama_model_n_swa        (const struct llama_model * model);
+@@ -1131,6 +1133,7 @@ extern "C" {
+     // Set whether the context outputs embeddings or not
+     // TODO: rename to avoid confusion with llama_get_embeddings()
+     LLAMA_API void llama_set_embeddings(struct llama_context * ctx, bool embeddings);
++    LLAMA_API void llama_set_loop_params(struct llama_context * ctx, int32_t loop_depth, float loop_cd_omega);
+ 
+     // Set whether to use causal attention or not
+     // If set to true, the model will only attend to the past tokens
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 3b5593068..b6befd1d9 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1461,6 +1461,11 @@ void llama_context::set_embeddings(bool value) {
+     cparams.embeddings = value;
+ }
+ 
++void llama_context::set_loop_params(int32_t loop_depth, float loop_cd_omega) {
++    loop_depth_override    = loop_depth;
++    loop_cd_omega_override = loop_cd_omega;
++}
++
+ void llama_context::set_embeddings_nextn(bool value, bool masked) {
+     LLAMA_LOG_DEBUG("%s: value = %d, masked = %d\n", __func__, value, masked);
+ 
+@@ -3294,8 +3299,10 @@ llm_graph_params llama_context::graph_params(
+         /*.h_nextn_src   =*/ supports_state_row() ? cparams.ctx_state_src->get_h_nextn_dev() : nullptr,
+         /*.w_scales    =*/ &model.w_scales,
+         /*.samplers    =*/ sampling.samplers,
+-        /*.n_outputs   =*/ n_outputs,
+-        /*.cb          =*/ graph_get_cb(),
++        /*.n_outputs     =*/ n_outputs,
++        /*.loop_depth    =*/ loop_depth_override,
++        /*.loop_cd_omega =*/ loop_cd_omega_override,
++        /*.cb            =*/ graph_get_cb(),
+         /*.res         =*/ res,
+     };
+ }
+@@ -4882,6 +4889,10 @@ void llama_set_embeddings(llama_context * ctx, bool embeddings) {
+     ctx->set_embeddings(embeddings);
+ }
+ 
++void llama_set_loop_params(llama_context * ctx, int32_t loop_depth, float loop_cd_omega) {
++    ctx->set_loop_params(loop_depth, loop_cd_omega);
++}
++
+ void llama_set_causal_attn(llama_context * ctx, bool causal_attn) {
+     ctx->set_causal_attn(causal_attn);
+ }
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 1f685d3f3..1d0ebe4a4 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -124,6 +124,7 @@ struct llama_context {
+     void set_abort_callback(bool (*abort_callback)(void * data), void * abort_callback_data);
+ 
+     void set_embeddings (bool value);
++    void set_loop_params(int32_t loop_depth, float loop_cd_omega);
+     void set_embeddings_nextn(bool value, bool masked);
+     void set_embeddings_layer_inp(uint32_t lid, bool enable);
+     void set_embeddings_layer_inp_dev(bool value);
+@@ -489,7 +490,7 @@ private:
+ 
+     // Multi-size small-batch graph cache (n_tokens <= 8) to eliminate graph reallocations
+     // when alternating decode/verify/catch-up batch sizes (e.g. D=2 <-> D=3 or hybrid N-gram).
+-    static constexpr size_t SMALL_GRAPH_CACHE_MAX = 4;
++    static constexpr size_t SMALL_GRAPH_CACHE_MAX = 8;
+     struct small_graph_slot {
+         ggml_backend_sched_ptr sched;
+         llm_graph_result_ptr   res;
+@@ -500,6 +501,10 @@ private:
+     uint64_t small_graph_lru_clock = 0;
+     ggml_backend_sched_t sched_active = nullptr;
+ 
++    // per-context dynamic loop adapter overrides (0 / <0 = use model defaults)
++    int32_t loop_depth_override    = 0;
++    float   loop_cd_omega_override = -1.0f;
++
+     // host buffer for the model output (logits and embeddings)
+     ggml_backend_buffer_ptr buf_output;
+ 
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 4406399cc..9d0e8db16 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -917,6 +917,10 @@ struct llm_graph_params {
+ 
+     uint32_t n_outputs;
+ 
++    // per-context dynamic recurrent-depth overrides (0 / <0 = use model adapter defaults)
++    int32_t loop_depth    = 0;
++    float   loop_cd_omega = -1.0f;
++
+     llm_graph_cb cb;
+ 
+     llm_graph_result * res;
+@@ -998,7 +1002,9 @@ struct llm_graph_params {
+             gtype == other.gtype &&
+             cvec  == other.cvec  &&
+             loras == other.loras &&
+-            cross == other.cross;
++            cross == other.cross &&
++            loop_depth    == other.loop_depth &&
++            loop_cd_omega == other.loop_cd_omega;
+     }
+ };
+ 
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 17b2c69d7..35e097bb5 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -3970,6 +3970,14 @@ int32_t llama_model_n_layer_nextn(const llama_model * model) {
+     return model->hparams.n_layer_nextn;
+ }
+ 
++int32_t llama_model_loop_depth(const llama_model * model) {
++    return model ? model->get_loop_depth() : 1;
++}
++
++float llama_model_loop_cd_omega(const llama_model * model) {
++    return model ? model->get_loop_cd_omega() : 0.0f;
++}
++
+ llama_dflash_variant llama_model_dflash_variant(const llama_model * model) {
+     const auto * dflash = dynamic_cast<const llama_model_dflash *>(model);
+     if (dflash == nullptr) {
+diff --git a/src/llama-model.h b/src/llama-model.h
+index eba0a19bf..d84df9835 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1073,6 +1073,10 @@ struct llama_model {
+     // graph size budget: max graph nodes per model tensor
+     virtual uint32_t graph_nodes_per_tensor() const { return 8; }
+ 
++    // optional recurrent-depth loop adapter defaults
++    virtual int32_t get_loop_depth() const { return 1; }
++    virtual float   get_loop_cd_omega() const { return 0.0f; }
++
+     // apply Hadamard transform to the lightning indexer keys
+     virtual bool lid_k_hdmd() const { return false; }
+ 
+diff --git a/src/models/models.h b/src/models/models.h
+index bf99399b5..4bc8bfe6d 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -3147,6 +3147,8 @@ struct llama_model_qwen4exp : public llama_model_base {
+     void load_arch_tensors(llama_model_loader & ml) override;
+     void load_loop_adapter();
+     uint32_t graph_nodes_per_tensor() const override { return 32; }
++    int32_t  get_loop_depth() const override { return loop_adapter.enabled ? (int32_t) loop_adapter.num_passes : 1; }
++    float    get_loop_cd_omega() const override { return loop_adapter.enabled ? loop_adapter.cd_omega : 0.0f; }
+ 
+     struct loop_adapter_data {
+         bool     enabled         = false;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 1b53e07d9..cadb81b30 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -776,7 +776,12 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+     };
+ 
+     const auto & la = static_cast<const llama_model_qwen4exp &>(model).loop_adapter;
+-    if (!la.enabled || la.num_passes <= 1) {
++    uint32_t eff_passes = la.enabled ? la.num_passes : 1u;
++    if (la.enabled && params.loop_depth > 0) {
++        eff_passes = std::min<uint32_t>((uint32_t) params.loop_depth, la.num_passes);
++    }
++    const float eff_cd_omega = (eff_passes <= 1u) ? 0.0f : (params.loop_cd_omega >= 0.0f ? params.loop_cd_omega : la.cd_omega);
++    if (!la.enabled || eff_passes <= 1u) {
+         for (int il = 0; il < n_layer; ++il) {
+             run_layer(il, il, true);
+         }
+@@ -800,8 +805,8 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+         ggml_tensor * loop_m0 = res_hc;
+         ggml_tensor * loop_m_prev = loop_m0;
+ 
+-        // Extra passes: p = 1 .. num_passes - 1
+-        for (uint32_t p = 1; p < la.num_passes; ++p) {
++        // Extra passes: p = 1 .. eff_passes - 1
++        for (uint32_t p = 1; p < eff_passes; ++p) {
+             res_hc = build_loop_workspace_entry(loop_anchor, loop_m_prev, (int) p);
+             for (int il = cs; il < ce; ++il) {
+                 for (size_t m = 0; m < la.mixer_layers.size(); ++m) {
+@@ -817,8 +822,8 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+         }
+ 
+         // Optional LoopCD-Hidden extrapolation before Coda (ref = m0, per-stream RMS match)
+-        if (la.cd_omega != 0.0f) {
+-            res_hc = build_loop_cd_hidden(res_hc, loop_m0, la.cd_omega);
++        if (eff_cd_omega != 0.0f) {
++            res_hc = build_loop_cd_hidden(res_hc, loop_m0, eff_cd_omega);
+         }
+ 
+         // Coda: L_core_end .. n_layer - 1
+@@ -1161,7 +1166,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+     pooled_new = ggml_scale(ctx0, pooled_new, 1.0f/(float) kpool);
+     pooled_new = ggml_reshape_3d(ctx0, pooled_new, idx_dim, 1, n_new);
+     pooled_new = build_norm(pooled_new, model.layers[il_w].index_k_norm, nullptr, LLM_NORM_RMS, il);
+-    pooled_new = build_rope(pooled_new, inp_kpool->new_pool_pos, il);
++    pooled_new = build_rope(pooled_new, inp_kpool->new_pool_pos, il_w);
+     pooled_new = ggml_reshape_2d(ctx0, pooled_new, idx_dim, n_new);
+     cb(pooled_new, "indexer_pool_k_new", il);
+ 
+@@ -1171,7 +1176,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+     ggml_tensor * q = build_lora_mm(model.layers[il_w].index_q_proj, cur);
+     q = ggml_reshape_3d(ctx0, q, idx_dim, n_idx_h, n_tokens);
+     q = build_norm(q, model.layers[il_w].index_q_norm, nullptr, LLM_NORM_RMS, il);
+-    q = build_rope(q, inp_pos, il);
++    q = build_rope(q, inp_pos, il_w);
+     cb(q, "indexer_q", il);
+ 
+     // the reference sums the rectified head scores unweighted, scaled by 1/sqrt(head_dim),
+@@ -1402,7 +1407,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+ 
+     Qcur = build_norm(Qcur, model.layers[il_w].attn_q_norm, nullptr, LLM_NORM_RMS, il);
+     cb(Qcur, "Qcur_normed", il);
+-    Qcur = build_rope(Qcur, inp_pos, il);
++    Qcur = build_rope(Qcur, inp_pos, il_w);
+ 
+     ggml_tensor * Kcur = build_lora_mm(model.layers[il_w].wk, cur);
+     cb(Kcur, "Kcur", il);
+@@ -1410,7 +1415,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+     Kcur = ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens);
+     Kcur = build_norm(Kcur, model.layers[il_w].attn_k_norm, nullptr, LLM_NORM_RMS, il);
+     cb(Kcur, "Kcur_normed", il);
+-    Kcur = build_rope(Kcur, inp_pos, il);
++    Kcur = build_rope(Kcur, inp_pos, il_w);
+ 
+     ggml_tensor * Vcur = build_lora_mm(model.layers[il_w].wv, cur);
+     cb(Vcur, "Vcur", il);
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index 19a6b5e03..057329cf7 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -1681,6 +1681,7 @@ json oaicompat_chat_params_parse(
+     out_session = common_chat_session(opt.tmpls.get(), vocab, inputs, session_params);
+ 
+     llama_params["prompt"] = out_session.prompt().str();
++    llama_params["loop_enable_thinking"] = inputs.enable_thinking ? 1 : 0;
+ 
+     // Reasoning budget: pass parameters through to sampling layer
+     {
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 6df04944a..1e1a55370 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -393,8 +393,8 @@ struct server_slot {
+         return true;
+     }
+ 
+-    bool prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens, const std::vector<common_adapter_lora_info> & lora_new) {
+-        bool res = prompt_cache.load(prompt, tokens, lora_new, ctx_tgt, ctx_dft, id);
++    bool prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens, const std::vector<common_adapter_lora_info> & lora_new, int32_t loop_depth_new = 0) {
++        bool res = prompt_cache.load(prompt, tokens, lora_new, ctx_tgt, ctx_dft, id, loop_depth_new);
+         if (!res) {
+             SLT_WRN(*this, "%s", "failed to load prompt from cache\n");
+         }
+@@ -413,6 +413,26 @@ struct server_slot {
+     std::vector<common_adapter_lora_info> lora;
+     int32_t alora_invocation_start = -1;
+ 
++    // per-slot dynamic recurrent-depth parameters
++    int32_t loop_depth            = 0;
++    float   loop_cd_omega         = -1.0f;
++    bool    loop_in_thinking      = false;
++    bool    loop_cd_thinking_only = false;
++
++    int32_t eff_loop_depth() const {
++        return loop_depth;
++    }
++
++    float eff_loop_cd_omega() const {
++        if (loop_depth <= 1) {
++            return 0.0f;
++        }
++        if (loop_cd_thinking_only && !loop_in_thinking) {
++            return 0.0f;
++        }
++        return loop_cd_omega;
++    }
++
+     // sampling
+     json json_schema;
+ 
+@@ -587,7 +607,9 @@ struct server_slot {
+ 
+         return task->type == other_slot.task->type
+             && inp_embd.size() == other_slot.inp_embd.size()
+-            && are_lora_equal(lora, other_slot.lora);
++            && are_lora_equal(lora, other_slot.lora)
++            && eff_loop_depth() == other_slot.eff_loop_depth()
++            && eff_loop_cd_omega() == other_slot.eff_loop_cd_omega();
+     }
+ 
+     // returns -1 if the generation is limitless
+@@ -1398,6 +1420,10 @@ private:
+     common_speculative_ptr spec;
+ 
+     bool add_bos_token = true;
++    llama_token tok_think_start = LLAMA_TOKEN_NULL;
++    llama_token tok_think_end   = LLAMA_TOKEN_NULL;
++    int32_t model_loop_depth    = 1;
++    float   model_loop_cd_omega = 0.0f;
+ 
+     int32_t n_ctx; // total context for all clients / slots
+ 
+@@ -1636,6 +1662,19 @@ private:
+         n_ctx = llama_n_ctx(ctx_tgt);
+ 
+         add_bos_token = llama_vocab_get_add_bos(vocab);
++        model_loop_depth    = llama_model_loop_depth(model_tgt);
++        model_loop_cd_omega = llama_model_loop_cd_omega(model_tgt);
++        if (model_loop_depth > 1) {
++            const auto t_start = common_tokenize(vocab, "<think>", false, true);
++            const auto t_end   = common_tokenize(vocab, "</think>", false, true);
++            if (t_start.size() == 1) tok_think_start = t_start[0];
++            if (t_end.size()   == 1) tok_think_end   = t_end[0];
++            SRV_INF("loop adapter active: default_depth=%d default_cd_omega=%.3f cd_mode=%s auto_thinking=%d think_toks=(%d,%d)\n",
++                    model_loop_depth, model_loop_cd_omega,
++                    params_base.loop_cd_thinking_only ? "thinking" : "always",
++                    params_base.loop_auto_thinking ? 1 : 0,
++                    tok_think_start, tok_think_end);
++        }
+ 
+         if (has_spec) {
+             // spec_mtp doesn't use load a model internally, so we report 0.0 and 1.0 manually
+@@ -2143,8 +2182,9 @@ private:
+         slot.prompt_save(*prompt_cache);
+ 
+         const auto lora = get_task_lora(task);
++        const int32_t task_loop_depth = get_task_loop_depth(task);
+ 
+-        if (!slot.prompt_load(*prompt_cache, task.tokens, lora)) {
++        if (!slot.prompt_load(*prompt_cache, task.tokens, lora, task_loop_depth)) {
+             slot.prompt_clear();
+ 
+             // with a unified KV cache, the restore can fail because idle slots still hold the cells it needs
+@@ -2154,7 +2194,7 @@ private:
+ 
+                 SLT_INF(slot, "%s", "retrying prompt restore after clearing idle slots\n");
+ 
+-                if (!slot.prompt_load(*prompt_cache, task.tokens, lora)) {
++                if (!slot.prompt_load(*prompt_cache, task.tokens, lora, task_loop_depth)) {
+                     slot.prompt_clear();
+                 }
+             }
+@@ -2215,6 +2255,29 @@ private:
+         return task.params.lora.empty() ? params_base.lora_adapters : construct_lora_list(task.params.lora);
+     }
+ 
++    int32_t get_task_loop_depth(const server_task & task) const {
++        if (model_loop_depth <= 1) {
++            return 1;
++        }
++        if (task.params.loop_depth > 0) {
++            return std::clamp(task.params.loop_depth, 1, model_loop_depth);
++        }
++        if (params_base.loop_auto_thinking && task.params.loop_enable_thinking == 0) {
++            return 1;
++        }
++        return model_loop_depth;
++    }
++
++    float get_task_loop_cd_omega(const server_task & task, int32_t task_loop_depth) const {
++        if (model_loop_depth <= 1 || task_loop_depth <= 1) {
++            return 0.0f;
++        }
++        if (task.params.loop_cd_omega >= 0.0f) {
++            return task.params.loop_cd_omega;
++        }
++        return model_loop_cd_omega;
++    }
++
+     bool launch_slot_with_task(server_slot & slot, server_task && task) {
+         auto task_loras = get_task_lora(task);
+ 
+@@ -2280,6 +2343,35 @@ private:
+ 
+         slot.prompt.lora = slot.lora;
+ 
++        // enforce strict depth-tagged slot isolation so T=1 and T>=2 KV/GDN states never cross-contaminate
++        const int32_t task_loop_depth = get_task_loop_depth(task);
++        if (slot.prompt.loop_depth != 0 && slot.prompt.loop_depth != task_loop_depth) {
++            SLT_INF(slot, "clearing cache for loop_depth change (%d -> %d)\n", slot.prompt.loop_depth, task_loop_depth);
++            slot.prompt_clear();
++        }
++        slot.loop_depth            = task_loop_depth;
++        slot.loop_cd_omega         = get_task_loop_cd_omega(task, task_loop_depth);
++        slot.loop_cd_thinking_only = params_base.loop_cd_thinking_only;
++        slot.loop_in_thinking      = false;
++        if (model_loop_depth > 1 && tok_think_start != LLAMA_TOKEN_NULL && tok_think_end != LLAMA_TOKEN_NULL) {
++            const auto text_toks = task.tokens.get_text_tokens();
++            for (auto it = text_toks.rbegin(); it != text_toks.rend(); ++it) {
++                if (*it == tok_think_start) {
++                    slot.loop_in_thinking = true;
++                    break;
++                }
++                if (*it == tok_think_end) {
++                    slot.loop_in_thinking = false;
++                    break;
++                }
++            }
++        }
++        slot.prompt.loop_depth = slot.loop_depth;
++        if (model_loop_depth > 1) {
++            SLT_INF(slot, "loop params: depth=%d omega=%.3f eff_omega=%.3f in_thinking=%d\n",
++                    slot.loop_depth, slot.loop_cd_omega, slot.eff_loop_cd_omega(), slot.loop_in_thinking ? 1 : 0);
++        }
++
+         if (!task.tokens.validate(ctx_tgt)) {
+             send_error(task, "Prompt contains invalid tokens", ERROR_TYPE_INVALID_REQUEST);
+             return false;
+@@ -2409,6 +2501,13 @@ private:
+         // remember which tokens were sampled - used for repetition penalties during sampling
+         const std::string token_str = result.text_to_send;
+         slot.sampled = result.tok;
++        if (model_loop_depth > 1) {
++            if (tok_think_start != LLAMA_TOKEN_NULL && result.tok == tok_think_start) {
++                slot.loop_in_thinking = true;
++            } else if (tok_think_end != LLAMA_TOKEN_NULL && result.tok == tok_think_end) {
++                slot.loop_in_thinking = false;
++            }
++        }
+ 
+         slot.generated.append(token_str, result.tok);
+         if (slot.task->params.return_tokens) {
+@@ -3307,7 +3406,7 @@ private:
+ 
+                     const int id_task = task.id;
+ 
+-                    const auto plan = slot_sched.select(get_slot_infos(), task, get_task_lora(task), prompt_cache.get());
++                    const auto plan = slot_sched.select(get_slot_infos(), task, get_task_lora(task), prompt_cache.get(), get_task_loop_depth(task));
+ 
+                     server_slot * slot = plan.id_slot == -1 ? nullptr : get_slot_by_id(plan.id_slot);
+ 
+@@ -3903,6 +4002,9 @@ private:
+             }
+ 
+             llama_set_embeddings(ctx_tgt, slot_batched->need_embd());
++            if (model_loop_depth > 1) {
++                llama_set_loop_params(ctx_tgt, slot_batched->eff_loop_depth(), slot_batched->eff_loop_cd_omega());
++            }
+         }
+ 
+         int32_t off_next = 0;
+diff --git a/tools/server/server-schema.cpp b/tools/server/server-schema.cpp
+index e111e983d..48513ff87 100644
+--- a/tools/server/server-schema.cpp
++++ b/tools/server/server-schema.cpp
+@@ -229,6 +229,18 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
+         ->set_desc("Minimum hits at ngram lookup for mgram to be proposed"));
+ #endif
+ 
++    add((new field_num("loop_depth", params.loop_depth))
++        ->set_hard_limits(0, 8)
++        ->set_desc("Per-request recurrent-depth passes (0 = model default, 1 = T=1 fast bypass, >=2 = T passes)"));
++
++    add((new field_num("loop_cd_omega", params.loop_cd_omega))
++        ->set_hard_limits(-1.0f, 2.0f)
++        ->set_desc("Per-request LoopCD-Hidden weight omega (<0 = model default, 0 = off)"));
++
++    add((new field_num("loop_enable_thinking", params.loop_enable_thinking))
++        ->set_hard_limits(-1, 1)
++        ->set_desc("Internal hint from chat template thinking toggle (-1 = unspecified, 0 = off, 1 = on)"));
++
+     add((new field_json("lora"))
+         ->set_desc("A list of LoRA adapters to apply to this request. Each entry must have `id` and `scale` fields. Adapters not listed default to scale 0.0")
+         ->set_handler([&](field_eval_context & ctx, const json & data) {
+diff --git a/tools/server/server-slot-sched.cpp b/tools/server/server-slot-sched.cpp
+index 526a144c3..7673964e9 100644
+--- a/tools/server/server-slot-sched.cpp
++++ b/tools/server/server-slot-sched.cpp
+@@ -154,6 +154,7 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+             /*.tokens      =*/ prompt.tokens.clone(),
+             /*.checkpoints =*/ prompt.checkpoints,
+             /*.lora        =*/ prompt.lora,
++            /*.loop_depth  =*/ prompt.loop_depth,
+         },
+         /*.data   =*/ {
+             /*.main =*/ std::move(state_data_tgt),
+@@ -164,9 +165,10 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+     return &states.back();
+ }
+ 
+-std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int & lcp) const {
+-    // a prompt made with another lora config is cleared before the new one starts, so it counts as empty
+-    const bool is_empty = prompt.tokens.empty() || lora_should_clear_cache(prompt.lora, lora_new);
++std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int & lcp, int32_t loop_depth_new) const {
++    // a prompt made with another lora config or loop depth is cleared before the new one starts, so it counts as empty
++    const bool depth_mismatch = (loop_depth_new > 0 && prompt.loop_depth > 0 && prompt.loop_depth != loop_depth_new);
++    const bool is_empty = prompt.tokens.empty() || lora_should_clear_cache(prompt.lora, lora_new) || depth_mismatch;
+ 
+     lcp = is_empty ? 0 : prompt.tokens.get_common_prefix(tokens_new);
+ 
+@@ -183,6 +185,10 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+             SRV_TRC("   - prompt with length %7zu, skipping, other lora config\n", it->prompt.tokens.size());
+             continue;
+         }
++        if (loop_depth_new > 0 && it->prompt.loop_depth > 0 && it->prompt.loop_depth != loop_depth_new) {
++            SRV_TRC("   - prompt with length %7zu, skipping, other loop_depth (%d != %d)\n", it->prompt.tokens.size(), it->prompt.loop_depth, loop_depth_new);
++            continue;
++        }
+ 
+         const int lcp_cur = it->prompt.tokens.get_common_prefix(tokens_new);
+ 
+@@ -212,16 +218,16 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+     return it_best;
+ }
+ 
+-bool server_prompt_cache::has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new) const {
++bool server_prompt_cache::has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int32_t loop_depth_new) const {
+     int lcp = 0;
+ 
+-    return find_better(prompt, tokens_new, lora_new, lcp) != states.cend();
++    return find_better(prompt, tokens_new, lora_new, lcp, loop_depth_new) != states.cend();
+ }
+ 
+-bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot) {
++bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t loop_depth_new) {
+     int lcp_best = 0;
+ 
+-    const auto it_found = find_better(prompt, tokens_new, lora_new, lcp_best);
++    const auto it_found = find_better(prompt, tokens_new, lora_new, lcp_best, loop_depth_new);
+ 
+     // an empty erase gives a mutable iterator to the same entry, its prompt is moved out below
+     const auto it_best = states.erase(it_found, it_found);
+@@ -311,7 +317,7 @@ void server_prompt_cache::update() {
+ // server_slot_sched
+ //
+ 
+-static std::vector<const server_slot_info *> get_free_slot_infos(const std::vector<server_slot_info> & slots, size_t n_slots_needed, int exclude_id_slot) {
++static std::vector<const server_slot_info *> get_free_slot_infos(const std::vector<server_slot_info> & slots, size_t n_slots_needed, int exclude_id_slot, int32_t task_loop_depth = 0) {
+     std::vector<const server_slot_info *> free_slots;
+     for (const auto & slot : slots) {
+         if (!slot.is_processing && slot.id != exclude_id_slot) {
+@@ -319,9 +325,18 @@ static std::vector<const server_slot_info *> get_free_slot_infos(const std::vect
+         }
+     }
+ 
+-    std::stable_sort(free_slots.begin(), free_slots.end(), [](const server_slot_info * a, const server_slot_info * b) {
+-        if ((a->prompt->n_tokens() == 0) != (b->prompt->n_tokens() == 0)) {
+-            return a->prompt->n_tokens() == 0;
++    std::stable_sort(free_slots.begin(), free_slots.end(), [task_loop_depth](const server_slot_info * a, const server_slot_info * b) {
++        auto tier = [task_loop_depth](const server_slot_info * s) -> int {
++            const int nt = s->prompt->n_tokens();
++            if (nt == 0) return 0; // empty slots always first
++            // For T=1 fast/aux requests, prefer recycling a short T=1 aux/JSON slot (<1024 tok) over evicting a long session
++            if (task_loop_depth == 1 && s->prompt->loop_depth <= 1 && nt < 1024) return 1;
++            return 2;
++        };
++        const int ta = tier(a);
++        const int tb = tier(b);
++        if (ta != tb) {
++            return ta < tb;
+         }
+         return a->t_last_used < b->t_last_used;
+     });
+@@ -340,7 +355,7 @@ std::vector<int> server_slot_sched::get_free_slots(const std::vector<server_slot
+     return res;
+ }
+ 
+-server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> & slots, const server_task & task, const std::vector<common_adapter_lora_info> & lora, const server_prompt_cache * prompt_cache) const {
++server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> & slots, const server_task & task, const std::vector<common_adapter_lora_info> & lora, const server_prompt_cache * prompt_cache, int32_t task_loop_depth) const {
+     const server_slot_info * ret = nullptr;
+ 
+     bool update_cache = false;
+@@ -390,11 +405,15 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+                 continue;
+             }
+ 
+-            // the task would clear this slot, its state cannot be reused with another lora config
++            // the task would clear this slot, its state cannot be reused with another lora config or loop depth
+             if (lora_should_clear_cache(slot.prompt->lora, lora)) {
+                 SLT_TRC(slot, "%s", " - skipping, other lora config\n");
+                 continue;
+             }
++            if (task_loop_depth > 0 && slot.prompt->loop_depth > 0 && slot.prompt->loop_depth != task_loop_depth) {
++                SLT_TRC(slot, " - skipping, other loop_depth (%d != %d)\n", slot.prompt->loop_depth, task_loop_depth);
++                continue;
++            }
+ 
+             // fraction of the Longest Common Prefix length with respect to the input prompt length
+             const size_t lcp_len = tokens.get_common_prefix(task.tokens);
+@@ -429,7 +448,7 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+ 
+     // find an empty slot, or the one that has been least recently used
+     if (ret == nullptr) {
+-        const auto free_slots = get_free_slot_infos(slots, 1, -1);
++        const auto free_slots = get_free_slot_infos(slots, 1, -1, task_loop_depth);
+ 
+         if (!free_slots.empty()) {
+             ret = free_slots[0];
+@@ -451,7 +470,7 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+ 
+     // the checks above only tell if the outgoing state is worth saving
+     // the cache can still hold a better start for this task, so ask it
+-    update_cache = update_cache || prompt_cache->has_better(*ret->prompt, task.tokens, lora);
++    update_cache = update_cache || prompt_cache->has_better(*ret->prompt, task.tokens, lora, task_loop_depth);
+ 
+     return { ret->id, update_cache };
+ }
+diff --git a/tools/server/server-slot-sched.h b/tools/server/server-slot-sched.h
+index f1be0fe2f..3d091c521 100644
+--- a/tools/server/server-slot-sched.h
++++ b/tools/server/server-slot-sched.h
+@@ -28,9 +28,13 @@ struct server_prompt {
+     // TODO: slot files do not store it
+     std::vector<common_adapter_lora_info> lora;
+ 
++    // the recurrent-depth loop_depth that the KV/GDN cache was built with (0 = unset/any)
++    int32_t loop_depth = 0;
++
+     void clear() {
+         tokens.clear();
+         checkpoints.clear();
++        loop_depth = 0;
+     }
+ 
+     int n_tokens() const {
+@@ -42,6 +46,7 @@ struct server_prompt {
+             tokens.clone(),
+             checkpoints,
+             lora,
++            loop_depth,
+         };
+     }
+ 
+@@ -100,12 +105,12 @@ struct server_prompt_cache {
+     // the cached state that is a better starting point than `prompt` for `tokens_new`, states.end() if none
+     // lcp: the common prefix of that state with `tokens_new`
+     // lora_new: the lora config of the new prompt, the states made with another config are skipped
+-    std::list<server_prompt_cache_state>::const_iterator find_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int & lcp) const;
++    std::list<server_prompt_cache_state>::const_iterator find_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int & lcp, int32_t loop_depth_new = 0) const;
+ 
+-    bool has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new) const;
++    bool has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int32_t loop_depth_new = 0) const;
+ 
+     // restore the result of find_better into the slot `id_slot`
+-    bool load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot);
++    bool load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t loop_depth_new = 0);
+ 
+     void update();
+ };
+@@ -138,5 +143,5 @@ struct server_slot_sched {
+ 
+     // lora: the lora config of the task
+     // prompt_cache: nullptr if disabled
+-    server_slot_plan select(const std::vector<server_slot_info> & slots, const server_task & task, const std::vector<common_adapter_lora_info> & lora, const server_prompt_cache * prompt_cache) const;
++    server_slot_plan select(const std::vector<server_slot_info> & slots, const server_task & task, const std::vector<common_adapter_lora_info> & lora, const server_prompt_cache * prompt_cache, int32_t task_loop_depth = 0) const;
+ };
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+index 865b4c94c..0194e4a83 100644
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -96,6 +96,11 @@ struct task_params {
+ 
+     std::map<int, float> lora; // mapping adapter ID -> scale
+ 
++    // per-request recurrent-depth overrides
++    int32_t loop_depth           = 0;     // 0 = server/model default, 1 = T=1 bypass, >=2 = T passes
++    float   loop_cd_omega        = -1.0f; // <0 = server/model default, >=0 = LoopCD-Hidden omega
++    int32_t loop_enable_thinking = -1;    // -1 = unspecified, 0 = false, 1 = true (populated by OAI chat)
++
+     std::vector<std::string> antiprompt;
+     std::vector<std::string> response_fields;
+ 
+-- 
+2.43.0
+

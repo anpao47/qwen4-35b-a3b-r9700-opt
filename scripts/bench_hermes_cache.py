@@ -62,6 +62,7 @@ def post_chat(
     enable_thinking: bool = False,
     temperature: float = 0.0,
     timeout_s: float = 180.0,
+    extra_body: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     url = f"http://127.0.0.1:{port}/v1/chat/completions"
     body: Dict[str, Any] = {
@@ -71,6 +72,8 @@ def post_chat(
         "cache_prompt": True,
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
+    if extra_body:
+        body.update(extra_body)
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode(),
@@ -88,6 +91,7 @@ def post_chat(
     prompt_ms = float(timings.get("prompt_ms") or 0.0)
     pred_n = int(timings.get("predicted_n") or 0)
     pred_ms = float(timings.get("predicted_ms") or 0.0)
+    pred_per_sec = float(timings.get("predicted_per_second") or (pred_n * 1000.0 / pred_ms if pred_ms > 0 else 0.0))
     total_prompt = cache_n + prompt_n
     hit_pct = round(100.0 * cache_n / max(1, total_prompt), 2)
     return {
@@ -100,6 +104,7 @@ def post_chat(
         "ms_per_prompt_tok": round(prompt_ms / max(1, prompt_n), 2),
         "predicted_n": pred_n,
         "predicted_ms": round(pred_ms, 2),
+        "predicted_per_second": round(pred_per_sec, 2),
         "content": msg.get("content") or "",
         "reasoning": msg.get("reasoning_content") or "",
     }
@@ -316,6 +321,61 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             "main_turn2_after_aux": {k: v for k, v in rd2.items() if k not in ("content", "reasoning")},
             "retained_11k_slot": rd2["cache_n"] >= 11000,
         }
+
+        if getattr(args, "test_mixed_depth", False):
+            # --- Scenario E: Mixed-Depth Dynamic T=2+CD / T=1 Slot Affinity & Throughput ---
+            # 1. Start an 11K T=2+CD Hermes thinking session
+            sys_e = make_system_prompt(11300, "Mixed-depth Hermes T=2+CD session.")
+            msgs_e: List[Dict[str, Any]] = [
+                {"role": "system", "content": sys_e},
+                {"role": "user", "content": "Compute 29 * 31 step by step and end with the exact integer."},
+            ]
+            re1 = post_chat(port, api_key, msgs_e, max_tokens=256, enable_thinking=True)
+            msgs_e.append({"role": "assistant", "content": re1["content"].strip() or "899"})
+
+            # 2. Interleaved 41-tok T=1 aux call (auto-routed to T=1 via --loop-auto-thinking)
+            re_aux = post_chat(port, api_key, [
+                {"role": "system", "content": "Generate a 3-word title for this chat."},
+                {"role": "user", "content": "User asked to multiply 29 by 31."},
+            ], max_tokens=16, enable_thinking=False)
+
+            # 3. Back-to-back T=1 sustained JSON call (must stay on T=1 slot and NOT evict the 11K T=2 session!)
+            re_json = post_chat(port, api_key, [
+                {"role": "user", "content": (
+                    "Output ONLY a valid minified JSON object with a single key \"items\" containing an array of "
+                    "16 objects, each with keys \"id\" (1..16), \"name\" (\"node_1\"..\"node_16\"), \"active\" (true), "
+                    "and \"score\" (id * 10). No markdown fences or prose."
+                )},
+            ], max_tokens=512, enable_thinking=False)
+            json_valid = False
+            try:
+                parsed = json.loads(re_json["content"].strip())
+                json_valid = isinstance(parsed, dict) and len(parsed.get("items", [])) == 16
+            except Exception:
+                json_valid = False
+
+            # 4. Cross-depth prefix collision test: exact same 11K system prompt, but explicit loop_depth=1!
+            # Must NOT reuse the T=2 slot's KV/GDN cache (cache_n must be 0)!
+            re_xdepth = post_chat(port, api_key, [
+                {"role": "system", "content": sys_e},
+                {"role": "user", "content": "Confirm fast T=1 bypass in four words."},
+            ], max_tokens=16, enable_thinking=True, extra_body={"loop_depth": 1})
+
+            # 5. Follow-up on the 11K T=2+CD Hermes thinking session — must STILL retain >= 11,000 cached tokens!
+            msgs_e.append({"role": "user", "content": "Now add 101 to 899 and state the result clearly."})
+            re2 = post_chat(port, api_key, msgs_e, max_tokens=256, enable_thinking=True)
+
+            results["scenario_e_mixed_depth"] = {
+                "t2_turn1_cold": {k: v for k, v in re1.items() if k not in ("content", "reasoning")},
+                "t1_aux_41tok": {k: v for k, v in re_aux.items() if k not in ("content", "reasoning")},
+                "t1_json_fast": {k: v for k, v in re_json.items() if k not in ("content", "reasoning")},
+                "t1_json_valid": json_valid,
+                "cross_depth_t1_override": {k: v for k, v in re_xdepth.items() if k not in ("content", "reasoning")},
+                "zero_cross_depth_contamination": re_xdepth["cache_n"] == 0,
+                "t2_turn2_after_mixed_t1": {k: v for k, v in re2.items() if k not in ("content", "reasoning")},
+                "retained_11k_t2_slot": re2["cache_n"] >= max(11000, re1["total_prompt_n"] - 32),
+                "t2_turn2_correct": "1000" in (re2["content"] or ""),
+            }
     finally:
         stop_ev.set()
         disiri_guard.kill_process_group(proc)
@@ -350,6 +410,7 @@ def main() -> int:
     ap.add_argument("--reasoning-budget", type=int, default=896)
     ap.add_argument("--extra-arg", action="append", default=[])
     ap.add_argument("--env", action="append", default=[])
+    ap.add_argument("--test-mixed-depth", action="store_true")
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
 
@@ -362,6 +423,15 @@ def main() -> int:
     print(f"[{args.label}] B (Thinking  5.6K warm): mean={b['warm_prompt_ms_mean']} ms, min_hit={b['warm_cache_hit_pct_min']}% (t2={b['turns'][1]['prompt_ms']}ms/{b['turns'][1]['cache_hit_pct']}%, t3={b['turns'][2]['prompt_ms']}ms/{b['turns'][2]['cache_hit_pct']}%)")
     print(f"[{args.label}] C (Sys-Mut   5.6K tail): cache_n={c['turn2_mutated_tail']['cache_n']}/{c['turn2_mutated_tail']['total_prompt_n']} ({c['turn2_mutated_tail']['cache_hit_pct']}%), prompt_ms={c['turn2_mutated_tail']['prompt_ms']} ms")
     print(f"[{args.label}] D (Aux-Iso  11.3K+41t): retained={d['retained_11k_slot']}, cache_n={d['main_turn2_after_aux']['cache_n']}/{d['main_turn2_after_aux']['total_prompt_n']} ({d['main_turn2_after_aux']['cache_hit_pct']}%), prompt_ms={d['main_turn2_after_aux']['prompt_ms']} ms")
+    if "scenario_e_mixed_depth" in res:
+        e = res["scenario_e_mixed_depth"]
+        print(
+            f"[{args.label}] E (Mixed-Depth T=2/T=1): retained_11k={e['retained_11k_t2_slot']} "
+            f"(hit={e['t2_turn2_after_mixed_t1']['cache_hit_pct']}%, prompt_ms={e['t2_turn2_after_mixed_t1']['prompt_ms']}ms), "
+            f"zero_xdepth_leak={e['zero_cross_depth_contamination']} (xdepth_cache_n={e['cross_depth_t1_override']['cache_n']}), "
+            f"t1_json={e['t1_json_fast']['predicted_per_second']} tok/s (valid={e['t1_json_valid']}), "
+            f"t2_t1={e['t2_turn1_cold']['predicted_per_second']} tok/s, t2_t2={e['t2_turn2_after_mixed_t1']['predicted_per_second']} tok/s (ok={e['t2_turn2_correct']})"
+        )
     return 0
 
 

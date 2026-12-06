@@ -1,0 +1,119 @@
+From 8632f900fcfe96bd0d9fbbe597b6f1268a62d796 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 17:41:04 -0500
+Subject: [PATCH 41/44] qwen4-opt12a1: split >1.5 GiB device KV caches into
+ <=768 MiB whole-layer buffers
+
+---
+ src/llama-kv-cache.cpp | 70 ++++++++++++++++++++++++++++++++++--------
+ 1 file changed, 57 insertions(+), 13 deletions(-)
+
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 8ffe265d3..5f0efc33b 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -107,12 +107,50 @@ llama_kv_cache::llama_kv_cache(
+             return strcmp(ggml_backend_buft_name(lhs), ggml_backend_buft_name(rhs)) < 0;
+         }
+     };
+-    std::map<ggml_backend_buffer_type_t, ggml_context_ptr, ggml_backend_buft_comparator> ctx_map;
++    // Pre-compute total expected KV bytes per buffer type so large multi-pass
++    // caches (> 1.5 GiB, e.g. looped T=2/T=3 at 2x64K) can be split cleanly on
++    // whole-layer boundaries into <= 768 MiB device buffers. This avoids RADV
++    // spilling >= 1 GiB contiguous allocations into GTT and keeps each layer's
++    // K/V pair co-located in the same buffer without affecting smaller caches.
++    constexpr size_t KV_SPLIT_TRIGGER_BYTES = size_t(1536) * 1024 * 1024;
++    constexpr size_t KV_SPLIT_CHUNK_BYTES   = size_t(768)  * 1024 * 1024;
++
++    const bool is_mla_pre = hparams.is_mla();
++    std::map<ggml_backend_buffer_type_t, size_t, ggml_backend_buft_comparator> expected_buft_bytes;
++    for (uint32_t il = 0; il < n_layer; il++) {
++        if (!hparams.has_kv(il) || (filter && !filter(il))) {
++            continue;
++        }
++        if (share && other && share(il) >= 0) {
++            continue;
++        }
++        ggml_backend_buffer_type_t buft = ggml_backend_cpu_buffer_type();
++        if (offload) {
++            buft = ggml_backend_dev_buffer_type(model.dev_layer(il));
++        }
++        const uint32_t n_embd_k_gqa =            hparams.n_embd_k_gqa(il);
++        const uint32_t n_embd_v_gqa = !v_trans ? hparams.n_embd_v_gqa(il) : hparams.n_embd_v_gqa_max();
++        const size_t align = std::max<size_t>(ggml_backend_buft_get_alignment(buft), 1);
++        const size_t k_sz = GGML_PAD(ggml_row_size(type_k, n_embd_k_gqa) * kv_size * n_stream, align);
++        const size_t v_sz = !is_mla_pre ? GGML_PAD(ggml_row_size(type_v, n_embd_v_gqa) * kv_size * n_stream, align) : 0;
++        expected_buft_bytes[buft] += k_sz + v_sz;
++    }
++
++    struct buft_ctx_chunk {
++        ggml_context_ptr ctx;
++        size_t bytes = 0;
++    };
++    std::map<ggml_backend_buffer_type_t, std::vector<buft_ctx_chunk>, ggml_backend_buft_comparator> ctx_map;
++
++    // create a context for each buffer type (splitting > 1.5 GiB device KV caches into <= 768 MiB whole-layer chunks)
++    auto ctx_for_buft = [&](ggml_backend_buffer_type_t buft, size_t layer_bytes) -> ggml_context * {
++        auto & chunks = ctx_map[buft];
++        const bool split_buft = !ggml_backend_buft_is_host(buft) &&
++                                expected_buft_bytes[buft] > KV_SPLIT_TRIGGER_BYTES;
++        const size_t buft_max = ggml_backend_buft_get_max_size(buft);
++        const size_t chunk_cap = split_buft ? std::min(buft_max, KV_SPLIT_CHUNK_BYTES) : SIZE_MAX;
+ 
+-    // create a context for each buffer type
+-    auto ctx_for_buft = [&](ggml_backend_buffer_type_t buft) -> ggml_context * {
+-        auto it = ctx_map.find(buft);
+-        if (it == ctx_map.end()) {
++        if (chunks.empty() || (split_buft && chunks.back().bytes > 0 && chunks.back().bytes + layer_bytes > chunk_cap)) {
+             ggml_init_params params = {
+                 /*.mem_size   =*/ size_t(2u*(1 + n_stream)*n_layer*ggml_tensor_overhead()),
+                 /*.mem_buffer =*/ NULL,
+@@ -124,12 +162,11 @@ llama_kv_cache::llama_kv_cache(
+                 return nullptr;
+             }
+ 
+-            ctx_map.emplace(buft, ctx);
+-
+-            return ctx;
++            chunks.push_back({ ggml_context_ptr(ctx), 0 });
+         }
+ 
+-        return it->second.get();
++        chunks.back().bytes += layer_bytes;
++        return chunks.back().ctx.get();
+     };
+ 
+     GGML_ASSERT(n_stream == 1 || n_stream == n_seq_max);
+@@ -222,7 +259,12 @@ llama_kv_cache::llama_kv_cache(
+ 
+         LLAMA_LOG_DEBUG("%s: layer %3d: dev = %s\n", __func__, il, dev_name);
+ 
+-        ggml_context * ctx = ctx_for_buft(buft);
++        const size_t align = std::max<size_t>(ggml_backend_buft_get_alignment(buft), 1);
++        const size_t layer_bytes =
++            GGML_PAD(ggml_row_size(type_k, n_embd_k_gqa) * kv_size * n_stream, align) +
++            (!is_mla ? GGML_PAD(ggml_row_size(type_v, n_embd_v_gqa) * kv_size * n_stream, align) : 0);
++
++        ggml_context * ctx = ctx_for_buft(buft, layer_bytes);
+         if (!ctx) {
+             throw std::runtime_error("failed to create ggml context for kv cache");
+         }
+@@ -274,10 +316,12 @@ llama_kv_cache::llama_kv_cache(
+     }
+ 
+     // allocate the tensors and initialize the buffers to avoid NaNs in the padding
+-    for (auto & [buft, ctx] : ctx_map) {
+-        ggml_backend_buffer_t buf = ctxs_bufs.emplace(std::move(ctx), buft, "kv cache");
++    for (auto & [buft, chunks] : ctx_map) {
++        for (auto & chunk : chunks) {
++            ggml_backend_buffer_t buf = ctxs_bufs.emplace(std::move(chunk.ctx), buft, "kv cache");
+ 
+-        LLAMA_LOG_INFO("%s: %10s KV buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
++            LLAMA_LOG_INFO("%s: %10s KV buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
++        }
+     }
+ 
+     {
+-- 
+2.43.0
+

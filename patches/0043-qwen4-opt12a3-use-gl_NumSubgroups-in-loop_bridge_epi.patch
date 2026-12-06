@@ -1,0 +1,98 @@
+From 7f22b1a4ff13db8f67af017519358c1ac0125817 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 19:19:15 -0500
+Subject: [PATCH 43/44] qwen4-opt12a3: use gl_NumSubgroups in
+ loop_bridge_epilogue.comp for Wave32/Wave64 portability
+
+---
+ .../vulkan-shaders/loop_bridge_epilogue.comp  | 39 +++++++++++--------
+ 1 file changed, 23 insertions(+), 16 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp b/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp
+index 9d91e4c83..8c45d579d 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp
+@@ -3,7 +3,7 @@
+ #extension GL_KHR_shader_subgroup_basic : require
+ #extension GL_KHR_shader_subgroup_arithmetic : require
+ 
+-// Fused Wave32 LoopBridge epilogue for Qwen4 recurrent-depth looping (ne[0] == 2048):
++// Fused LoopBridge epilogue for Qwen4 recurrent-depth looping (ne[0] == 2048):
+ //   MODE 0: HCCrossPassMixer epilogue (delta_rms_match + dkappa/gamma blend) — replaces 9 ops
+ //   MODE 1: HCWorkspaceEntry epilogue (s_hat + delta_rms_match + gs/gm blend) — replaces 13 ops
+ //   MODE 2: LoopCD-Hidden extrapolation (h_cd + per-stream RMS match)         — replaces 9 ops
+@@ -32,7 +32,7 @@ layout(push_constant) uniform parameter {
+     float omega;
+ } p;
+ 
+-shared float sh_part[3][8];
++shared float sh_part[3][64];
+ 
+ void main() {
+     const uint row = gl_WorkGroupID.x;
+@@ -42,6 +42,7 @@ void main() {
+     const uint tid  = gl_LocalInvocationID.x;
+     const uint sg   = gl_SubgroupID;
+     const uint lane = gl_SubgroupInvocationID;
++    const uint nsg  = gl_NumSubgroups;
+     const uint s    = row % p.n_hc;
+     const uint off  = row * 512u;
+ 
+@@ -59,10 +60,12 @@ void main() {
+         }
+         barrier();
+ 
+-        const float sum_x = sh_part[0][0] + sh_part[0][1] + sh_part[0][2] + sh_part[0][3]
+-                          + sh_part[0][4] + sh_part[0][5] + sh_part[0][6] + sh_part[0][7];
+-        const float sum_d = sh_part[1][0] + sh_part[1][1] + sh_part[1][2] + sh_part[1][3]
+-                          + sh_part[1][4] + sh_part[1][5] + sh_part[1][6] + sh_part[1][7];
++        float sum_x = 0.0f;
++        float sum_d = 0.0f;
++        for (uint i = 0u; i < nsg; ++i) {
++            sum_x += sh_part[0][i];
++            sum_d += sh_part[1][i];
++        }
+ 
+         const float rms_sc = sqrt(sum_x * (1.0f / 2048.0f) + p.eps)
+                            * inversesqrt(sum_d * (1.0f / 2048.0f) + p.eps);
+@@ -94,12 +97,14 @@ void main() {
+         }
+         barrier();
+ 
+-        const float sum_a = sh_part[0][0] + sh_part[0][1] + sh_part[0][2] + sh_part[0][3]
+-                          + sh_part[0][4] + sh_part[0][5] + sh_part[0][6] + sh_part[0][7];
+-        const float sum_b = sh_part[1][0] + sh_part[1][1] + sh_part[1][2] + sh_part[1][3]
+-                          + sh_part[1][4] + sh_part[1][5] + sh_part[1][6] + sh_part[1][7];
+-        const float sum_c = sh_part[2][0] + sh_part[2][1] + sh_part[2][2] + sh_part[2][3]
+-                          + sh_part[2][4] + sh_part[2][5] + sh_part[2][6] + sh_part[2][7];
++        float sum_a = 0.0f;
++        float sum_b = 0.0f;
++        float sum_c = 0.0f;
++        for (uint i = 0u; i < nsg; ++i) {
++            sum_a += sh_part[0][i];
++            sum_b += sh_part[1][i];
++            sum_c += sh_part[2][i];
++        }
+ 
+         const float a_rms = sqrt(sum_a * (1.0f / 2048.0f) + p.eps);
+         const float b_sc  = a_rms * inversesqrt(sum_b * (1.0f / 2048.0f) + p.eps);
+@@ -136,10 +141,12 @@ void main() {
+         }
+         barrier();
+ 
+-        const float sum_c = sh_part[0][0] + sh_part[0][1] + sh_part[0][2] + sh_part[0][3]
+-                          + sh_part[0][4] + sh_part[0][5] + sh_part[0][6] + sh_part[0][7];
+-        const float sum_h = sh_part[1][0] + sh_part[1][1] + sh_part[1][2] + sh_part[1][3]
+-                          + sh_part[1][4] + sh_part[1][5] + sh_part[1][6] + sh_part[1][7];
++        float sum_c = 0.0f;
++        float sum_h = 0.0f;
++        for (uint i = 0u; i < nsg; ++i) {
++            sum_c += sh_part[0][i];
++            sum_h += sh_part[1][i];
++        }
+ 
+         const float mult = sqrt(sum_c * (1.0f / 2048.0f) + p.eps)
+                          * inversesqrt(sum_h * (1.0f / 2048.0f) + p.eps);
+-- 
+2.43.0
+

@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–11 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–12 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -50,19 +50,36 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 
 ---
 
+## Phase 12 (`qwen4-opt12-rc1`): Dynamic Recurrent Depth (`T=1`/`T=2+CD`), Fused LoopBridge, `T=3` `2×64K` KV Split & Vision Co-Residency
+
+Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64K` GTT spill (`1,019 → 122.5–137.2 MiB`) via whole-layer `<= 768 MiB` KV buffer splitting (`0041`), fuse all 3 recurrent-depth `LoopBridge` epilogues into a single `gl_NumSubgroups`-portable shader (`20.64 us` total, `-290 us/step`, `1.4e-6..3.8e-6` max abs error vs CPU, `0042`–`0043`), add zero-restart per-request dynamic `loop_depth`/`loop_cd_omega` + `--loop-auto-thinking` with strict depth-tagged slot affinity and `SMALL_GRAPH_CACHE_MAX = 8` (`0044`), and certify optional `mmproj-BF16.gguf` Vision co-residency (`3/3` vision smokes, `0.00%` text regression).
+
+| Metric (`qwen4-opt12-rc1`, `UD-Q4_K_XL` + `engram-Q8_0` + `D=2` `Q5_K` MTP) | **`qwen4_opt12_dynamic_t2cd` (`2×64K`, 4-Gate Certified Champion)** | `qwen4_opt12_vision_t2cd` (+ `mmproj-BF16`, `2×64K`) | `qwen4_opt12_loop_t3_2x64k` (`T=3` `2×64K`, `12A-1`) |
+|---|---:|---:|---:|
+| **`22/22` Holdout + `3/3` Smokes** | **`22/22` + `3/3` PASS** (`q10` `140.46` mean / **`151.23` peak**, `q12` **`155.87` peak MT**) | `10/10` (`140.08` mean / `150.66` peak, **`0.00%`** text delta) + **`3/3` vision** | — |
+| **Sustained JSON (`phase6_suite`) / Mixed-Depth `T=1` JSON** | **`191.66 tok/s`** (`+36.0%` vs always-`T=2+CD`) / **`202.67 tok/s`** | **`202.46 tok/s`** mixed-depth `T=1` JSON | — |
+| **Server `32K` / `49K` TTFT & `dual_32k` (`phase6_suite`)** | **`9.499 s` / `14.538 s` (`135.4` / `140.4 tok/s`), `dual_32k` `21.20 s`** | — | `dual_32k` `30.49 s` (`122.4 MiB` GTT) |
+| **Hermes Mixed-Depth Cache (`A..E`, `16.7K` `T=2` + `T=1` aux/JSON/collision)** | **`5/5` PASS** (`99.98%` Turn-1 prefix retained, **`0` cross-depth leaks**) | **`5/5` PASS** (`99.84%` aux-iso, `0` cross-depth leaks) | — |
+| **24-Problem 8K Eval (`quality24`)** | `21/24` (`140.23 tok/s` `+2.42` vs opt11, `70.21%` MTP) | — | **`22/24` (`code 8/10`)**, `112.61 tok/s`, **`137.2 MiB` GTT** |
+| **Gate 1 Uninterrupted 20s D3cold (Free VRAM / GTT / Cold RAM / Wake)** | **`5,084 MiB` / `95→105 MiB` / `8,322 MiB` (`>=8 GiB`) / `1.62 s`** | `3,850 MiB` / `95→99 MiB` / `6,436 MiB` / `1.76 s` | `4,347 MiB` / **`123→131 MiB`** / `7,572 MiB` / `1.70 s` |
+| **Gate 2 Full `test-backend-ops -b Vulkan1` & `verify_loop_math.py`** | **`25,721 / 25,721` (`100.000%`, `rc=0`) + bit-exact `t2`/`t3`** | Shared binary (`100%`) | Shared binary (`100%`) |
+| **Gate 4 60-Minute Guarded Soak** | **`1,158/1,158` (`124.43→124.11 tok/s`, `-0.26%`, `5,199 MiB` free VRAM, `98.2 MiB` GTT, `0.0 MiB` swap)** | — | — |
+
+---
+
 ## Repository Layout
 
 ```text
 ├── LICENSE                             # MIT License
 ├── README.md
 ├── CAMPAIGN_PLAN.md                    # Multi-phase optimization & 4-gate certification plan
-├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–10 engineering report, profiles, and results
+├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–12 engineering report, profiles, and results
 ├── GOAL_STARTING_PROMPT.md             # Campaign specification and invariants
 ├── model_manifest.json                 # Exact HF commit & SHA-256 checksums for weights
-├── patches/                            # Unified git patch series (0001..0040) on llama.cpp 78ab1ed22
+├── patches/                            # Unified git patch series (0001..0044) on llama.cpp 78ab1ed22
 ├── profiles/                           # Qwen4 DVM2 (64K/128K) and DVM3 (32K/64K/128K) draft vocab maps
 ├── harness/                            # Standalone Linux amdgpu hardware guard + qualification/soak harness
-├── scripts/                            # ABBA llama-bench runner, Phase 6–11 suites, loop sidecar converter, DVM3 builder
+├── scripts/                            # ABBA llama-bench runner, Phase 6–12 suites, loop sidecar converter, DVM3 builder
 ├── builds/qwen4-opt-rc1/SHA256SUMS     # Certified Phase 4 release binary checksums
 ├── builds/qwen4-opt5-rc1/SHA256SUMS    # Certified Phase 5 release binary checksums
 ├── builds/qwen4-opt6-rc1/SHA256SUMS    # Certified Phase 6 release binary checksums
@@ -71,6 +88,7 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 ├── builds/qwen4-opt9-rc1/SHA256SUMS    # Certified Phase 9 release binary checksums
 ├── builds/qwen4-opt10-rc1/SHA256SUMS   # Certified Phase 10 release binary checksums
 ├── builds/qwen4-opt11-rc1/SHA256SUMS   # Certified Phase 11 release binary checksums (+ opt-in recurrent depth)
+├── builds/qwen4-opt12-rc1/SHA256SUMS   # Certified Phase 12 release binary checksums (+ KV split, LoopBridge, dynamic depth)
 ├── handoff/phase5-opt5-handoff/        # Phase 5 (qwen4-opt5) specification & handoff package
 ├── handoff/phase6-opt6-handoff/        # Phase 6 (qwen4-opt6) roadmap & /goal handoff package
 ├── handoff/phase7-opt7-handoff/        # Phase 7 (qwen4-opt7) roadmap & /goal handoff package
@@ -83,24 +101,24 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 
 ---
 
-## Reproducing the Certified Release Build (`qwen4-opt10-rc1`)
+## Reproducing the Certified Release Build (`qwen4-opt12-rc1`)
 
-Apply the unified patch series (`patches/0001..0039`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
+Apply the unified patch series (`patches/0001..0044`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
-git checkout -b qwen4-opt10 78ab1ed22
+git checkout -b qwen4-opt12 78ab1ed22
 git am /path/to/qwen4-35b-a3b-r9700-opt/patches/*.patch
 
-cmake -S . -B build-opt10-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-opt12-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGGML_VULKAN=ON -DGGML_CCACHE=OFF \
   -DVulkan_GLSLC_EXECUTABLE=/path/to/vulkan-sdk/x86_64/bin/glslc \
   -DVulkan_INCLUDE_DIR=/path/to/vulkan-sdk/x86_64/include \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON \
   -DGGML_AVX512=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
   -DLLAMA_BUILD_TESTS=ON
-cmake --build build-opt10-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
+cmake --build build-opt12-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
 ```
 
 ### Patch Series Summary (`patches/`)
@@ -139,6 +157,9 @@ cmake --build build-opt10-rc1 --target llama-server llama-bench llama-cli test-b
 - `0038`: **Phase 10B** — Multi-turn Hermes prefix caching & GDN checkpoint latency (`tools/server/server-context.cpp`): gate trailing `n_last = 4` batch split and `is_done_prompt` checkpoint writes on `n_tokens > last_ckpt + 256` (`LLAMA_SERVER_FAST_CKPT_TAIL_STEP`), add automatic static system+tools prefix anchor checkpoint for `>= 4K` prompts while preserving `checkpoints.front()` under `--ctx-checkpoints 2`, and promote `--slot-prompt-similarity 0.50` (`--cache-ram 0` retained per Gate 1 ablation). Cuts warm Non-Thinking turn TTFT from `87.2 → 47.3 ms` min (`63.5 ms` mean), accelerates late system-prompt mutation **`8.4×`** (`0% → 93.75%` cache hit, `2,095 → 250.5 ms`), and eliminates `41`-tok auxiliary-request eviction (**`78.0×` faster**, `99.84%` hit, `58.2 ms`).
 - `0039`: **Phase 10C-1** — Fused single-WG Vulkan probabilistic sampler (`fused_prob_sampler.comp`, `k <= 64`, registered in `ggml_vk_graph_optimize` to keep per-row MTP sampling chains contiguous) collapsing 23–30 post-`TOP_K` ops (`top_p + [min_p] + [temp] + dist`) per row (`69–90` ops/step across `n=3`) into `3 × 2.96 us = 8.88 us` (`47×` GPU op reduction, `-0.18..0.28 ms/step` on Official Thinking, **100% bit-exact parity** on `min_p=0.0` and `min_p=0.05`).
 - `0040`: **Phase 11 (`qwen4-opt11-rc1`)** — Opt-in recurrent-depth sidecar adapter (`--loop-adapter`, `--loop-depth`, `--loop-cd-omega` / `LLAMA_LOOP_*`) for `Looped-Qwen4-35B-A3B`: allocates isolated virtual per-pass QSA KV, indexer `kpool`, and GDN recurrent/conv caches (`L41..72`) reusing physical `L12..27` weights with zero weight duplication, wires 4-stream `HCWorkspaceEntry`, 4× `HCCrossPassMixer` (`delta_rms_match=true`), and `LoopCD-Hidden` (`~269 us/step` total bridge cost, zero `T=1` overhead when disabled). Doubles hard algorithmic coding accuracy on `UD-Q4_K_XL` (`4/10 → 8/10`, `+4/-0` paired wins) while lifting stock `Q5_K` MTP acceptance (`67.3% → 70.5%`), certified across Gates 1–4 (`1,217/1,217` 60-min soak at `123.1 tok/s`, `+0.10%` drift, `0.0 MiB` swap).
+- `0041`: **Phase 12A-1** — Whole-layer `<= 768 MiB` device KV cache buffer splitting (`src/llama-kv-cache.cpp`) when expected non-host KV size exceeds `1,536 MiB`, eliminating the `1,019 MiB` `T=3 @ 2×64K` RADV GTT spill down to `122.5–137.2 MiB` GTT while leaving `T=1` (`1,360 MiB`) untouched.
+- `0042`–`0043`: **Phase 12A-3** — Fused `gl_NumSubgroups`-portable `LoopBridge` epilogue shader (`loop_bridge_epilogue.comp`, Modes 0/1/2 for `HCCrossPassMixer`, `HCWorkspaceEntry`, and `LoopCD-Hidden`), collapsing 52 dispatches/step at `T=2+CD` into `20.64 us` (`-290 us/step`, `1.4e-6..3.8e-6` max abs error vs CPU, `+2.4 tok/s` live `quality24`, `+4.3 tok/s` `qualify12` peak MT, `0%` `T=1` regression).
+- `0044`: **Phase 12B (`qwen4-opt12-rc1`)** — Zero-restart per-request dynamic `loop_depth`/`loop_cd_omega`, `--loop-auto-thinking`, opt-in `--loop-cd-mode always|thinking`, `SMALL_GRAPH_CACHE_MAX = 8` keyed on `(loop_depth, loop_cd_omega)`, strict depth-tagged `server_prompt::loop_depth` slot/cache affinity with `<1024`-token `T=1` slot recycling, and virtual-layer `build_rope(..., il_w)` OOB fix (`sustained_json` `191.66 tok/s`, `T=1` mixed-depth JSON `202.67 tok/s`, `0` cross-depth leaks, `1,158/1,158` 60-min soak at `124.11 tok/s`, `-0.26%` drift, `0.0 MiB` swap).
 
 ---
 

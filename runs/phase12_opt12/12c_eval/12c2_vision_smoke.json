@@ -1,0 +1,40 @@
+{
+  "vision_smokes": {
+    "diagram": {
+      "wall_s": 0.46,
+      "content": "**Port:** 8080\n**KV Cache Size:** 768 MiB",
+      "tok_s": 137.29,
+      "prompt_ms": 312.6,
+      "pass": true
+    },
+    "code_bug": {
+      "wall_s": 1.71,
+      "content": "The loop uses `range(len(nums) - 1)`, an off\u2011by\u2011one error that skips the last element, so the final item is never added to `total`. It should be `range(len(nums))`.",
+      "tok_s": 143.02,
+      "prompt_ms": 372.7,
+      "pass": true
+    },
+    "chart_ocr": {
+      "wall_s": 0.7,
+      "content": "Based on the bar chart titled \"QWEN4 DECODE SPEED (tok/s)\", the exact numeric values for each category are as follows:\n\n- For **T=1**, the value is **184** tok/s.\n- For **T=2+CD**, the value is **141** tok/s.\n- For **T=3**, the value is **112** tok/s.",
+      "tok_s": 195.29,
+      "prompt_ms": 245.6,
+      "pass": true
+    }
+  },
+  "active_free_vram_mib": 3846.0,
+  "active_added_gtt_mib": 95.4,
+  "d3cold_uninterrupted": {
+    "runtime_status_after_20s": "suspended",
+    "min_ram_avail_mib": 6435.8,
+    "max_swap_delta_mib": 38.0
+  },
+  "post_d3cold_wakeup": {
+    "pass": true,
+    "wall_s": 1.76,
+    "content": "141",
+    "free_vram_mib": 3849.5,
+    "added_gtt_mib": 98.9
+  },
+  "idle_recovered": true
+}

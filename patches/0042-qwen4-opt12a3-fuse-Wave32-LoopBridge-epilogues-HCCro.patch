@@ -1,0 +1,540 @@
+From 2988b287eb4f3bca245e8895bafeababa44e14dc Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 18:11:18 -0500
+Subject: [PATCH 42/44] qwen4-opt12a3: fuse Wave32 LoopBridge epilogues
+ (HCCrossPassMixer, HCWorkspaceEntry, LoopCD-Hidden)
+
+---
+ .../ggml-vulkan/ggml-vulkan-push-constants.h  |  16 ++
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   2 +
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          | 206 +++++++++++++++++-
+ .../vulkan-shaders/loop_bridge_epilogue.comp  | 150 +++++++++++++
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   1 +
+ src/models/qwen4exp.cpp                       |   8 +-
+ 6 files changed, 377 insertions(+), 6 deletions(-)
+ create mode 100644 ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 5e72247aa..935c27c3b 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -1688,3 +1688,19 @@ static vk_op_binary_push_constants ggml_vk_rms_norm_push_constants(
+         eps, out_scale, (int32_t)num_partials,
+     };
+ }
++
++struct vk_op_loop_bridge_epilogue_push_constants {
++    uint32_t mode;
++    uint32_t n_rows;
++    uint32_t n_hc;
++    uint32_t w0_ne1;
++    uint32_t w1_ne1;
++    uint32_t a_off_v4;
++    uint32_t b_off_v4;
++    uint32_t c_off_v4;
++    uint32_t w0_off;
++    uint32_t w1_off;
++    uint32_t d_off_v4;
++    float    eps;
++    float    omega;
++};
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 9c7a80d80..9f9460e41 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1061,6 +1061,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_dot_sigmoid_mul_add_f32;
+     vk_pipeline pipeline_rms_norm_vec4_128_f32[2];
+     vk_pipeline pipeline_rms_norm_vec4_2048_f32[2];
++    vk_pipeline pipeline_loop_bridge_epilogue_f32;
+     vk_pipeline pipeline_rms_norm_vec4_128_mul_sigmoid_f32;
+     vk_pipeline pipeline_rms_norm_vec4_128_scale_pair_f32;
+     vk_pipeline pipeline_gdn_beta_gate_prep_f32;
+@@ -1471,6 +1472,7 @@ struct ggml_backend_vk_context {
+     bool fused_q8_0_hc_pre_gated {};
+     bool fused_prob_sampler {};
+     bool fused_q8_0_hc_down_silu {};
++    bool fused_loop_bridge_epilogue {};
+     bool fused_q8_0_gate_up_silu {};
+     bool fused_router_topk_moe {};
+     bool fused_dot_sigmoid_mul_add {};
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index af0698e34..74f4eeada 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4427,6 +4427,11 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+             rms_norm_vec4_128_scale_pair_f32_len, rms_norm_vec4_128_scale_pair_f32_data,
+             "main", 4, sizeof(vk_op_rms_norm_vec4_128_scale_pair_push_constants),
+             {1, 1, 1}, {}, 1, true, true, 32);
++        ggml_vk_create_pipeline(device, device->pipeline_loop_bridge_epilogue_f32,
++            "loop_bridge_epilogue_f32",
++            loop_bridge_epilogue_f32_len, loop_bridge_epilogue_f32_data,
++            "main", 6, sizeof(vk_op_loop_bridge_epilogue_push_constants),
++            {1, 1, 1}, {}, 1, true, true, 32);
+     }
+     ggml_vk_create_pipeline(device, device->pipeline_gdn_beta_gate_prep_f32,
+         "gdn_beta_gate_prep_f32",
+@@ -13960,6 +13965,180 @@ static void ggml_vk_q8_0_gate_up_silu(ggml_backend_vk_context * ctx, vk_context&
+     ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { ag_buf, au_buf, b_buf, d_buf }, pc, { (info.m + 3u) / 4u, 1u, 1u });
+ }
+ 
++
++struct vk_loop_bridge_epilogue_info {
++    uint32_t mode; // 0 = mixer, 1 = workspace_entry, 2 = loop_cd_hidden
++    const ggml_tensor * a;
++    const ggml_tensor * b;
++    const ggml_tensor * c;
++    const ggml_tensor * w0;
++    const ggml_tensor * w1;
++    const ggml_tensor * dst;
++    float eps;
++    float omega;
++    int   n_extra;
++};
++
++static bool ggml_vk_parse_loop_bridge_epilogue(const ggml_backend_vk_context * ctx, const ggml_cgraph * cgraph, int i, bool check_alloc, vk_loop_bridge_epilogue_info & info) {
++    if (!ctx->device->pipeline_loop_bridge_epilogue_f32) {
++        return false;
++    }
++    const ggml_tensor * n0 = cgraph->nodes[i];
++    auto ok_hc_tensor = [](const ggml_tensor * t) -> bool {
++        return t && t->type == GGML_TYPE_F32 && t->ne[0] == 2048 && t->ne[1] >= 1 && t->ne[3] == 1 && ggml_is_contiguous(t);
++    };
++    auto ok_w_tensor = [](const ggml_tensor * w, int64_t n_hc) -> bool {
++        return w && w->type == GGML_TYPE_F32 && w->ne[0] == 2048 && (w->ne[1] == n_hc || w->ne[1] == 1) && w->ne[2] == 1 && w->ne[3] == 1 && ggml_is_contiguous(w);
++    };
++    auto ok_stream_rms = [&](int idx, const ggml_tensor * ref, float & eps_out) -> bool {
++        if (idx + 3 >= cgraph->n_nodes) return false;
++        const ggml_tensor * sq = cgraph->nodes[idx + 0];
++        const ggml_tensor * ms = cgraph->nodes[idx + 1];
++        const ggml_tensor * sc = cgraph->nodes[idx + 2];
++        const ggml_tensor * sr = cgraph->nodes[idx + 3];
++        if (sq->op != GGML_OP_SQR || sq->src[0] != ref) return false;
++        if (ms->op != GGML_OP_MEAN  || ms->src[0] != sq) return false;
++        if (sc->op != GGML_OP_SCALE || sc->src[0] != ms || ggml_get_op_params_f32(sc, 0) != 1.0f) return false;
++        if (sr->op != GGML_OP_SQRT || sr->src[0] != sc) return false;
++        if (ggml_node_get_use_count(cgraph, idx + 0) != 1 ||
++            ggml_node_get_use_count(cgraph, idx + 1) != 1 ||
++            ggml_node_get_use_count(cgraph, idx + 2) != 1) return false;
++        eps_out = ggml_get_op_params_f32(sc, 1);
++        return true;
++    };
++
++    if (n0->op == GGML_OP_MUL && i + 8 < cgraph->n_nodes) {
++        const ggml_tensor * mx    = cgraph->nodes[i + 0];
++        const ggml_tensor * d_u   = cgraph->nodes[i + 1];
++        const ggml_tensor * x_rms = cgraph->nodes[i + 5];
++        const ggml_tensor * d_m   = cgraph->nodes[i + 6];
++        const ggml_tensor * md    = cgraph->nodes[i + 7];
++        const ggml_tensor * out   = cgraph->nodes[i + 8];
++        const ggml_tensor * x     = mx->src[0];
++        const ggml_tensor * w0    = mx->src[1];
++        if (!ok_hc_tensor(x) || !ok_w_tensor(w0, x->ne[1])) return false;
++        if (d_u->op != GGML_OP_RMS_NORM || !ok_hc_tensor(d_u->src[0]) || !ggml_are_same_shape(x, d_u->src[0])) return false;
++        float eps = 0.0f;
++        if (!ok_stream_rms(i + 2, x, eps)) return false;
++        if (fabsf(ggml_get_op_params_f32(d_u, 0) - eps) > 1e-9f) return false;
++        if (d_m->op != GGML_OP_MUL || d_m->src[0] != d_u || d_m->src[1] != x_rms) return false;
++        if (md->op  != GGML_OP_MUL || md->src[0]  != d_m || !ok_w_tensor(md->src[1], x->ne[1])) return false;
++        if (out->op != GGML_OP_ADD || out->src[0] != mx  || out->src[1] != md || !ok_hc_tensor(out) || !ggml_are_same_shape(x, out)) return false;
++        if (ggml_node_get_use_count(cgraph, i + 0) != 1 || ggml_node_get_use_count(cgraph, i + 1) != 1 ||
++            ggml_node_get_use_count(cgraph, i + 5) != 1 || ggml_node_get_use_count(cgraph, i + 6) != 1 ||
++            ggml_node_get_use_count(cgraph, i + 7) != 1) return false;
++        info = { 0u, x, d_u->src[0], x, w0, md->src[1], out, eps, 0.0f, 8 };
++    } else if (n0->op == GGML_OP_RMS_NORM && i + 12 < cgraph->n_nodes) {
++        const ggml_tensor * ns_u   = cgraph->nodes[i + 0];
++        const ggml_tensor * af_rms = cgraph->nodes[i + 4];
++        const ggml_tensor * s_hat  = cgraph->nodes[i + 5];
++        const ggml_tensor * diff   = cgraph->nodes[i + 6];
++        const ggml_tensor * term_s = cgraph->nodes[i + 7];
++        const ggml_tensor * d_u    = cgraph->nodes[i + 8];
++        const ggml_tensor * d_hat  = cgraph->nodes[i + 9];
++        const ggml_tensor * term_m = cgraph->nodes[i + 10];
++        const ggml_tensor * sum_sm = cgraph->nodes[i + 11];
++        const ggml_tensor * out    = cgraph->nodes[i + 12];
++        const ggml_tensor * ns     = ns_u->src[0];
++        if (!ok_hc_tensor(ns)) return false;
++        if (cgraph->nodes[i + 1]->op != GGML_OP_SQR) return false;
++        const ggml_tensor * anchor = cgraph->nodes[i + 1]->src[0];
++        if (!ok_hc_tensor(anchor) || !ggml_are_same_shape(anchor, ns)) return false;
++        float eps = 0.0f;
++        if (!ok_stream_rms(i + 1, anchor, eps)) return false;
++        if (fabsf(ggml_get_op_params_f32(ns_u, 0) - eps) > 1e-9f) return false;
++        if (s_hat->op  != GGML_OP_MUL || s_hat->src[0]  != ns_u  || s_hat->src[1]  != af_rms) return false;
++        if (diff->op   != GGML_OP_SUB || diff->src[0]   != s_hat || diff->src[1]   != anchor) return false;
++        if (term_s->op != GGML_OP_MUL || term_s->src[0] != diff  || !ok_w_tensor(term_s->src[1], anchor->ne[1])) return false;
++        if (d_u->op    != GGML_OP_RMS_NORM || !ok_hc_tensor(d_u->src[0]) || !ggml_are_same_shape(anchor, d_u->src[0])) return false;
++        if (fabsf(ggml_get_op_params_f32(d_u, 0) - eps) > 1e-9f) return false;
++        if (d_hat->op  != GGML_OP_MUL || d_hat->src[0]  != d_u   || d_hat->src[1]  != af_rms) return false;
++        if (term_m->op != GGML_OP_MUL || term_m->src[0] != d_hat || !ok_w_tensor(term_m->src[1], anchor->ne[1])) return false;
++        if (sum_sm->op != GGML_OP_ADD || sum_sm->src[0] != term_s || sum_sm->src[1] != term_m) return false;
++        if (out->op    != GGML_OP_ADD || out->src[0]    != anchor || out->src[1]    != sum_sm || !ok_hc_tensor(out) || !ggml_are_same_shape(anchor, out)) return false;
++        if (ggml_node_get_use_count(cgraph, i + 0)  != 1 || ggml_node_get_use_count(cgraph, i + 4)  != 2 ||
++            ggml_node_get_use_count(cgraph, i + 5)  != 1 || ggml_node_get_use_count(cgraph, i + 6)  != 1 ||
++            ggml_node_get_use_count(cgraph, i + 7)  != 1 || ggml_node_get_use_count(cgraph, i + 8)  != 1 ||
++            ggml_node_get_use_count(cgraph, i + 9)  != 1 || ggml_node_get_use_count(cgraph, i + 10) != 1 ||
++            ggml_node_get_use_count(cgraph, i + 11) != 1) return false;
++        info = { 1u, anchor, ns, d_u->src[0], term_s->src[1], term_m->src[1], out, eps, 0.0f, 12 };
++    } else if (n0->op == GGML_OP_SUB && i + 8 < cgraph->n_nodes) {
++        const ggml_tensor * diff    = cgraph->nodes[i + 0];
++        const ggml_tensor * sc_d    = cgraph->nodes[i + 1];
++        const ggml_tensor * h_cd    = cgraph->nodes[i + 2];
++        const ggml_tensor * h_u     = cgraph->nodes[i + 3];
++        const ggml_tensor * cur_rms = cgraph->nodes[i + 7];
++        const ggml_tensor * out     = cgraph->nodes[i + 8];
++        const ggml_tensor * m_cur   = diff->src[0];
++        const ggml_tensor * m_ref   = diff->src[1];
++        if (!ok_hc_tensor(m_cur) || !ok_hc_tensor(m_ref) || !ggml_are_same_shape(m_cur, m_ref)) return false;
++        if (sc_d->op != GGML_OP_SCALE || sc_d->src[0] != diff || ggml_get_op_params_f32(sc_d, 1) != 0.0f) return false;
++        if (h_cd->op != GGML_OP_ADD   || h_cd->src[0] != m_cur || h_cd->src[1] != sc_d) return false;
++        if (h_u->op  != GGML_OP_RMS_NORM || h_u->src[0] != h_cd) return false;
++        float eps = 0.0f;
++        if (!ok_stream_rms(i + 4, m_cur, eps)) return false;
++        if (fabsf(ggml_get_op_params_f32(h_u, 0) - eps) > 1e-9f) return false;
++        if (out->op != GGML_OP_MUL || out->src[0] != h_u || out->src[1] != cur_rms || !ok_hc_tensor(out) || !ggml_are_same_shape(m_cur, out)) return false;
++        if (ggml_node_get_use_count(cgraph, i + 0) != 1 || ggml_node_get_use_count(cgraph, i + 1) != 1 ||
++            ggml_node_get_use_count(cgraph, i + 2) != 1 || ggml_node_get_use_count(cgraph, i + 3) != 1 ||
++            ggml_node_get_use_count(cgraph, i + 7) != 1) return false;
++        info = { 2u, m_cur, m_ref, m_cur, m_cur, m_cur, out, eps, ggml_get_op_params_f32(sc_d, 0), 8 };
++    } else {
++        return false;
++    }
++
++    if (check_alloc) {
++        if (!info.a->buffer || !info.b->buffer || !info.c->buffer || !info.w0->buffer || !info.w1->buffer || !info.dst->buffer) {
++            return false;
++        }
++        if ((get_misalign_bytes(ctx, info.a) % 16) != 0 || (get_misalign_bytes(ctx, info.b) % 16) != 0 ||
++            (get_misalign_bytes(ctx, info.c) % 16) != 0 || (get_misalign_bytes(ctx, info.dst) % 16) != 0 ||
++            (get_misalign_bytes(ctx, info.w0) % 16) != 0 || (get_misalign_bytes(ctx, info.w1) % 16) != 0) {
++            return false;
++        }
++        if (ggml_vk_tensors_overlap(info.dst, info.a, false) || ggml_vk_tensors_overlap(info.dst, info.b, false) ||
++            (info.mode == 1u && ggml_vk_tensors_overlap(info.dst, info.c, false))) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static void ggml_vk_loop_bridge_epilogue(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
++    vk_loop_bridge_epilogue_info info {};
++    const bool ok = ggml_vk_parse_loop_bridge_epilogue(ctx, cgraph, node_idx, false, info);
++    GGML_ASSERT(ok);
++
++    vk_pipeline pipeline = ctx->device->pipeline_loop_bridge_epilogue_f32;
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    const vk_subbuffer a_buf  = ggml_vk_tensor_subbuffer(ctx, info.a, true);
++    const vk_subbuffer b_buf  = ggml_vk_tensor_subbuffer(ctx, info.b, true);
++    const vk_subbuffer c_buf  = ggml_vk_tensor_subbuffer(ctx, info.c, true);
++    const vk_subbuffer w0_buf = ggml_vk_tensor_subbuffer(ctx, info.w0, true);
++    const vk_subbuffer w1_buf = ggml_vk_tensor_subbuffer(ctx, info.w1, true);
++    const vk_subbuffer d_buf  = ggml_vk_tensor_subbuffer(ctx, info.dst, true);
++
++    const uint32_t n_rows = (uint32_t) ggml_nrows(info.a);
++    const vk_op_loop_bridge_epilogue_push_constants pc = {
++        info.mode,
++        n_rows,
++        (uint32_t) info.a->ne[1],
++        (uint32_t) info.w0->ne[1],
++        (uint32_t) info.w1->ne[1],
++        (uint32_t) (get_misalign_bytes(ctx, info.a) / 16u),
++        (uint32_t) (get_misalign_bytes(ctx, info.b) / 16u),
++        (uint32_t) (get_misalign_bytes(ctx, info.c) / 16u),
++        (uint32_t) (get_misalign_bytes(ctx, info.w0) / 16u),
++        (uint32_t) (get_misalign_bytes(ctx, info.w1) / 16u),
++        (uint32_t) (get_misalign_bytes(ctx, info.dst) / 16u),
++        info.eps,
++        info.omega,
++    };
++
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { a_buf, b_buf, c_buf, w0_buf, w1_buf, d_buf }, pc, { n_rows, 1u, 1u });
++}
++
+ struct vk_q8_0_hc_down_silu_info {
+     const ggml_tensor * a;
+     const ggml_tensor * b;
+@@ -17722,11 +17901,17 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+         ggml_vk_out_prod(ctx, compute_ctx, src0, src1, node);
+         break;
+     case GGML_OP_SUB:
+-        ggml_vk_sub(ctx, compute_ctx, src0, src1, node);
++        if (ctx->fused_loop_bridge_epilogue) {
++            ggml_vk_loop_bridge_epilogue(ctx, compute_ctx, cgraph, node_idx);
++        } else {
++            ggml_vk_sub(ctx, compute_ctx, src0, src1, node);
++        }
+ 
+         break;
+     case GGML_OP_MUL:
+-        if (ctx->fused_moe_weighted_sum) {
++        if (ctx->fused_loop_bridge_epilogue) {
++            ggml_vk_loop_bridge_epilogue(ctx, compute_ctx, cgraph, node_idx);
++        } else if (ctx->fused_moe_weighted_sum) {
+             ggml_vk_moe_weighted_sum(ctx, compute_ctx, cgraph, node_idx);
+         } else if (ctx->fused_inkling2_mode == ggml_backend_vk_context::INKLING2_L2_CLIP) {
+             ggml_vk_inkling2_l2_clip(ctx, compute_ctx, cgraph, node_idx);
+@@ -17862,7 +18047,9 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+ 
+         break;
+     case GGML_OP_RMS_NORM:
+-        if (ctx->fused_inkling2_mode == ggml_backend_vk_context::INKLING2_DEPTH_MIX) {
++        if (ctx->fused_loop_bridge_epilogue) {
++            ggml_vk_loop_bridge_epilogue(ctx, compute_ctx, cgraph, node_idx);
++        } else if (ctx->fused_inkling2_mode == ggml_backend_vk_context::INKLING2_DEPTH_MIX) {
+             ggml_vk_inkling2_depth_mix(ctx, compute_ctx, cgraph, node_idx);
+         } else if (ctx->fused_rms_norm_mul_sigmoid) {
+             ggml_vk_rms_norm_mul_sigmoid(ctx, compute_ctx, cgraph, node_idx);
+@@ -20953,6 +21140,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+         ctx->fused_q8_0_hc_pre_gated = false;
+         ctx->fused_prob_sampler = false;
+         ctx->fused_q8_0_hc_down_silu = false;
++        ctx->fused_loop_bridge_epilogue = false;
+         ctx->fused_q8_0_gate_up_silu = false;
+         ctx->fused_router_topk_moe = false;
+         ctx->fused_dot_sigmoid_mul_add = false;
+@@ -21064,6 +21252,13 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_get_rows_lightning_indexer = true;
+                 fusion_string = "GET_ROWS_LIGHTNING_INDEXER";
+                 std::fill_n(op_srcs_fused_elementwise, grli_info.n_extra + 1, false);
++            } else if (vk_loop_bridge_epilogue_info lbe_info {}; ggml_vk_parse_loop_bridge_epilogue(ctx, cgraph, i, true, lbe_info)) {
++                ctx->num_additional_fused_ops = lbe_info.n_extra;
++                ctx->fused_loop_bridge_epilogue = true;
++                fusion_string = lbe_info.mode == 0u ? "LOOP_MIXER_EPILOGUE"
++                              : lbe_info.mode == 1u ? "LOOP_WE_EPILOGUE"
++                                                    : "LOOP_CD_HIDDEN";
++                std::fill_n(op_srcs_fused_elementwise, lbe_info.n_extra + 1, false);
+             } else if (vk_q8_0_hc_down_silu_info qhd_info {}; ggml_vk_parse_q8_0_hc_down_silu(ctx, cgraph, i, true, qhd_info)) {
+                 ctx->num_additional_fused_ops = qhd_info.n_extra;
+                 ctx->fused_ops_write_mask |= qhd_info.write_mask;
+@@ -21373,6 +21568,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_q8_0_hc_pre_gated = false;
+                 ctx->fused_prob_sampler = false;
+                 ctx->fused_q8_0_hc_down_silu = false;
++        ctx->fused_loop_bridge_epilogue = false;
+                 ctx->fused_q8_0_gate_up_silu = false;
+                 ctx->fused_router_topk_moe = false;
+                 ctx->fused_dot_sigmoid_mul_add = false;
+@@ -21385,6 +21581,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+                 ctx->fused_get_rows_lightning_indexer = false;
+         ctx->fused_q8_0_hc_pre_gated = false;
+         ctx->fused_q8_0_hc_down_silu = false;
++        ctx->fused_loop_bridge_epilogue = false;
+         ctx->fused_q8_0_gate_up_silu = false;
+         ctx->fused_router_topk_moe = false;
+         ctx->fused_dot_sigmoid_mul_add = false;
+@@ -21574,6 +21771,9 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+         } else if (vk_get_rows_lightning_indexer_info grli_tmp {}; ggml_vk_parse_get_rows_lightning_indexer(ctx, graph, gi, false, grli_tmp)) {
+             n_ik = grli_tmp.n_extra + 1;
+             need_alloc_dep = true;
++        } else if (vk_loop_bridge_epilogue_info lbe_tmp {}; ggml_vk_parse_loop_bridge_epilogue(ctx, graph, gi, false, lbe_tmp)) {
++            n_ik = lbe_tmp.n_extra + 1;
++            need_alloc_dep = true;
+         } else if (vk_q8_0_hc_down_silu_info qhd_tmp {}; ggml_vk_parse_q8_0_hc_down_silu(ctx, graph, gi, false, qhd_tmp)) {
+             n_ik = qhd_tmp.n_extra + 1;
+             need_alloc_dep = true;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp b/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp
+new file mode 100644
+index 000000000..9d91e4c83
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/loop_bridge_epilogue.comp
+@@ -0,0 +1,150 @@
++#version 450
++
++#extension GL_KHR_shader_subgroup_basic : require
++#extension GL_KHR_shader_subgroup_arithmetic : require
++
++// Fused Wave32 LoopBridge epilogue for Qwen4 recurrent-depth looping (ne[0] == 2048):
++//   MODE 0: HCCrossPassMixer epilogue (delta_rms_match + dkappa/gamma blend) — replaces 9 ops
++//   MODE 1: HCWorkspaceEntry epilogue (s_hat + delta_rms_match + gs/gm blend) — replaces 13 ops
++//   MODE 2: LoopCD-Hidden extrapolation (h_cd + per-stream RMS match)         — replaces 9 ops
++layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
++
++layout(binding = 0, std430) readonly  buffer A  { vec4 data_a[];  };
++layout(binding = 1, std430) readonly  buffer B  { vec4 data_b[];  };
++layout(binding = 2, std430) readonly  buffer C  { vec4 data_c[];  };
++layout(binding = 3, std430) readonly  buffer W0 { vec4 data_w0[]; };
++layout(binding = 4, std430) readonly  buffer W1 { vec4 data_w1[]; };
++layout(binding = 5, std430) writeonly buffer D  { vec4 data_d[];  };
++
++layout(push_constant) uniform parameter {
++    uint mode;
++    uint n_rows;
++    uint n_hc;
++    uint w0_ne1;
++    uint w1_ne1;
++    uint a_off_v4;
++    uint b_off_v4;
++    uint c_off_v4;
++    uint w0_off_v4;
++    uint w1_off_v4;
++    uint d_off_v4;
++    float eps;
++    float omega;
++} p;
++
++shared float sh_part[3][8];
++
++void main() {
++    const uint row = gl_WorkGroupID.x;
++    if (row >= p.n_rows) {
++        return;
++    }
++    const uint tid  = gl_LocalInvocationID.x;
++    const uint sg   = gl_SubgroupID;
++    const uint lane = gl_SubgroupInvocationID;
++    const uint s    = row % p.n_hc;
++    const uint off  = row * 512u;
++
++    if (p.mode == 0u) {
++        const vec4 x0 = data_a[p.a_off_v4 + off + tid];
++        const vec4 x1 = data_a[p.a_off_v4 + off + tid + 256u];
++        const vec4 d0 = data_b[p.b_off_v4 + off + tid];
++        const vec4 d1 = data_b[p.b_off_v4 + off + tid + 256u];
++
++        const float sx = subgroupAdd(dot(x0, x0) + dot(x1, x1));
++        const float sd = subgroupAdd(dot(d0, d0) + dot(d1, d1));
++        if (lane == 0u) {
++            sh_part[0][sg] = sx;
++            sh_part[1][sg] = sd;
++        }
++        barrier();
++
++        const float sum_x = sh_part[0][0] + sh_part[0][1] + sh_part[0][2] + sh_part[0][3]
++                          + sh_part[0][4] + sh_part[0][5] + sh_part[0][6] + sh_part[0][7];
++        const float sum_d = sh_part[1][0] + sh_part[1][1] + sh_part[1][2] + sh_part[1][3]
++                          + sh_part[1][4] + sh_part[1][5] + sh_part[1][6] + sh_part[1][7];
++
++        const float rms_sc = sqrt(sum_x * (1.0f / 2048.0f) + p.eps)
++                           * inversesqrt(sum_d * (1.0f / 2048.0f) + p.eps);
++
++        const uint w0_base = p.w0_off_v4 + (s % p.w0_ne1) * 512u;
++        const uint w1_base = p.w1_off_v4 + (s % p.w1_ne1) * 512u;
++        const vec4 wx0 = data_w0[w0_base + tid];
++        const vec4 wx1 = data_w0[w0_base + tid + 256u];
++        const vec4 wd0 = data_w1[w1_base + tid] * rms_sc;
++        const vec4 wd1 = data_w1[w1_base + tid + 256u] * rms_sc;
++
++        data_d[p.d_off_v4 + off + tid]        = fma(d0, wd0, x0 * wx0);
++        data_d[p.d_off_v4 + off + tid + 256u] = fma(d1, wd1, x1 * wx1);
++    } else if (p.mode == 1u) {
++        const vec4 a0 = data_a[p.a_off_v4 + off + tid];
++        const vec4 a1 = data_a[p.a_off_v4 + off + tid + 256u];
++        const vec4 b0 = data_b[p.b_off_v4 + off + tid];
++        const vec4 b1 = data_b[p.b_off_v4 + off + tid + 256u];
++        const vec4 c0 = data_c[p.c_off_v4 + off + tid];
++        const vec4 c1 = data_c[p.c_off_v4 + off + tid + 256u];
++
++        const float sa = subgroupAdd(dot(a0, a0) + dot(a1, a1));
++        const float sb = subgroupAdd(dot(b0, b0) + dot(b1, b1));
++        const float sc = subgroupAdd(dot(c0, c0) + dot(c1, c1));
++        if (lane == 0u) {
++            sh_part[0][sg] = sa;
++            sh_part[1][sg] = sb;
++            sh_part[2][sg] = sc;
++        }
++        barrier();
++
++        const float sum_a = sh_part[0][0] + sh_part[0][1] + sh_part[0][2] + sh_part[0][3]
++                          + sh_part[0][4] + sh_part[0][5] + sh_part[0][6] + sh_part[0][7];
++        const float sum_b = sh_part[1][0] + sh_part[1][1] + sh_part[1][2] + sh_part[1][3]
++                          + sh_part[1][4] + sh_part[1][5] + sh_part[1][6] + sh_part[1][7];
++        const float sum_c = sh_part[2][0] + sh_part[2][1] + sh_part[2][2] + sh_part[2][3]
++                          + sh_part[2][4] + sh_part[2][5] + sh_part[2][6] + sh_part[2][7];
++
++        const float a_rms = sqrt(sum_a * (1.0f / 2048.0f) + p.eps);
++        const float b_sc  = a_rms * inversesqrt(sum_b * (1.0f / 2048.0f) + p.eps);
++        const float c_sc  = a_rms * inversesqrt(sum_c * (1.0f / 2048.0f) + p.eps);
++
++        const uint w0_base = p.w0_off_v4 + (s % p.w0_ne1) * 512u;
++        const uint w1_base = p.w1_off_v4 + (s % p.w1_ne1) * 512u;
++        const vec4 gs0 = data_w0[w0_base + tid];
++        const vec4 gs1 = data_w0[w0_base + tid + 256u];
++        const vec4 gm0 = data_w1[w1_base + tid];
++        const vec4 gm1 = data_w1[w1_base + tid + 256u];
++
++        const vec4 shat0 = b0 * b_sc;
++        const vec4 shat1 = b1 * b_sc;
++        const vec4 dhat0 = c0 * c_sc;
++        const vec4 dhat1 = c1 * c_sc;
++
++        data_d[p.d_off_v4 + off + tid]        = a0 + (shat0 - a0) * gs0 + dhat0 * gm0;
++        data_d[p.d_off_v4 + off + tid + 256u] = a1 + (shat1 - a1) * gs1 + dhat1 * gm1;
++    } else {
++        const vec4 c0 = data_a[p.a_off_v4 + off + tid];
++        const vec4 c1 = data_a[p.a_off_v4 + off + tid + 256u];
++        const vec4 r0 = data_b[p.b_off_v4 + off + tid];
++        const vec4 r1 = data_b[p.b_off_v4 + off + tid + 256u];
++
++        const vec4 h0 = c0 + (c0 - r0) * p.omega;
++        const vec4 h1 = c1 + (c1 - r1) * p.omega;
++
++        const float sc = subgroupAdd(dot(c0, c0) + dot(c1, c1));
++        const float sh = subgroupAdd(dot(h0, h0) + dot(h1, h1));
++        if (lane == 0u) {
++            sh_part[0][sg] = sc;
++            sh_part[1][sg] = sh;
++        }
++        barrier();
++
++        const float sum_c = sh_part[0][0] + sh_part[0][1] + sh_part[0][2] + sh_part[0][3]
++                          + sh_part[0][4] + sh_part[0][5] + sh_part[0][6] + sh_part[0][7];
++        const float sum_h = sh_part[1][0] + sh_part[1][1] + sh_part[1][2] + sh_part[1][3]
++                          + sh_part[1][4] + sh_part[1][5] + sh_part[1][6] + sh_part[1][7];
++
++        const float mult = sqrt(sum_c * (1.0f / 2048.0f) + p.eps)
++                         * inversesqrt(sum_h * (1.0f / 2048.0f) + p.eps);
++
++        data_d[p.d_off_v4 + off + tid]        = h0 * mult;
++        data_d[p.d_off_v4 + off + tid + 256u] = h1 * mult;
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index c70c16f76..beee77722 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1141,6 +1141,7 @@ void process_shaders() {
+     string_to_spv("dot_sigmoid_mul_add_f32",     "dot_sigmoid_mul_add.comp", {});
+     string_to_spv("rms_norm_vec4_128_f32",       "rms_norm_vec4_128.comp", {});
+     string_to_spv("rms_norm_vec4_2048_f32",      "rms_norm_vec4_2048.comp", {});
++    string_to_spv("loop_bridge_epilogue_f32",  "loop_bridge_epilogue.comp", {});
+     string_to_spv("rms_norm_vec4_128_mul_sigmoid_f32", "rms_norm_vec4_128_mul_sigmoid.comp", {});
+     string_to_spv("rms_norm_vec4_128_scale_pair_f32",  "rms_norm_vec4_128_scale_pair.comp", {});
+     string_to_spv("gdn_beta_gate_prep_f32",            "gdn_beta_gate_prep.comp", {});
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 6efc793a5..1b53e07d9 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1611,9 +1611,6 @@ ggml_tensor * llama_model_qwen4exp::graph::build_loop_workspace_entry(
+     ggml_tensor * na = ggml_mul(ctx0, ggml_rms_norm(ctx0, anchor, eps), la.we_norm_a);
+     ggml_tensor * ns = ggml_mul(ctx0, ggml_rms_norm(ctx0, s_prev, eps), la.we_norm_s);
+ 
+-    ggml_tensor * af_rms = build_stream_rms(anchor, eps);
+-    ggml_tensor * s_hat  = build_rms_match_with_rms(ns, af_rms, eps);
+-
+     // cat_flat = [ns.flatten(), na.flatten()] -> [16384, nt]
+     ggml_tensor * ns_flat  = ggml_reshape_2d(ctx0, ns, hc_dim, nt);
+     ggml_tensor * na_flat  = ggml_reshape_2d(ctx0, na, hc_dim, nt);
+@@ -1622,6 +1619,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_loop_workspace_entry(
+     ggml_tensor * h     = ggml_mul_mat(ctx0, la.we_entry_a, cat_flat);
+     ggml_tensor * delta = ggml_mul_mat(ctx0, la.we_entry_b, h);
+     delta = ggml_reshape_3d(ctx0, delta, n_embd, hc, nt);
++    ggml_build_forward_expand(gf, delta);
++
++    ggml_tensor * af_rms = build_stream_rms(anchor, eps);
++    ggml_tensor * s_hat  = build_rms_match_with_rms(ns, af_rms, eps);
+     if (la.delta_rms_match) {
+         delta = build_rms_match_with_rms(delta, af_rms, eps);
+     }
+@@ -1651,6 +1652,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_loop_cross_pass_mixer(
+     ggml_tensor * h      = ggml_mul_mat(ctx0, la.mixer_a[m_idx], u_flat);
+     ggml_tensor * delta  = ggml_mul_mat(ctx0, la.mixer_b[m_idx], h);
+     delta = ggml_reshape_3d(ctx0, delta, n_embd, hc, nt);
++    ggml_build_forward_expand(gf, delta);
+     if (la.delta_rms_match) {
+         ggml_tensor * x_rms = build_stream_rms(x, eps);
+         delta = build_rms_match_with_rms(delta, x_rms, eps);
+-- 
+2.43.0
+

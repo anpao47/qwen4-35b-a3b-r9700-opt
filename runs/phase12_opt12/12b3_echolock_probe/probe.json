@@ -1,0 +1,186 @@
+{
+  "r_stats": [
+    {
+      "id": "code_1_min_window_subseq",
+      "prompt_r": 0.07906,
+      "dec_mean_r": 0.09024,
+      "dec_max_r": 0.14481,
+      "dec_min_r": 0.04761,
+      "n_steps": 32
+    },
+    {
+      "id": "code_2_max_profit_k_tx",
+      "prompt_r": 0.08426,
+      "dec_mean_r": 0.10856,
+      "dec_max_r": 0.18988,
+      "dec_min_r": 0.05416,
+      "n_steps": 30
+    },
+    {
+      "id": "code_3_alien_order_lex_min",
+      "prompt_r": 0.08506,
+      "dec_mean_r": 0.10078,
+      "dec_max_r": 0.20192,
+      "dec_min_r": 0.05155,
+      "n_steps": 31
+    },
+    {
+      "id": "code_4_count_subarrays_k_distinct_bounded",
+      "prompt_r": 0.06884,
+      "dec_mean_r": 0.09259,
+      "dec_max_r": 0.20108,
+      "dec_min_r": 0.04558,
+      "n_steps": 30
+    },
+    {
+      "id": "code_5_min_cost_connect_with_discounts",
+      "prompt_r": 0.08872,
+      "dec_mean_r": 0.09856,
+      "dec_max_r": 0.25254,
+      "dec_min_r": 0.04888,
+      "n_steps": 31
+    },
+    {
+      "id": "code_6_expression_eval_precedence",
+      "prompt_r": 0.07992,
+      "dec_mean_r": 0.09863,
+      "dec_max_r": 0.25732,
+      "dec_min_r": 0.04888,
+      "n_steps": 32
+    },
+    {
+      "id": "code_7_lazy_segtree_add_max",
+      "prompt_r": 0.08789,
+      "dec_mean_r": 0.06859,
+      "dec_max_r": 0.1491,
+      "dec_min_r": 0.03268,
+      "n_steps": 29
+    },
+    {
+      "id": "code_8_bitmask_tsp_precedence",
+      "prompt_r": 0.08526,
+      "dec_mean_r": 0.07737,
+      "dec_max_r": 0.12187,
+      "dec_min_r": 0.04133,
+      "n_steps": 29
+    },
+    {
+      "id": "code_9_optimal_string_alignment_damerau",
+      "prompt_r": 0.09505,
+      "dec_mean_r": 0.08492,
+      "dec_max_r": 0.17234,
+      "dec_min_r": 0.03672,
+      "n_steps": 31
+    },
+    {
+      "id": "code_10_max_flow_min_cut",
+      "prompt_r": 0.07372,
+      "dec_mean_r": 0.07837,
+      "dec_max_r": 0.15361,
+      "dec_min_r": 0.03463,
+      "n_steps": 26
+    },
+    {
+      "id": "math_1_mod_recurrence",
+      "prompt_r": 0.10052,
+      "dec_mean_r": 0.08094,
+      "dec_max_r": 0.14803,
+      "dec_min_r": 0.04729,
+      "n_steps": 26
+    },
+    {
+      "id": "math_2_grid_avoid",
+      "prompt_r": 0.08249,
+      "dec_mean_r": 0.08855,
+      "dec_max_r": 0.12504,
+      "dec_min_r": 0.04598,
+      "n_steps": 25
+    },
+    {
+      "id": "agent_1_topo_dag_schedule",
+      "prompt_r": 0.10493,
+      "dec_mean_r": 0.08921,
+      "dec_max_r": 0.16028,
+      "dec_min_r": 0.04263,
+      "n_steps": 27
+    },
+    {
+      "id": "agent_2_state_machine_inventory",
+      "prompt_r": 0.1077,
+      "dec_mean_r": 0.11689,
+      "dec_max_r": 0.47901,
+      "dec_min_r": 0.05599,
+      "n_steps": 25
+    }
+  ],
+  "hard_results": {
+    "t3_adp_depth2_cd020": [
+      {
+        "id": "code_1_min_window_subseq",
+        "pass": false,
+        "pred_n": 8192,
+        "tok_s": 136.69,
+        "draft_acc": 4718,
+        "draft_n": 6946
+      },
+      {
+        "id": "code_7_lazy_segtree_add_max",
+        "pass": false,
+        "pred_n": 8192,
+        "tok_s": 135.22,
+        "draft_acc": 4696,
+        "draft_n": 6988
+      },
+      {
+        "id": "code_8_bitmask_tsp_precedence",
+        "pass": true,
+        "pred_n": 1938,
+        "tok_s": 137.54,
+        "draft_acc": 1109,
+        "draft_n": 1656
+      },
+      {
+        "id": "code_9_optimal_string_alignment_damerau",
+        "pass": false,
+        "pred_n": 8192,
+        "tok_s": 137.43,
+        "draft_acc": 4760,
+        "draft_n": 6859
+      }
+    ],
+    "t3_adp_depth3_base": [
+      {
+        "id": "code_1_min_window_subseq",
+        "pass": true,
+        "pred_n": 5361,
+        "tok_s": 109.79,
+        "draft_acc": 3068,
+        "draft_n": 4584
+      },
+      {
+        "id": "code_7_lazy_segtree_add_max",
+        "pass": true,
+        "pred_n": 5655,
+        "tok_s": 112.81,
+        "draft_acc": 3308,
+        "draft_n": 4692
+      },
+      {
+        "id": "code_8_bitmask_tsp_precedence",
+        "pass": true,
+        "pred_n": 2383,
+        "tok_s": 112.03,
+        "draft_acc": 1368,
+        "draft_n": 2028
+      },
+      {
+        "id": "code_9_optimal_string_alignment_damerau",
+        "pass": false,
+        "pred_n": 8192,
+        "tok_s": 107.5,
+        "draft_acc": 4714,
+        "draft_n": 6953
+      }
+    ]
+  }
+}
