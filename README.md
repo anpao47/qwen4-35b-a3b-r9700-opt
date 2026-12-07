@@ -171,6 +171,7 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── handoff/phase13-opt13-handoff/      # Phase 13 (qwen4-opt13, Prefill sparse FA/GDN/MoE + HC decode + lazy Vision + paired eval) handoff package
 ├── handoff/phase14-opt14-handoff/      # Phase 14 (qwen4-opt14, Native Q8_0 FA audit + 16K sweep/TTS + selective precision + 12-tok lookup) handoff package
 ├── handoff/phase15-opt15-handoff/      # Phase 15 (qwen4-opt15, Thinking budget/split-temp + max_draft 8..12 + IQ3_S RDNA4 MoE + Bo4 TTS) handoff package
+├── handoff/phase16-opt16-handoff/      # Phase 16 (qwen4-opt16, Hermes TTS/CodeT/Repair + mid-batch n=6..24 kernels + upstream rebase/PRs) handoff package
 └── runs/                               # Structured JSON/JSONL evidence across Phases 1–15
 ```
 
