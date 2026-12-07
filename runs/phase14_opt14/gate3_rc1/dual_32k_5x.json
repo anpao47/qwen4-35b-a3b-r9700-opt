@@ -1,0 +1,41 @@
+{
+  "passed": 5,
+  "total": 5,
+  "runs": [
+    {
+      "iter": 1,
+      "wall_s": 17.429,
+      "slot1_pass": true,
+      "slot2_pass": true,
+      "pass": true
+    },
+    {
+      "iter": 2,
+      "wall_s": 17.254,
+      "slot1_pass": true,
+      "slot2_pass": true,
+      "pass": true
+    },
+    {
+      "iter": 3,
+      "wall_s": 17.303,
+      "slot1_pass": true,
+      "slot2_pass": true,
+      "pass": true
+    },
+    {
+      "iter": 4,
+      "wall_s": 17.386,
+      "slot1_pass": true,
+      "slot2_pass": true,
+      "pass": true
+    },
+    {
+      "iter": 5,
+      "wall_s": 17.514,
+      "slot1_pass": true,
+      "slot2_pass": true,
+      "pass": true
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–13 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–14 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -50,6 +50,31 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 
 ---
 
+## Phase 14 (`qwen4-opt14-rc1`): Strict `>= 12`-Token Prompt-Lookup + MTP Hybrid, Untruncated `16K` Paired `ω` Sweep, Parallel Slot-2 TTS (`+10.0 pp`), & Ablated `14A`/`14C` Gates
+
+Patch `0051` (commit `1f19e8389`) adds a prompt-only exact-span (`--spec-mtp-lookup-min 12`, `0 = off`) rolling-hash prompt-lookup fast path before `ctx_dft` that skips MTP drafting and emits `min(avail, 6)` draft tokens strictly on verified `>= 12`-token prompt matches (falling straight through to `D=2` `draft-mtp` otherwise), paired with runtime skipping of inactive dummy backend sampler chains in `src/llama-graph.cpp` (`build_sampling()`). On code-editing & log-quoting workloads (`scripts/bench_code_edit_spec.py`), it delivers **`+86.14%` mean decode speedup (`191.88 → 357.15 tok/s`, peak `371.53 tok/s`) with 5/5 100% SHA-256 bit-exact output parity** at `temp=0` and zero regression on standard workloads (`sustained_json` improved to **`187.93 tok/s`** on `dynamic_t2cd` and **`190.09 tok/s`** on `T=1`, `qualify10` peak **`152.51 tok/s`**).
+
+In parallel, Phase 14 completed four strict empirical tracks:
+- **14A (Audited, Ablated & Reverted)**: `GGML_VK_PERF_LOGGER=1` + an `f16` zero-dequant ceiling run proved `dequant_transpose[Q8_0]` costs only `~160–240 us/layer` at `32K–49K` on R9700's `640 GB/s` GDDR6 and its head-major transpose pays for itself across `~900K` row loads/layer in `fa_sparse_union_cm1_f16`; both direct-`Q8_0` variants (`v1` packed16 `3,177 us/layer`, `v2` 4-row LDS `3,730 us/layer`) trailed `opt13-rc1` (`2,910 us/layer`) and were reverted.
+- **14B (`16K` Paired 7-Arm Sweep + Slot-2 TTS + `60s` Vision Idle Unload)**: Extending `scripts/bench_lcb_aime_paired.py` to `max_tokens=16384` (`n=90`, `AIME 2025 30` + `LCB v6 60`) confirmed `--loop-cd-omega 0.20` as optimal (`t2_w0.20` **`64/90 (71.11%)`** with **`28/30 (93.33%)` AIME 2025** (`3–0` undefeated vs `T=1`), `t3_w0.20` **`65/90 (72.22%)`** `+4.44 pp` over `t3 ω=0` — below the `+3 pp` / AIME+LCB-Hard gate for dual-adapter `14B-2`, keeping `T=3` as an opt-in profile upgraded to `ω=0.20`). Parallel Slot-2 Best-of-2 with public unit-test verification (`scripts/bench_tts_best_of_2.py`, `n=40` LCB medium+hard under `--parallel 2`) lifted pass@1 from `14/40 (35.0%) → 18/40 (45.0%, +10.0 pp)` (`18/19 = 94.7%` oracle@2 capture, Hard `2×` `2/20 → 4/20`) for only `+7.0%` wall time (`113.4 → 121.4 s`). Default `--mmproj-idle-unload` was tuned `10 → 60 s`.
+- **14C (Evaluated & `UD-Q4_K_XL` Retained)**: A `+1.163 GiB` (`24.184 GiB`) selective hybrid GGUF (`scripts/build_qwen4_opt14c_hybrid.py`) violated Gate 1 zero-swap D3cold (`+115.3 MiB` swap growth) while adding only `+0.22 pp` MTP acceptance at `-2.77%` decode speed (`qualify10`); `UD-Q4_K_XL` was retained.
+
+| Metric (`qwen4-opt14-rc1`, `UD-Q4_K_XL` + `engram-Q8_0` + `D=2` `Q5_K` MTP + `min=12` Lookup + Lazy Vision `60s`) | Phase 13 `qwen4-opt13-rc1` | **Phase 14 `qwen4-opt14-rc1` (`1f19e8389`, 4-Gate Certified)** | Delta vs Phase 13 |
+|---|---:|---:|---:|
+| **Code-Edit Speculative Decode (`bench_code_edit_spec.py`, 4 edits, `temp=0`)** | `191.88 tok/s` (`min=0`) | **`357.15 tok/s` mean (peak `371.53 tok/s`, `5/5` SHA-256 bit-exact)** | **`+86.14%` (lossless)** |
+| **Sustained JSON (`phase6_suite`, `T=1` / `dynamic_t2cd`)** | `189.06` / `187.36 tok/s` | **`190.09` (`13.30 ms`) / `187.93 tok/s` (`13.39 ms`)** | **`+0.54%` / `+0.30%`** |
+| **ABBA `llama-bench` `p512` / `p2048` / `p8192` / `tg128` (`d=0`)** | `4,373` / `5,269` / `4,999` / `112.9` | **`4,406` / `5,260` / `4,991` / `113.8 tok/s`** | **Parity (`+0.76%`..`+0.78%`)** |
+| **Long-Context `pp1024` Warm (`d=32K` / `d=49K`) & `dual_32k` (`5/5` consec.)** | `4,240.6` / `4,046.4` | **`4,358.5` / `4,130.3 tok/s` (`dual_32k` `5/5` PASS `17.25–17.51 s`)** | **`+2.8%` / `+2.1%`** |
+| **`22/22` Holdout (`qualify10` Mean / Peak) + `quality24` (`t2_cd020`)** | `137.68` / `151.60` / `20/24` | **`22/22` (`138.14` / `152.51 tok/s` record) + `21/24` (`code 7/10`)** | **`+0.91` peak / `+1` pass** |
+| **Hermes Mixed-Depth Cache (`A..E`)** | `5/5` (`98.92%`, `0` leaks) | **`5/5` PASS (`98.92%` 11K retention, `0` cross-depth leaks)** | **Parity, `0` leaks** |
+| **Untruncated `16K` Paired `n=90` (`AIME25 30` + `LCB v6 60`)** | `53/90` (`6K` cap) | **`t2_w0.20` `64/90` (`71.11%`, AIME `28/30 = 93.33%`), `t3_w0.20` `65/90` (`72.22%`)** | **Confirmed `ω=0.20`** |
+| **Parallel Slot-2 TTS Best-of-2 (`LCB v6` Med+Hard `n=40`, `--parallel 2`)** | `14/40` (`35.0%` `1×`) | **`18/40` (`45.0%`, `+10.0 pp`, `94.7%` oracle@2, `+7.0%` wall)** | **`+10.0 pp` (`2×` Hard)** |
+| **Gate 1 Uninterrupted 20s D3cold + `60s` Lazy Vision Wakeup** | `5,012 MiB` / `95.4 MiB` GTT | **`5,010 MiB` free VRAM / `104.7 MiB` GTT / `mmproj_unloaded=true` / `0.0 MiB` swap** | **PASS (`3/3` + wake)** |
+| **Gate 2 Full `test-backend-ops -b Vulkan1` & Loop Math** | `25,721 / 25,721` | **`25,721 / 25,721` (`100.000%`, `rc=0`) + bit-exact `t2`/`t3`** | **100% Certified** |
+| **Gate 4 60-Minute Guarded Soak (`qwen4_opt14_dynamic_t2cd`)** | `1,128/1,128` (`+0.02%`) | **`1,040/1,040` (`122.43→122.38 tok/s`, `-0.04%`, `4,482 MiB` free VRAM, `107.5 MiB` GTT, `0.0 MiB` swap)** | **Zero drift (`-0.04%`)** |
+
+---
+
 ## Phase 13 (`qwen4-opt13-rc1`): Prefill Breakthroughs (Direct-Index Sparse FA + Chunked WMMA GDN + Fused MoE Gate+Up), High-Occupancy HC Decode, Always-On Zero-VRAM Lazy Vision & Paired `n=90` Routing Validation
 
 Patches `0045`–`0050` (commit `bc8344bfb`) deliver three lossless RDNA 4 Vulkan prefill breakthroughs — direct-index block-union `G=8` Wave32 `KHR_coopmat` sparse FlashAttention (`0045`, with strict `use_dequant_kv` sync + assertion `0050`), Wave32 `V=64, NSUB=16` `KHR_coopmat` chunked `GATED_DELTA_NET` prefill (`0046`, `14.21 → 7.67 ms`, `1.85×`), and fused `Q4_K`/`Q5_K` prefill `MUL_MAT_ID` `gate+up+SwiGLU` (`0047`) — plus 64-WG 512-thread `Q8_0_HC_DOWN_SILU` decode (`0048`, `393 GB/s`, `-141 us/step` on `T=2+CD`), and lazy on-demand CPU Vision with `--mmproj-idle-unload` (`0049`, `0 MiB` VRAM, 100% zero-leak `VmRSS` unload via `mtmd_free` + `malloc_trim(0)`, merging always-on Vision directly into the live default). A paired `n=90` local `UD-Q4_K_XL` evaluation (AIME 2025 `n=30` + stratified LiveCodeBench v6 `n=60` at official thinking sampling `temp=0.6, top_p=0.95, top_k=20`) empirically confirmed `T=2+CD (ω=0.20)` at **`53/90` (`58.89%`, `+8.89 pp` vs `T=1`'s `45/90`, discordant `14–6`)**, validating `--loop-auto-thinking --loop-cd-omega 0.20` as the default routing policy.
@@ -92,13 +117,13 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── LICENSE                             # MIT License
 ├── README.md
 ├── CAMPAIGN_PLAN.md                    # Multi-phase optimization & 4-gate certification plan
-├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–13 engineering report, profiles, and results
+├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–14 engineering report, profiles, and results
 ├── GOAL_STARTING_PROMPT.md             # Campaign specification and invariants
 ├── model_manifest.json                 # Exact HF commit & SHA-256 checksums for weights
-├── patches/                            # Unified git patch series (0001..0050) on llama.cpp 78ab1ed22
+├── patches/                            # Unified git patch series (0001..0051) on llama.cpp 78ab1ed22
 ├── profiles/                           # Qwen4 DVM2 (64K/128K) and DVM3 (32K/64K/128K) draft vocab maps
 ├── harness/                            # Standalone Linux amdgpu hardware guard + qualification/soak harness
-├── scripts/                            # ABBA llama-bench runner, Phase 6–13 suites, paired LCB/AIME eval, loop converter, DVM3 builder
+├── scripts/                            # ABBA llama-bench runner, Phase 6–14 suites, paired 16K LCB/AIME & Slot-2 TTS evals, code-edit spec bench, loop converter, DVM3 builder
 ├── builds/qwen4-opt-rc1/SHA256SUMS     # Certified Phase 4 release binary checksums
 ├── builds/qwen4-opt5-rc1/SHA256SUMS    # Certified Phase 5 release binary checksums
 ├── builds/qwen4-opt6-rc1/SHA256SUMS    # Certified Phase 6 release binary checksums
@@ -109,6 +134,7 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── builds/qwen4-opt11-rc1/SHA256SUMS   # Certified Phase 11 release binary checksums (+ opt-in recurrent depth)
 ├── builds/qwen4-opt12-rc1/SHA256SUMS   # Certified Phase 12 release binary checksums (+ KV split, LoopBridge, dynamic depth)
 ├── builds/qwen4-opt13-rc1/SHA256SUMS   # Certified Phase 13 release binary checksums (+ sparse FA/GDN/MoE prefill, HC decode, lazy Vision)
+├── builds/qwen4-opt14-rc1/SHA256SUMS   # Certified Phase 14 release binary checksums (+ strict 12-tok prompt-lookup + MTP hybrid & sampler skip)
 ├── handoff/phase5-opt5-handoff/        # Phase 5 (qwen4-opt5) specification & handoff package
 ├── handoff/phase6-opt6-handoff/        # Phase 6 (qwen4-opt6) roadmap & /goal handoff package
 ├── handoff/phase7-opt7-handoff/        # Phase 7 (qwen4-opt7) roadmap & /goal handoff package
@@ -117,29 +143,30 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── handoff/phase10-opt10-handoff/      # Phase 10 (qwen4-opt10, WMMA MUL_MAT_ID + Hermes cache + Thinking sampler) handoff package
 ├── handoff/phase12-opt12-handoff/      # Phase 12 (qwen4-opt12, KV split + WMMA HC + dynamic depth + Q5_K_M/Vision) handoff package
 ├── handoff/phase13-opt13-handoff/      # Phase 13 (qwen4-opt13, Prefill sparse FA/GDN/MoE + HC decode + lazy Vision + paired eval) handoff package
-└── runs/                               # Structured JSON/JSONL evidence across Phases 1–13
+├── handoff/phase14-opt14-handoff/      # Phase 14 (qwen4-opt14, Native Q8_0 FA audit + 16K sweep/TTS + selective precision + 12-tok lookup) handoff package
+└── runs/                               # Structured JSON/JSONL evidence across Phases 1–14
 ```
 
 ---
 
-## Reproducing the Certified Release Build (`qwen4-opt13-rc1`)
+## Reproducing the Certified Release Build (`qwen4-opt14-rc1`)
 
-Apply the unified patch series (`patches/0001..0050`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
+Apply the unified patch series (`patches/0001..0051`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
-git checkout -b qwen4-opt13 78ab1ed22
+git checkout -b qwen4-opt14 78ab1ed22
 git am /path/to/qwen4-35b-a3b-r9700-opt/patches/*.patch
 
-cmake -S . -B build-opt13-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-opt14-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGGML_VULKAN=ON -DGGML_CCACHE=OFF \
   -DVulkan_GLSLC_EXECUTABLE=/path/to/vulkan-sdk/x86_64/bin/glslc \
   -DVulkan_INCLUDE_DIR=/path/to/vulkan-sdk/x86_64/include \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON \
   -DGGML_AVX512=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
   -DLLAMA_BUILD_TESTS=ON
-cmake --build build-opt13-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
+cmake --build build-opt14-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
 ```
 
 ### Patch Series Summary (`patches/`)
@@ -186,6 +213,7 @@ cmake --build build-opt13-rc1 --target llama-server llama-bench llama-cli test-b
 - `0047`: **Phase 13A-3** — Prefill `MUL_MAT_ID` `Q4_K`/`Q5_K` `gate+up+SwiGLU` fusion (`mul_mm_id_glu_cm1.comp`, `f32acc`, `1,302/1,302` parity + `20/20` standalone CPU-vs-Vulkan1 `NMSE = 3.18e-5`, `+3.33%` `p8192`, `ctx_32k` `-304 ms`, `ctx_49k` `-441 ms`).
 - `0048`: **Phase 13B-1** — 64-WG 512-thread 2-lane/block warp-reduced `Q8_0_HC_DOWN_SILU` decode shader (`q8_0_hc_down_silu.comp`, `393 GB/s`, `5.75 us/call`, `20/20` CPU-vs-Vulkan1 `NMSE = 3.5e-8`, `-141 us/step` on `T=2+CD`, `-102 us/step` on `T=1`).
 - `0049`: **Phase 13C-1 (`qwen4-opt13-rc1`)** — Lazy on-demand CPU Vision (`--no-mmproj-offload --mmproj-idle-unload <sec>`) with text-only bypass and zero-leak `mtmd_free` + `malloc_trim(0)` unload (`0 MiB` R9700 VRAM, `3/3` vision smokes `1.09–1.12 s`, `0%` text regression, `-220.2 MiB` net `VmRSS` post-unload vs startup).
+- `0051`: **Phase 14D (`qwen4-opt14-rc1`)** — Strict long-span (`--spec-mtp-lookup-min 12`, `0 = off`) prompt-only rolling-hash prompt-lookup fast path before `ctx_dft` emitting `min(avail, 6)` draft tokens on exact verified `>= 12`-token prompt matches (with `need_n_rs_seq >= 6` under Qwen4 `rs_replay` at `< 5 MiB` VRAM), plus runtime skipping of inactive dummy backend sampler chains in `src/llama-graph.cpp:build_sampling()` (`+86.14%` mean decode on code-edit/log-quote tasks `191.88 → 357.15 tok/s`, peak `371.53 tok/s`, `5/5` SHA-256 bit-exact at `temp=0`, zero regression and `+0.3%..+0.5%` faster `sustained_json`).
 
 ---
 

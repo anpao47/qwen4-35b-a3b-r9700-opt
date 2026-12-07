@@ -1,0 +1,23 @@
+{
+  "device_dir": "/sys/class/drm/card1/device",
+  "exit_code": 0,
+  "guard_tripped": null,
+  "wall_s": 73.0628,
+  "idle_before": {
+    "vram_used": 59912192,
+    "gtt_used": 15499264,
+    "vram_total": 34208743424
+  },
+  "idle_after": {
+    "vram_used": 59912192,
+    "gtt_used": 15499264
+  },
+  "idle_recovered": true,
+  "peak_hotspot_c": 81.0,
+  "peak_vram_c": 68.0,
+  "peak_edge_c": 59.0,
+  "min_free_vram_mib": 5293.12,
+  "peak_added_gtt_mib": 74.91,
+  "gpu_energy_wh": 2.326316,
+  "avg_power_w": 115.36
+}

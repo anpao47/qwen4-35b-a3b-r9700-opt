@@ -1,0 +1,1129 @@
+{
+  "summary": {
+    "arm": "t2_w0.20",
+    "loop_depth": 2,
+    "loop_cd_omega": 0.2,
+    "max_tokens": 16384,
+    "total_wall_s": 4886.9,
+    "overall": {
+      "total": 40,
+      "single_pass": 14,
+      "single_pct": 35.0,
+      "bo2_verified_pass": 18,
+      "bo2_verified_pct": 45.0,
+      "bo2_gain_pp": 10.0,
+      "oracle_pass_at_2": 19,
+      "oracle_pct": 47.5,
+      "mean_single_wall_s": 113.44,
+      "mean_pair_wall_s": 121.42
+    },
+    "by_difficulty": {
+      "hard": {
+        "total": 20,
+        "single_pass": 2,
+        "single_pct": 10.0,
+        "bo2_verified_pass": 4,
+        "bo2_verified_pct": 20.0,
+        "bo2_gain_pp": 10.0,
+        "oracle_pass_at_2": 4,
+        "oracle_pct": 20.0,
+        "mean_single_wall_s": 149.81,
+        "mean_pair_wall_s": 160.21
+      },
+      "medium": {
+        "total": 20,
+        "single_pass": 12,
+        "single_pct": 60.0,
+        "bo2_verified_pass": 14,
+        "bo2_verified_pct": 70.0,
+        "bo2_gain_pp": 10.0,
+        "oracle_pass_at_2": 15,
+        "oracle_pct": 75.0,
+        "mean_single_wall_s": 77.08,
+        "mean_pair_wall_s": 82.64
+      }
+    }
+  },
+  "records": [
+    {
+      "id": "3793",
+      "difficulty": "medium",
+      "pair_wall_s": 71.514,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "nc.py\", line 32, in longestPalindrome\n    for b in groups[L]:\n             ~~~~~~^^^\nIndexError: list index out of range",
+        "predicted_n": 8366,
+        "tok_s": 117.79,
+        "wall_s": 71.513,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_4",
+        "predicted_n": 778,
+        "tok_s": 93.69,
+        "wall_s": 8.792,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "abc387_c",
+      "difficulty": "medium",
+      "pair_wall_s": 58.878,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 5603,
+        "tok_s": 95.69,
+        "wall_s": 58.878,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 5562,
+        "tok_s": 96.63,
+        "wall_s": 57.884,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3754",
+      "difficulty": "medium",
+      "pair_wall_s": 182.327,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 90.2,
+        "wall_s": 182.327,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 14630,
+        "tok_s": 87.05,
+        "wall_s": 168.677,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3791",
+      "difficulty": "medium",
+      "pair_wall_s": 10.987,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 911,
+        "tok_s": 99.53,
+        "wall_s": 9.555,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1132,
+        "tok_s": 106.95,
+        "wall_s": 10.987,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "abc388_d",
+      "difficulty": "medium",
+      "pair_wall_s": 93.539,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 9512,
+        "tok_s": 102.37,
+        "wall_s": 93.539,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 6298,
+        "tok_s": 95.75,
+        "wall_s": 66.325,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3760",
+      "difficulty": "medium",
+      "pair_wall_s": 21.221,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2073,
+        "tok_s": 100.02,
+        "wall_s": 21.22,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1464,
+        "tok_s": 92.67,
+        "wall_s": 16.372,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "abc397_b",
+      "difficulty": "medium",
+      "pair_wall_s": 22.278,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 2411,
+        "tok_s": 109.86,
+        "wall_s": 22.278,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 1198,
+        "tok_s": 96.48,
+        "wall_s": 12.747,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3779",
+      "difficulty": "medium",
+      "pair_wall_s": 192.202,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 88.58,
+        "wall_s": 185.597,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 85.5,
+        "wall_s": 192.202,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3805",
+      "difficulty": "medium",
+      "pair_wall_s": 156.829,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "= (# of '1's in s) + max over internal blocks of (left_gap + right_gap)\n             ^\nSyntaxError: '(' was never closed",
+        "predicted_n": 16384,
+        "tok_s": 104.84,
+        "wall_s": 156.829,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 6832,
+        "tok_s": 89.72,
+        "wall_s": 76.787,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3764",
+      "difficulty": "medium",
+      "pair_wall_s": 10.862,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 712,
+        "tok_s": 99.12,
+        "wall_s": 7.54,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1126,
+        "tok_s": 107.19,
+        "wall_s": 10.862,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3720",
+      "difficulty": "medium",
+      "pair_wall_s": 144.307,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 5842,
+        "tok_s": 92.61,
+        "wall_s": 63.809,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 15357,
+        "tok_s": 106.9,
+        "wall_s": 144.306,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "abc400_d",
+      "difficulty": "medium",
+      "pair_wall_s": 199.393,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 82.59,
+        "wall_s": 199.392,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 83.75,
+        "wall_s": 196.735,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3743",
+      "difficulty": "medium",
+      "pair_wall_s": 51.09,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_1",
+        "predicted_n": 2889,
+        "tok_s": 92.38,
+        "wall_s": 31.768,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 5118,
+        "tok_s": 101.32,
+        "wall_s": 51.089,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3751",
+      "difficulty": "medium",
+      "pair_wall_s": 166.239,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 98.75,
+        "wall_s": 166.239,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 9483,
+        "tok_s": 89.72,
+        "wall_s": 106.022,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3759",
+      "difficulty": "medium",
+      "pair_wall_s": 16.789,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1529,
+        "tok_s": 94.31,
+        "wall_s": 16.789,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1484,
+        "tok_s": 96.1,
+        "wall_s": 16.092,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3721",
+      "difficulty": "medium",
+      "pair_wall_s": 6.266,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 588,
+        "tok_s": 105.28,
+        "wall_s": 6.266,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 378,
+        "tok_s": 100.13,
+        "wall_s": 4.538,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3794",
+      "difficulty": "medium",
+      "pair_wall_s": 137.786,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "    d_j = s_j - s_{j-1} >= max_k ( pre[k]*mana[j-1] - pre[k-1]*mana[j] )\n                  ^\nSyntaxError: invalid syntax",
+        "predicted_n": 16384,
+        "tok_s": 119.46,
+        "wall_s": 137.785,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 991,
+        "tok_s": 102.85,
+        "wall_s": 10.181,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "abc400_c",
+      "difficulty": "medium",
+      "pair_wall_s": 48.215,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 5739,
+        "tok_s": 119.8,
+        "wall_s": 48.215,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 1448,
+        "tok_s": 101.14,
+        "wall_s": 14.626,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3722",
+      "difficulty": "medium",
+      "pair_wall_s": 42.231,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 4471,
+        "tok_s": 106.7,
+        "wall_s": 42.231,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_2",
+        "predicted_n": 2787,
+        "tok_s": 97.14,
+        "wall_s": 29.015,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "abc396_c",
+      "difficulty": "medium",
+      "pair_wall_s": 19.755,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 1999,
+        "tok_s": 103.16,
+        "wall_s": 19.755,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_2:eval_pen0nkja/sol.py\", line 35, in main\n    val = PB[idx] + PW[k]\n          ~~^^^^^\nIndexError: list index out of range",
+        "predicted_n": 1406,
+        "tok_s": 96.49,
+        "wall_s": 14.948,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3781",
+      "difficulty": "hard",
+      "pair_wall_s": 190.667,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 87.63,
+        "wall_s": 187.534,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 86.22,
+        "wall_s": 190.667,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "arc192_d",
+      "difficulty": "hard",
+      "pair_wall_s": 189.185,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 86.91,
+        "wall_s": 189.184,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 87.27,
+        "wall_s": 188.349,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "abc388_e",
+      "difficulty": "hard",
+      "pair_wall_s": 147.098,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 111.81,
+        "wall_s": 147.098,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "wa_test_4",
+        "predicted_n": 1125,
+        "tok_s": 96.95,
+        "wall_s": 12.241,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "abc395_e",
+      "difficulty": "hard",
+      "pair_wall_s": 155.019,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_2",
+        "predicted_n": 4855,
+        "tok_s": 95.5,
+        "wall_s": 51.624,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 106.17,
+        "wall_s": 155.019,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "abc388_f",
+      "difficulty": "hard",
+      "pair_wall_s": 198.156,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 83.42,
+        "wall_s": 196.993,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 82.96,
+        "wall_s": 198.156,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3739",
+      "difficulty": "hard",
+      "pair_wall_s": 23.999,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2427,
+        "tok_s": 103.48,
+        "wall_s": 23.999,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2004,
+        "tok_s": 97.25,
+        "wall_s": 21.071,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "abc394_g",
+      "difficulty": "hard",
+      "pair_wall_s": 201.619,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 82.01,
+        "wall_s": 200.825,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 81.71,
+        "wall_s": 201.619,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "arc196_a",
+      "difficulty": "hard",
+      "pair_wall_s": 105.709,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "wa_test_4",
+        "predicted_n": 3484,
+        "tok_s": 92.35,
+        "wall_s": 38.077,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "wa_test_4",
+        "predicted_n": 11536,
+        "tok_s": 109.5,
+        "wall_s": 105.708,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "arc193_b",
+      "difficulty": "hard",
+      "pair_wall_s": 192.352,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 85.5,
+        "wall_s": 192.352,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 86.81,
+        "wall_s": 189.387,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3701",
+      "difficulty": "hard",
+      "pair_wall_s": 191.478,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 85.87,
+        "wall_s": 191.478,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 87.13,
+        "wall_s": 188.663,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "arc196_b",
+      "difficulty": "hard",
+      "pair_wall_s": 190.059,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 87.8,
+        "wall_s": 187.318,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 86.57,
+        "wall_s": 190.058,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3744",
+      "difficulty": "hard",
+      "pair_wall_s": 29.947,
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 3263,
+        "tok_s": 111.44,
+        "wall_s": 29.947,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1488,
+        "tok_s": 97.46,
+        "wall_s": 15.86,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "abc396_g",
+      "difficulty": "hard",
+      "pair_wall_s": 161.246,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 101.98,
+        "wall_s": 161.245,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 6852,
+        "tok_s": 91.75,
+        "wall_s": 75.336,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "3733",
+      "difficulty": "hard",
+      "pair_wall_s": 194.268,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 84.67,
+        "wall_s": 194.268,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 87.67,
+        "wall_s": 187.565,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "arc194_c",
+      "difficulty": "hard",
+      "pair_wall_s": 189.695,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 86.72,
+        "wall_s": 189.695,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 87.49,
+        "wall_s": 187.949,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "arc194_b",
+      "difficulty": "hard",
+      "pair_wall_s": 193.023,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 86.33,
+        "wall_s": 190.169,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 85.05,
+        "wall_s": 193.022,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3696",
+      "difficulty": "hard",
+      "pair_wall_s": 183.743,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 89.34,
+        "wall_s": 183.743,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 91.67,
+        "wall_s": 179.093,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "3725",
+      "difficulty": "hard",
+      "pair_wall_s": 76.811,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 4893,
+        "tok_s": 97.73,
+        "wall_s": 50.493,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 8356,
+        "tok_s": 109.51,
+        "wall_s": 76.811,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "oracle_pass_at_2": true
+    },
+    {
+      "id": "arc195_b",
+      "difficulty": "hard",
+      "pair_wall_s": 197.067,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 83.37,
+        "wall_s": 197.067,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 84.42,
+        "wall_s": 194.695,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    },
+    {
+      "id": "abc389_e",
+      "difficulty": "hard",
+      "pair_wall_s": 193.129,
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 84.98,
+        "wall_s": 193.129,
+        "finish_reason": "length"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "empty_code",
+        "predicted_n": 16384,
+        "tok_s": 85.47,
+        "wall_s": 192.025,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "oracle_pass_at_2": false
+    }
+  ]
+}

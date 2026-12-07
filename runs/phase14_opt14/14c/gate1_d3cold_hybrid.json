@@ -1,0 +1,29 @@
+{
+  "model": "Qwen4-35B-A3B-Opt14C-Hybrid-00001-of-00002.gguf",
+  "mem_before": {
+    "ram_avail_mib": 56460.7,
+    "swap_used_mib": 418.8
+  },
+  "loaded": {
+    "free_vram_mib": 3928.7,
+    "gtt_mib": 23.0,
+    "ram_avail_mib": 34788.7,
+    "swap_used_mib": 418.8,
+    "swap_delta_mib": 0.0
+  },
+  "pre_d3cold_reply": "391",
+  "d3cold": {
+    "runtime_status": "suspended",
+    "ram_avail_mib": 6311.2,
+    "swap_used_mib": 534.1,
+    "swap_delta_mib": 115.3
+  },
+  "post_d3cold": {
+    "wakeup_s": 1.575,
+    "reply": "391",
+    "free_vram_mib": 3910.6,
+    "gtt_mib": 117.9,
+    "swap_delta_mib": 115.3
+  },
+  "idle_recovered": true
+}

@@ -1,0 +1,28 @@
+{
+  "track": "14A",
+  "title": "Native Q8_0 Block-Union Sparse FlashAttention Prefill",
+  "verdict": "REVERTED",
+  "reason": "Empirical GGML_VK_PERF_LOGGER + F16 KV ceiling proved dequant_transpose[Q8_0] costs only ~160 us/layer at 32K (~240 us/layer at 49K) on R9700 640 GB/s GDDR6, and its head-major transpose layout pays for itself during fa_sparse_union_cm1_f16 (~900K row loads/layer across 128 blocks vs 65K rows dequantized once). Both direct Q8_0 variants (v1 packed16: 3,177 us/layer; v2 batched uvec4+LDS: 3,730 us/layer) lost to opt13-rc1 dequant_transpose+f16 (2,910 us/layer) and matched-F16 ceiling (2,930 us/layer).",
+  "measurements": {
+    "opt13_rc1_q8_dequant_f16_union": {
+      "fa_ext_us_per_layer_33k": 2910.2,
+      "pp1024_d32768_tok_s": 4385.82,
+      "pp1024_d49152_tok_s": 4164.42
+    },
+    "opt13_rc1_f16_kv_ceiling_no_dequant": {
+      "fa_ext_us_per_layer_33k": 2929.6,
+      "pp1024_d32768_tok_s": 4372.05
+    },
+    "opt14a_v1_packed16_direct_q8": {
+      "fa_ext_us_per_layer_33k": 3177.0,
+      "pp1024_d32768_tok_s": 4399.47,
+      "pp1024_d49152_tok_s": 4121.00,
+      "parity": "38/38 TOP_K_MASK + 6030/6030 FLASH_ATTN_EXT PASS"
+    },
+    "opt14a_v2_batched_uvec4_lds_direct_q8": {
+      "fa_ext_us_per_layer_33k": 3729.8,
+      "pp1024_d32768_tok_s": 4261.61,
+      "pp1024_d49152_tok_s": 4042.33
+    }
+  }
+}

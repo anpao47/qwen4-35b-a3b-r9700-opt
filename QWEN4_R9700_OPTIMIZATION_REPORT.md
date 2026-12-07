@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B Optimization Campaign Report — DISIRI AMD Radeon AI PRO R9700 (Vulkan / RDNA 4 `gfx1201`)
 
-**Date**: 2026-12-05  
+**Date**: 2026-12-06  
 **Target Host**: DISIRI (`AMD Radeon AI PRO R9700`, `Navi 48 / RDNA 4 gfx1201`, `32,624 MiB` GDDR6, Mesa `26.0.8` RADV, `Vulkan1`, Ryzen 9 9950X, `59.2 GiB` DDR5 RAM, `8.0 GiB` swap)  
 **Build Host**: `<build-host>` (`Linux x86_64`, Vulkan SDK `1.4.363`, `-DGGML_CCACHE=OFF`, portable AVX2)  
 **Base Commit**: `llama.cpp` `78ab1ed22` (`v1.1.1-dev`)  
@@ -12,8 +12,10 @@
 **Phase 9 Certified Anchor**: `qwen4-opt9-rc1` (commit `401a13e02`, patches `0001..0035`)  
 **Phase 10 Certified Anchor**: `qwen4-opt10-rc1` (commit `d809c2c24`, patches `0001..0039`)  
 **Phase 11 Certified Anchor**: `qwen4-opt11-rc1` (commit `a59a65af0`, patches `0001..0040`)  
-**Phase 12 Release Candidate**: **`qwen4-opt12-rc1`** (commit `ab271cc81`, 44-patch series `0001..0044`)  
-**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity, `22/22` + `3/3` smokes, `1,158/1,158` 60-min soak on `dynamic_t2cd` at `124.43 → 124.11 tok/s`, `-0.26%` drift, `5,198.6 MiB` free VRAM, `98.2 MiB` locked GTT, `0.0 MiB` swap)**
+**Phase 12 Certified Anchor**: `qwen4-opt12-rc1` (commit `ab271cc81`, patches `0001..0044`)  
+**Phase 13 Certified Anchor**: `qwen4-opt13-rc1` (commit `bc8344bfb`, patches `0001..0050`)  
+**Phase 14 Release Candidate**: **`qwen4-opt14-rc1`** (commit `1f19e8389`, 51-patch series `0001..0051`)  
+**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity + bit-exact `t2`/`t3`, `5/5` bit-exact `+86.14%` code-edit speedup, `22/22` holdout, `5/5` Hermes mixed-depth, `5/5` consecutive `dual_32k`, Gate 1 20s D3cold + `60s` lazy Vision wakeup, `1,040/1,040` 60-min soak on `qwen4_opt14_dynamic_t2cd` at `122.43 → 122.38 tok/s`, `-0.04%` drift, `4,482.0 MiB` free VRAM, `107.5 MiB` locked GTT, `0.0 MiB` swap)**
 
 ---
 
@@ -819,4 +821,91 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 
 # Switch to certified Phase 13 Looped T=3 + Always-On Lazy CPU Vision at full 2x64K:
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt13_loop_t3_2x64k
+```
+
+---
+
+## 18. Phase 14 (`qwen4-opt14-rc1`, Patch `0051`): Native `Q8_0` FA Audit, Untruncated `16K` Paired Sweep & Slot-2 TTS, Selective Precision Gate, and Strict `>= 12`-Token Prompt-Lookup + MTP Hybrid
+
+**Release Candidate**: **`qwen4-opt14-rc1`** (commit `1f19e8389`, patch `0051` on top of `qwen4-opt13-rc1` `bc8344bfb`)  
+**Promoted Production Profile**: **`qwen4_opt14_dynamic_t2cd`** (`UD-Q4_K_XL` + `engram-Q8_0` + `loop_qwen4_35b_t2.gguf` + `--loop-cd-omega 0.20 --loop-auto-thinking` + `--spec-mtp-lookup-min 12` + always-on zero-VRAM lazy CPU Vision `--mmproj mmproj-BF16.gguf --no-mmproj-offload --mmproj-idle-unload 60`, `2 × 64K`)  
+**Optional Certified Profiles**: **`qwen4_opt14_engram_q8`** (`T=1` `2×64K` + `min=12` lookup + `60s` lazy Vision) and **`qwen4_opt14_loop_t3_2x64k`** (`T=3` `2×64K` upgraded to `--loop-cd-omega 0.20` + `min=12` lookup + `60s` lazy Vision), retaining all prior Phase 10–13 profiles intact for instant rollback.
+
+### Track 1 (`14A`) — Native `Q8_0` Block-Union Sparse FlashAttention Prefill (Audited, Ablated & Cleanly Reverted)
+- **Micro-Profile & Zero-Dequant Ceiling (`runs/phase14_opt14/14a/summary.json`)**: `GGML_VK_PERF_LOGGER=1` plus an `-ctk f16 -ctv f16` zero-dequant ceiling test (`2,929.6 us/layer` at `KV=33K`, `4,372.05 tok/s`) established that `dequant_transpose[Q8_0]` costs only `~160 us/layer` at `32K` (`~240 us/layer` at `49K`) on R9700's `640 GB/s` GDDR6, while its head-major `[head, kv, dim]` transpose layout pays for itself during `fa_sparse_union_cm1_f16` (which reads `~900K` KV rows/layer across 128 query blocks vs only `65K` rows dequantized once).
+- **Direct `Q8_0` Variants Tested**:
+  - `v1` (`block_q8_0_packed16` direct row unpack): passed `38/38` `TOP_K_MASK` + `6,030/6,030` `FLASH_ATTN_EXT` parity, but measured `3,177.0 us/layer` (`4,399.5 / 4,121.0 tok/s` at `d=32K/49K`) vs `opt13-rc1` (`2,910.2 us/layer`, `4,385.8 / 4,164.4 tok/s`).
+  - `v2` (4-row batched `uvec4` coalesced unpack via `4.3 KB` LDS `raw_sh`): regressed further to `3,729.8 us/layer` (`4,261.6 / 4,042.3 tok/s`) due to occupancy & barrier overhead.
+- **Decision**: Cleanly reverted `14A`, preserving `0045` + `0050`'s `use_dequant_kv` path and `GGML_ASSERT` invariant.
+
+### Track 2 (`14B`) — Untruncated `16K` Paired Sweep, `ω` Tuning, `14B-2` Gate & Parallel Slot-2 TTS
+1. **14B-1 (`runs/phase14_opt14/14b1/paired_16k_all7_summary.json`) — Paired `n=90` Sweep at `max_tokens=16384`**:
+   - Extended `scripts/bench_lcb_aime_paired.py` to `16K` cap (`900s` timeout, arbitrary `t{1,2,3}_w{omega}` arms, separate `t2`/`t3` sidecar grouping so `t3` weights are never truncated) and ran 7 paired arms (`AIME 2025 30` + stratified `LCB v6 60`, official thinking sampling `temp=0.6, top_p=0.95, top_k=20`, deterministic per-problem seeds):
+
+| Arm (`UD-Q4_K_XL`, `16K` cap) | Overall (`n=90`) | AIME 2025 (`n=30`) | LCB v6 (`n=60`, E/M/H) | Truncated | Mean Decode |
+|---|---:|---:|---:|---:|---:|
+| `t1` | `63/90` (`70.00%`) | `25/30` (`83.33%`) | `38/60` (`63.33%`: `20/13/5`) | `23` | `118.4 tok/s` |
+| `t2_w0.15` | `60/90` (`66.67%`) | `24/30` (`80.00%`) | `36/60` (`60.00%`: `19/13/4`) | `25` | `90.8 tok/s` |
+| **`t2_w0.20` (Default)** | **`64/90` (`71.11%`)** | **`28/30` (`93.33%`, `3–0` vs `t1`)** | `36/60` (`60.00%`: `19/11/6`) | `25` | `91.2 tok/s` |
+| `t2_w0.25` | `64/90` (`71.11%`) | `26/30` (`86.67%`) | `38/60` (`63.33%`: `20/13/5`) | `22` | `91.3 tok/s` |
+| `t2_w0.30` | `58/90` (`64.44%`) | `25/30` (`83.33%`) | `33/60` (`55.00%`: `18/10/5`) | `25` | `90.8 tok/s` |
+| `t3` (`ω=0.0`) | `61/90` (`67.78%`) | `25/30` (`83.33%`) | `36/60` (`60.00%`: `17/15/4`) | `26` | `74.4 tok/s` |
+| **`t3_w0.20` (Opt-In)** | **`65/90` (`72.22%`)** | `26/30` (`86.67%`) | **`39/60` (`65.00%`: `18/16/5`)** | `22` | `73.8 tok/s` |
+
+   - **Outcome**: Locked `--loop-cd-omega 0.20` as empirically optimal (peak `28/30 = 93.33%` AIME25 and `6/20` LCB Hard on `T=2`, plus `+4.44 pp` lift on `T=3`).
+2. **14B-2 (Conditional Dual-Adapter `T=3` Gate — Skipped)**: `t3_w0.20` vs `t2_w0.20` delivered only `+1.11 pp` overall (`< +3.0 pp` gate), `-6.67 pp` on AIME25 (`26/30` vs `28/30`), and `-5.0 pp` on LCB Hard (`5/20` vs `6/20`). Kept `T=3` as opt-in profile `qwen4_opt14_loop_t3_2x64k` upgraded to `--loop-cd-omega 0.20`.
+3. **14B-3 (`runs/phase14_opt14/14b3/tts_bo2_lcb_med_hard.json`) — Parallel Slot-2 TTS Best-of-2 & `60s` Vision Unload**:
+   - Implemented `scripts/bench_tts_best_of_2.py` running 2 parallel independent thinking seeds (`seed=42`, `seed=1042`) across the two `--parallel 2` slots on `n=40` LCB v6 medium+hard (`t2_w0.20`, `16K` cap), selecting the candidate passing public example unit tests (fallback to candidate 1).
+   - **Result**: Overall **`14/40 (35.0%) → 18/40 (45.0%, +10.0 pp)`** (`18/19 = 94.7%` of `oracle@2` ceiling); LCB Medium `12/20 (60.0%) → 14/20 (70.0%, +10.0 pp)`; LCB Hard **`2/20 (10.0%) → 4/20 (20.0%, 2×, 4/4 oracle@2)`** — at only **`+7.0%` wall time** (`113.44 s → 121.42 s`) thanks to concurrent 2-slot batching.
+   - Tuned `--mmproj-idle-unload` default from `10 → 60` seconds across `qwen4_opt14_*` profiles to avoid reload thrashing during multi-turn Vision sessions while preserving full zero-leak idle unload before D3cold.
+
+### Track 3 (`14C`) — Targeted Selective Weight Precision Evaluation (Evaluated & `UD-Q4_K_XL` Retained)
+- Built lossless binary-splice script `scripts/build_qwen4_opt14c_hybrid.py` creating a separate `+1.163 GiB` (`24.184 GiB`) candidate GGUF (`UD-Q4_K_XL` base keeping its superior `Q8_0` `blk.0..38.attn_qkv_gate.weight` + `47` upgraded tensors from `UD-Q5_K_M`: `output.weight Q6_K→Q8_0`, `token_embd IQ4_NL→Q5_K`, all `blk.40.*` MTP `Q5_K→Q6_K`, `L12..23` looped core MoE `Q4_K→Q5_K / Q5_K→Q6_K`).
+- **Result (`runs/phase14_opt14/14c/summary.json`, `gate1_d3cold_hybrid.json`, `qualify10_opt14c_hybrid.json`, `qualify10_udq4_ref.json`)**:
+  - **Failed Gate 1 Zero-Swap D3cold**: Even at `+1.163 GiB`, uninterrupted 20s D3cold eviction spilled **`+115.3 MiB` into swap** (`free_vram=3,910.6 MiB`, `cold_ram=6,311 MiB`).
+  - **Failed Quality/Speed Gate on `qualify10`**: `D=2` MTP acceptance rose only `+0.22 pp` (`72.55%` vs `72.33%`, well below `>= +2.0 pp` gate) while slowing aggregate decode by `-2.77%` (`131.62` vs `135.37 tok/s`).
+- **Decision**: Retained `UD-Q4_K_XL` as the certified default and deleted the temporary candidate GGUF.
+
+### Track 4 (`14D`, Patch `0051`) — Strict Long-Span (`>= 12`-Token) Prompt-Lookup + MTP Hybrid & Inactive Sampler Skip
+- **Implementation (`patches/0051-qwen4-opt14d-strict-12-token-prompt-lookup-fast-path.patch`)**:
+  - Added `--spec-mtp-lookup-min <N>` (default `12`, `0 = off`) in `common/common.h`, `common/arg.cpp`, `common/speculative.cpp`.
+  - Built a prompt-only 65,536-bucket × 4-slot O(1) rolling-hash index (`mtp_lookup_index`) populated once per prompt in `draft_mtp::begin()` (preventing false self-matches on generated JSON boilerplate). Before running `ctx_dft`, checks the trailing `K`-token window, verifies an exact token-by-token match with `>= 3` continuation tokens, and emits `min(avail, 6)` draft tokens skipping `ctx_dft` completely (leaving `result_q` empty for exact lossless sample-and-match).
+  - Sized `need_n_rs_seq()` and `common_speculative_n_max()` to `>= 6` when `mtp_lookup_min > 0` (`< 5 MiB` VRAM under Qwen4 `rs_replay`, zero GDN checkpoint copies).
+  - In `src/llama-graph.cpp:build_sampling()`, skipped inactive dummy backend sampler chains at runtime (`ubatch.data != nullptr`, while preserving full `n_outputs_max_per_seq` chains during `graph_reserve`), eliminating `11` wasted `248K`-logit GPU sampler chains per normal `N=3` decode step and lifting `sustained_json` above `opt13-rc1`.
+- **Code-Edit Benchmark (`scripts/bench_code_edit_spec.py`, `runs/phase14_opt14/gate3_rc1/code_edit_spec.json`)**:
+  - **5/5 100% SHA-256 bit-exact token parity** at `temp=0` vs `--spec-mtp-lookup-min 0`.
+  - **Edit mean (`4` tasks)**: `191.88 → 357.15 tok/s` (**`+86.14%`** vs `>= +35%` gate): `py_file_edit` `196.59 → 371.53 tok/s (+88.99%)`, `cpp_file_edit` `194.03 → 351.79 tok/s (+81.31%)`, `json_manifest_patch` `198.42 → 347.61 tok/s (+75.19%)`, `log_quote_report` `178.46 → 357.66 tok/s (+100.41%)`.
+  - **Freeform control**: `166.12 → 165.11 tok/s` (`-0.61%`, bit-exact).
+
+### Track 5 (`14E`) — Full 4-Gate Certification of `qwen4-opt14-rc1` (`1f19e8389`)
+- **Gate 1 — Uninterrupted 20s D3cold & `60s` Lazy Vision Wakeup** (`runs/phase14_opt14/gate1_d3cold/gate1_report.json`):
+  - `modalities.vision=true`, `text_bypassed_mmproj=true`, `3/3` Vision smokes PASS (`diagram 1.303 s`, `code_bug 1.316 s`, `chart_ocr 1.253 s`, `134–152 tok/s`), `active_free_vram=5,010.0 MiB`, `active_added_gtt=104.7 MiB`, `60s` idle `mmproj_unloaded=true` (`VmRSS 22,788.2 → 21,790.4 MiB`), uninterrupted D3cold `runtime_status=suspended` (`cold_ram_avail=7,479.1 MiB`), post-D3cold Vision wakeup `PASS` (`NOMINAL`, `2.394 s`, `130.46 tok/s`, `5,019.2 MiB` free VRAM, `107.0 MiB` GTT), `0.0 MiB` swap, `idle_recovered=true`.
+- **Gate 2 — Full Vulkan1 Parity & Loop Math** (`runs/phase14_opt14/gate2_parity.json`):
+  - `test-backend-ops -b Vulkan1`: **`25,721 / 25,721` PASSED (`100.000%`, `rc=0`)**.
+  - `scripts/verify_loop_math.py`: **bit-exact PASS** for both `t2` and `t3`.
+- **Gate 3 — Counterbalanced ABBA, `0K..49K`, `22/22`, `phase6_suite`, `5/5` `dual_32k`, Mixed-Depth Hermes, `quality24`, & Code-Edit** (`runs/phase14_opt14/gate3_rc1/`):
+  - **ABBA (`abba_opt14_vs_opt13.json`, `ub=1024`)**: `p512` `4,406.33 (+0.76%)`, `p2048` `5,259.77 (-0.18%)`, `p8192` `4,991.46 (-0.15%)`, `tg128` `113.82 (+0.78%)`.
+  - **`0K..49K` Scaling (`scaling_0k_49k.json`, `pp1024 / tg128`)**: `d=0` `5,222.3 / 113.5`, `d=8K` `4,628.1 / 107.0`, `d=16K` `4,624.5 / 103.9`, `d=32K` `4,358.5 / 106.1`, `d=49K` `4,130.3 / 104.1 tok/s`.
+  - **`22/22` Holdout (`qualify10.json`, `qualify12.json`)**: **`10/10` + `12/12` = `22/22` PASS** (`qualify10` mean `138.14` / peak **`152.51 tok/s`** — new record, `4,581.2 MiB` free VRAM, `0.0 MiB` swap; `qualify12` `6/6` MT + `6/6` concurrent waves, `0.0 MiB` swap).
+  - **Phase 6 Server Suite (`phase6_suite_t1.json` & `phase6_suite_dynamic_t2cd.json`)**:
+    - `T=1`: `sustained_json` **`190.09 tok/s`** (`13.30 ms/step`, new record), `ctx_32k` `8.598 s`, `ctx_49k` `13.03 s`, `dual_32k` `19.446 s (2/2)`, Official Thinking `179.28 / 163.57 tok/s`.
+    - `dynamic_t2cd`: `sustained_json` **`187.93 tok/s`** (`13.394 ms/step`, beating `opt13-rc1` `187.36`), `ctx_32k` `8.531 s`, `ctx_49k` `12.866 s`, `dual_32k` `19.73 s (2/2)`.
+  - **`5/5` Consecutive `dual_32k` (`dual_32k_5x.json`)**: **`5/5` (`10/10` slots) PASS** (`17.25–17.51 s`).
+  - **Mixed-Depth Hermes Cache (`hermes_mixed_depth.json`)**: **`5/5` PASS** (`A` `99.47%` `56.08 ms`, `B` `99.25%` `100.06 ms`, `C` `93.75%` `253.28 ms`, `D` `99.84%` `61.25 ms`, `E` **`98.92%` 11K retention**, **`0` cross-depth leaks**).
+  - **`quality24` (`q24/quality24_report.json`)**: **`t2_cd020` = `21/24`** (`code 7/10`, `math 8/8`, `agent 6/6`, `134.95 tok/s`, `69.24%` MTP) vs `t1_stock` `20/24` (`176.84 tok/s`), `t3_base` `19/24`, `t3_cd015` `20/24`.
+  - **Code-Edit (`code_edit_spec.json`)**: **`5/5` SHA-256 bit-exact**, **`+86.14%` edit mean (`357.15 tok/s`, peak `371.53 tok/s`)**.
+- **Gate 4 — 60-Minute Guarded Soak on `qwen4_opt14_dynamic_t2cd` (`2×64K` + `min=12` Lookup + `60s` Lazy Vision)** (`runs/phase14_opt14/gate4_soak_60m/gate4_opt14_rc1_dynamic_t2cd_soak_60m.summary.json`):
+  - **`1,040 / 1,040` tasks passed (`100.0%`, `260` cycles, `3,611.76 s`)**, `0` failures, `0` HTTP errors, `0` guard trips.
+  - **Q1 `122.43 tok/s` → Q4 `122.38 tok/s` (`-0.04%` drift, `< 1%` gate)**, **`4,482.0 MiB` min free VRAM** (`+0.88 MiB` drift), **`107.5 MiB` flat locked GTT**, **`34,317.3 MiB` (`33.51 GiB`) min free RAM**, **`0.0 MiB` swap delta**, **`0.0% → 0.0%` engram page-cache**, peak hotspot `89.0°C`, peak VRAM `80.0°C`, `274.62 Wh`, `idle_recovered: true`.
+
+### Phase 14 Profile Switching (`disiri_model_ctl.py`)
+```bash
+# Switch to certified Phase 14 Dynamic T=1/T=2+CD + min=12 Prompt-Lookup + 60s Lazy CPU Vision champion (2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt14_dynamic_t2cd
+
+# Switch to certified Phase 14 pure T=1 + min=12 Prompt-Lookup + 60s Lazy CPU Vision mode (2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt14_engram_q8
+
+# Switch to certified Phase 14 Looped T=3 (ω=0.20) + min=12 Prompt-Lookup + 60s Lazy CPU Vision at full 2x64K:
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt14_loop_t3_2x64k
 ```

@@ -1,0 +1,42 @@
+{
+  "track": "14C",
+  "title": "Targeted Selective Mixed-Precision Hybrid GGUF Evaluation",
+  "verdict": "RETAINED_UD_Q4_K_XL",
+  "candidate": {
+    "name": "Qwen4-35B-A3B-Opt14C-Hybrid (lossless binary splice: UD-Q4_K_XL base keeping Q8_0 attn_qkv_gate + UD-Q5_K_M output.weight Q8_0, token_embd Q5_K, blk.40 MTP Q6_K, L12..23 looped core MoE Q5_K/Q6_K)",
+    "size_gib": 24.184,
+    "delta_vs_ud_q4_k_xl_gib": 1.163,
+    "upgraded_tensors": 47
+  },
+  "gate1_d3cold": {
+    "passed": false,
+    "runtime_status": "suspended",
+    "wakeup_s": 1.575,
+    "free_vram_mib": 3910.6,
+    "gtt_mib": 117.9,
+    "swap_delta_mib": 115.3,
+    "reason": "Violated strict 0.0 MiB active swap Gate 1 invariant (+115.3 MiB host swap during 20s D3cold VRAM eviction)"
+  },
+  "qualify10_comparison": {
+    "opt14c_hybrid": {
+      "passed": "10/10",
+      "agg_decode_tok_s": 131.62,
+      "mean_decode_tok_s": 133.87,
+      "mtp_d2_accepted": 917,
+      "mtp_d2_drafted": 1264,
+      "mtp_d2_accept_pct": 72.55
+    },
+    "ud_q4_k_xl_ref": {
+      "passed": "10/10",
+      "agg_decode_tok_s": 135.37,
+      "mean_decode_tok_s": 137.37,
+      "mtp_d2_accepted": 1017,
+      "mtp_d2_drafted": 1406,
+      "mtp_d2_accept_pct": 72.33
+    },
+    "delta_agg_tok_s_pct": -2.77,
+    "delta_mean_tok_s_pct": -2.55,
+    "delta_mtp_accept_pp": 0.22
+  },
+  "reason": "Failed Gate 1 zero-swap D3cold (+115.3 MiB swap) and failed MTP acceptance lift (+0.22 pp vs >= +2.0 pp gate) at -2.77% decode throughput cost. UD-Q4_K_XL retained as certified default."
+}

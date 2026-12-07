@@ -27,16 +27,23 @@ builds/qwen4-opt11-rc1/*
 !builds/qwen4-opt12-rc1/
 builds/qwen4-opt12-rc1/*
 !builds/qwen4-opt12-rc1/SHA256SUMS
+!builds/qwen4-opt13-rc1/
+builds/qwen4-opt13-rc1/*
+!builds/qwen4-opt13-rc1/SHA256SUMS
+!builds/qwen4-opt14-rc1/
+builds/qwen4-opt14-rc1/*
+!builds/qwen4-opt14-rc1/SHA256SUMS
 
 # Model weights
 *.gguf
 *.gguf_file
 *.bin.part
 
-# Verbose server, perf, and backend-ops logs (structured JSON/JSONL evidence stays tracked)
+# Verbose server, perf, and backend-ops logs & intermediate checkpoints (structured JSON/JSONL evidence stays tracked)
 runs/**/*.log
 *.server.log
 *.vkperf.log
+*.ckpt.json
 
 # Python & editor artifacts
 __pycache__/

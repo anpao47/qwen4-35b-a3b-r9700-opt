@@ -40,6 +40,42 @@ import qwen4_eval as q4e
 
 _MODELS_DIR = Path(os.environ.get("MODELS_DIR", str(Path.home() / "Models")))
 DEFAULT_LOOP_T2 = str(_MODELS_DIR / "qwen4-35b-a3b/looped-qwen4-35b-a3b/loop_qwen4_35b_t2.gguf")
+DEFAULT_LOOP_T3 = str(_MODELS_DIR / "qwen4-35b-a3b/looped-qwen4-35b-a3b/loop_qwen4_35b_t3.gguf")
+
+
+def parse_arm_spec(arm: str, default_omega: float = 0.20) -> Tuple[int, float]:
+    """Parse arm label into (loop_depth, loop_cd_omega).
+
+    Supported forms:
+      - 't1' -> (1, 0.0)
+      - 't2' -> (2, 0.0)
+      - 't2cd' -> (2, default_omega)
+      - 't3' -> (3, 0.0)
+      - 't3cd' -> (3, default_omega)
+      - 't2_w0.15', 't2cd_025', 't3_w0.20', etc.
+    """
+    a = arm.strip().lower()
+    if a == "t1":
+        return 1, 0.0
+    if a == "t2":
+        return 2, 0.0
+    if a == "t2cd":
+        return 2, default_omega
+    if a == "t3":
+        return 3, 0.0
+    if a == "t3cd":
+        return 3, default_omega
+    m = re.fullmatch(r"t([123])(?:cd)?_w?([0-9]+(?:\.[0-9]+)?)", a)
+    if m:
+        depth = int(m.group(1))
+        raw_w = m.group(2)
+        if "." in raw_w:
+            omega = float(raw_w)
+        else:
+            # e.g. 015 -> 0.15, 020 -> 0.20, 25 -> 0.25
+            omega = float(f"0.{raw_w.lstrip('0') or '0'}") if raw_w.startswith("0") else float(raw_w) / 100.0
+        return depth, omega
+    raise ValueError(f"Unknown arm spec: {arm}")
 
 
 def extract_aime_answer(text: str) -> Optional[int]:
@@ -226,7 +262,8 @@ def select_datasets(dataset_dir: Path, n_aime: int, n_lcb: int, seed: int = 2026
     return aime, lcb
 
 
-def query_model(port: int, prompt: str, arm: str, seed: int, max_tokens: int) -> Dict[str, Any]:
+def query_model(port: int, prompt: str, arm: str, seed: int, max_tokens: int, default_omega: float = 0.20) -> Dict[str, Any]:
+    depth, omega = parse_arm_spec(arm, default_omega=default_omega)
     body: Dict[str, Any] = {
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
@@ -235,18 +272,9 @@ def query_model(port: int, prompt: str, arm: str, seed: int, max_tokens: int) ->
         "top_k": 20,
         "seed": seed,
         "chat_template_kwargs": {"enable_thinking": True},
+        "loop_depth": depth,
+        "loop_cd_omega": omega,
     }
-    if arm == "t1":
-        body["loop_depth"] = 1
-        body["loop_cd_omega"] = 0.0
-    elif arm == "t2":
-        body["loop_depth"] = 2
-        body["loop_cd_omega"] = 0.0
-    elif arm == "t2cd":
-        body["loop_depth"] = 2
-        body["loop_cd_omega"] = 0.20
-    else:
-        raise ValueError(f"Unknown arm: {arm}")
 
     t0 = time.monotonic()
     req = urllib.request.Request(
@@ -254,7 +282,7 @@ def query_model(port: int, prompt: str, arm: str, seed: int, max_tokens: int) ->
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=360) as r:
+    with urllib.request.urlopen(req, timeout=900) as r:
         d = json.loads(r.read())
     wall_s = time.monotonic() - t0
     msg = d["choices"][0]["message"]
@@ -287,10 +315,13 @@ def main() -> int:
     ap.add_argument("--model", default=q4e.DEFAULT_MODEL)
     ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
     ap.add_argument("--loop-adapter", default=DEFAULT_LOOP_T2)
+    ap.add_argument("--loop-adapter-t3", default=DEFAULT_LOOP_T3)
+    ap.add_argument("--dual-sidecar", action="store_true", help="Pass both --loop-adapter and --loop-adapter-t3 to a single server")
+    ap.add_argument("--omega", type=float, default=0.20, help="Default LoopCD omega for 't2cd'/'t3cd'")
     ap.add_argument("--dataset-dir", default="runs/phase13_opt13/13c2/datasets")
     ap.add_argument("--n-aime", type=int, default=30)
     ap.add_argument("--n-lcb", type=int, default=60)
-    ap.add_argument("--max-tokens", type=int, default=8192)
+    ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--arms", default="t1,t2,t2cd")
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--port", type=int, default=18138)
@@ -298,6 +329,7 @@ def main() -> int:
     args = ap.parse_args()
 
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    arm_specs = {a: parse_arm_spec(a, default_omega=args.omega) for a in arms}
     aime, lcb = select_datasets(Path(args.dataset_dir), args.n_aime, args.n_lcb)
     print(f"Loaded paired eval: AIME2025={len(aime)}, LCB_v6={len(lcb)} | arms={arms} | max_tokens={args.max_tokens}", flush=True)
 
@@ -350,25 +382,32 @@ def main() -> int:
     dvm3 = Path.home() / "Projects/DISIRI_MODEL_OPTIMIZATION/profiles/draft_vocab_qwen4_dvm3_32k_64k_128k.bin"
     if dvm3.exists():
         env.setdefault("LLAMA_MTP_DRAFT_VOCAB_MAP", str(dvm3))
-    cmd = [
-        args.server_bin,
-        "-m", args.model,
-        "--ple", args.engram,
-        "--loop-adapter", args.loop_adapter,
-        "--loop-cd-omega", "0.20",
-        "--device", "Vulkan1", "--split-mode", "none", "-ngl", "999", "--fit", "off",
-        "-ot", "per_layer_token_embd=CPU",
-        "--load-mode", "none", "--lazy-mode", "off",
-        "--flash-attn", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-        "--parallel", str(args.concurrency), "--no-kv-unified",
-        "--ctx-size", str(args.concurrency * 65536),
-        "--batch-size", "1024", "--ubatch-size", "1024",
-        "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
-        "--slot-prompt-similarity", "0.50",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--backend-sampling",
-        "--jinja", "--reasoning-budget", "-1", "--metrics",
-        "--host", "127.0.0.1", "--port", str(args.port),
-    ]
+
+    def build_server_cmd(adapter_mode: str) -> List[str]:
+        cmd = [
+            args.server_bin,
+            "-m", args.model,
+            "--ple", args.engram,
+            "--device", "Vulkan1", "--split-mode", "none", "-ngl", "999", "--fit", "off",
+            "-ot", "per_layer_token_embd=CPU",
+            "--load-mode", "none", "--lazy-mode", "off",
+            "--flash-attn", "on", "-ctk", "q8_0", "-ctv", "q8_0",
+            "--parallel", str(args.concurrency), "--no-kv-unified",
+            "--ctx-size", str(args.concurrency * 65536),
+            "--batch-size", "1024", "--ubatch-size", "1024",
+            "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
+            "--slot-prompt-similarity", "0.50",
+            "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--backend-sampling",
+            "--jinja", "--reasoning-budget", "-1", "--metrics",
+            "--host", "127.0.0.1", "--port", str(args.port),
+        ]
+        if adapter_mode == "dual":
+            cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-adapter-t3", args.loop_adapter_t3, "--loop-cd-omega", f"{args.omega:.2f}"])
+        elif adapter_mode == "t3":
+            cmd.extend(["--loop-adapter", args.loop_adapter_t3, "--loop-cd-omega", f"{args.omega:.2f}"])
+        else:
+            cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", f"{args.omega:.2f}"])
+        return cmd
 
     results: Dict[str, List[Dict[str, Any]]] = {a: [] for a in arms}
     out_path = Path(args.out_json)
@@ -382,74 +421,96 @@ def main() -> int:
             for rec in arr:
                 done_keys[(a, rec["id"])] = rec
 
+    # Partition arms by required adapter mode so we never truncate t3 weights to T=2!
+    if args.dual_sidecar:
+        arm_groups: List[Tuple[str, List[str]]] = [("dual", arms)]
+    else:
+        t12_arms = [a for a in arms if arm_specs[a][0] <= 2]
+        t3_arms = [a for a in arms if arm_specs[a][0] == 3]
+        arm_groups = []
+        if t12_arms:
+            arm_groups.append(("t2", t12_arms))
+        if t3_arms:
+            arm_groups.append(("t3", t3_arms))
+
     t_all = time.monotonic()
-    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        for _ in range(240):
-            if p.poll() is not None:
-                raise RuntimeError("llama-server exited early")
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{args.port}/health", timeout=1) as r:
-                    if r.status == 200:
-                        break
-            except Exception:
-                time.sleep(0.5)
+    for adapter_mode, group_arms in arm_groups:
+        # Skip launching server if all tasks in this group are already in checkpoint
+        if all((a, t["id"]) in done_keys for a in group_arms for t in tasks):
+            for a in group_arms:
+                results[a] = [done_keys[(a, t["id"])] for t in tasks]
+            continue
 
-        def eval_one(arm: str, task: Dict[str, Any]) -> Dict[str, Any]:
-            if (arm, task["id"]) in done_keys:
-                return done_keys[(arm, task["id"])]
-            resp = query_model(args.port, task["prompt"], arm, task["seed"], args.max_tokens)
-            if task["suite"] == "aime2025":
-                ans = extract_aime_answer(resp["content"])
-                if ans is None:
-                    ans = extract_aime_answer(resp["reasoning"])
-                passed = (ans == task["expected"])
-                detail = f"got={ans} exp={task['expected']}"
-            else:
-                code = extract_python_code(resp["content"])
-                passed, detail = grade_lcb_problem(task["lcb_item"], code)
-            return {
-                "id": task["id"],
-                "suite": task["suite"],
-                "difficulty": task["difficulty"],
-                "arm": arm,
-                "passed": passed,
-                "detail": detail,
-                "finish_reason": resp["finish_reason"],
-                "predicted_n": resp["predicted_n"],
-                "tok_s": resp["tok_s"],
-                "wall_s": resp["wall_s"],
-            }
-
-        for arm in arms:
-            t_arm = time.monotonic()
-            with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
-                futs = {ex.submit(eval_one, arm, t): t for t in tasks}
-                arm_recs: List[Dict[str, Any]] = []
-                for fut in concurrent.futures.as_completed(futs):
-                    rec = fut.result()
-                    arm_recs.append(rec)
-                    done_keys[(arm, rec["id"])] = rec
-                    if len(arm_recs) % 10 == 0 or len(arm_recs) == len(tasks):
-                        a_pass = sum(1 for r in arm_recs if r["suite"] == "aime2025" and r["passed"])
-                        a_tot = sum(1 for r in arm_recs if r["suite"] == "aime2025")
-                        l_pass = sum(1 for r in arm_recs if r["suite"] == "lcb_v6" and r["passed"])
-                        l_tot = sum(1 for r in arm_recs if r["suite"] == "lcb_v6")
-                        mean_tg = sum(r["tok_s"] for r in arm_recs) / max(len(arm_recs), 1)
-                        print(f"[{arm}] {len(arm_recs)}/{len(tasks)} | AIME={a_pass}/{a_tot} LCB={l_pass}/{l_tot} | mean_tg={mean_tg:.1f} tok/s | elapsed={time.monotonic()-t_arm:.0f}s", flush=True)
-                        # Save checkpoint
-                        ckpt_obj = {a: [v for (ka, _), v in done_keys.items() if ka == a] for a in arms}
-                        ckpt_path.write_text(json.dumps(ckpt_obj))
-            # Sort back to canonical task order
-            by_id = {r["id"]: r for r in arm_recs}
-            results[arm] = [by_id[t["id"]] for t in tasks]
-    finally:
-        p.terminate()
+        cmd = build_server_cmd(adapter_mode)
+        print(f"Launching server (mode={adapter_mode}) for arms={group_arms} ...", flush=True)
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            p.wait(timeout=15)
-        except Exception:
-            p.kill()
-        time.sleep(2.0)
+            for _ in range(240):
+                if p.poll() is not None:
+                    raise RuntimeError(f"llama-server exited early (mode={adapter_mode})")
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{args.port}/health", timeout=1) as r:
+                        if r.status == 200:
+                            break
+                except Exception:
+                    time.sleep(0.5)
+
+            def eval_one(arm: str, task: Dict[str, Any]) -> Dict[str, Any]:
+                if (arm, task["id"]) in done_keys:
+                    return done_keys[(arm, task["id"])]
+                resp = query_model(args.port, task["prompt"], arm, task["seed"], args.max_tokens, default_omega=args.omega)
+                if task["suite"] == "aime2025":
+                    ans = extract_aime_answer(resp["content"])
+                    if ans is None:
+                        ans = extract_aime_answer(resp["reasoning"])
+                    passed = (ans == task["expected"])
+                    detail = f"got={ans} exp={task['expected']}"
+                else:
+                    code = extract_python_code(resp["content"])
+                    passed, detail = grade_lcb_problem(task["lcb_item"], code)
+                return {
+                    "id": task["id"],
+                    "suite": task["suite"],
+                    "difficulty": task["difficulty"],
+                    "arm": arm,
+                    "passed": passed,
+                    "detail": detail,
+                    "finish_reason": resp["finish_reason"],
+                    "predicted_n": resp["predicted_n"],
+                    "tok_s": resp["tok_s"],
+                    "wall_s": resp["wall_s"],
+                }
+
+            for arm in group_arms:
+                t_arm = time.monotonic()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
+                    futs = {ex.submit(eval_one, arm, t): t for t in tasks}
+                    arm_recs: List[Dict[str, Any]] = []
+                    for fut in concurrent.futures.as_completed(futs):
+                        rec = fut.result()
+                        arm_recs.append(rec)
+                        done_keys[(arm, rec["id"])] = rec
+                        if len(arm_recs) % 10 == 0 or len(arm_recs) == len(tasks):
+                            a_pass = sum(1 for r in arm_recs if r["suite"] == "aime2025" and r["passed"])
+                            a_tot = sum(1 for r in arm_recs if r["suite"] == "aime2025")
+                            l_pass = sum(1 for r in arm_recs if r["suite"] == "lcb_v6" and r["passed"])
+                            l_tot = sum(1 for r in arm_recs if r["suite"] == "lcb_v6")
+                            trunc_n = sum(1 for r in arm_recs if r["finish_reason"] == "length")
+                            mean_tg = sum(r["tok_s"] for r in arm_recs) / max(len(arm_recs), 1)
+                            print(f"[{arm}] {len(arm_recs)}/{len(tasks)} | AIME={a_pass}/{a_tot} LCB={l_pass}/{l_tot} | trunc={trunc_n} | mean_tg={mean_tg:.1f} tok/s | elapsed={time.monotonic()-t_arm:.0f}s", flush=True)
+                            # Save checkpoint preserving all completed arms
+                            all_arm_keys = sorted({ka for (ka, _) in done_keys.keys()})
+                            ckpt_obj = {a: [v for (ka, _), v in done_keys.items() if ka == a] for a in all_arm_keys}
+                            ckpt_path.write_text(json.dumps(ckpt_obj))
+                by_id = {r["id"]: r for r in arm_recs}
+                results[arm] = [by_id[t["id"]] for t in tasks]
+        finally:
+            p.terminate()
+            try:
+                p.wait(timeout=15)
+            except Exception:
+                p.kill()
+            time.sleep(2.5)
 
     # Summarize paired statistics
     summary: Dict[str, Any] = {
@@ -484,14 +545,24 @@ def main() -> int:
             "lcb_hard": stat_slice([r for r in recs if r["difficulty"] == "hard"]),
         }
 
-    pairs = [("t1", "t2"), ("t1", "t2cd"), ("t2", "t2cd")]
+    pairs: List[Tuple[str, str]] = []
+    if len(arms) >= 2:
+        anchor = "t1" if "t1" in results else arms[0]
+        for b in arms:
+            if b != anchor:
+                pairs.append((anchor, b))
+        # Also compare every other pair of arms with depth >= 2
+        for i in range(len(arms)):
+            for j in range(i + 1, len(arms)):
+                if arms[i] != anchor and arms[j] != anchor:
+                    pairs.append((arms[i], arms[j]))
     for a, b in pairs:
         if a not in results or b not in results:
             continue
         comp: Dict[str, Any] = {}
-        for scope in ["overall", "aime2025", "lcb_v6"]:
-            ra = [r for r in results[a] if scope == "overall" or r["suite"] == scope]
-            rb = [r for r in results[b] if scope == "overall" or r["suite"] == scope]
+        for scope in ["overall", "aime2025", "lcb_v6", "lcb_hard"]:
+            ra = [r for r in results[a] if scope == "overall" or r["suite"] == scope or (scope == "lcb_hard" and r["difficulty"] == "hard")]
+            rb = [r for r in results[b] if scope == "overall" or r["suite"] == scope or (scope == "lcb_hard" and r["difficulty"] == "hard")]
             a_only = sum(1 for x, y in zip(ra, rb) if x["passed"] and not y["passed"])
             b_only = sum(1 for x, y in zip(ra, rb) if not x["passed"] and y["passed"])
             both = sum(1 for x, y in zip(ra, rb) if x["passed"] and y["passed"])

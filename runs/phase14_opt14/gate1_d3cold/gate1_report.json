@@ -1,0 +1,55 @@
+{
+  "profile": "qwen4_opt14_dynamic_t2cd",
+  "mmproj_idle_unload_s": 60,
+  "modalities": {
+    "vision": true,
+    "video": false,
+    "audio": false
+  },
+  "text_smoke": {
+    "pass": true,
+    "reply": "399",
+    "wall_s": 0.154,
+    "tok_s": 93.44,
+    "rss_before_mib": 21532.6,
+    "rss_after_mib": 21539.0,
+    "text_bypassed_mmproj": true
+  },
+  "vision_smokes": {
+    "diagram": {
+      "pass": true,
+      "wall_s": 1.303,
+      "tok_s": 137.54
+    },
+    "code_bug": {
+      "pass": true,
+      "wall_s": 1.316,
+      "tok_s": 134.69
+    },
+    "chart_ocr": {
+      "pass": true,
+      "wall_s": 1.253,
+      "tok_s": 152.36
+    }
+  },
+  "active_free_vram_mib": 5010.0,
+  "active_added_gtt_mib": 104.7,
+  "active_swap_delta_mib": 4.2,
+  "rss_peak_vision_mib": 22788.2,
+  "d3cold": {
+    "runtime_status": "suspended",
+    "cold_ram_avail_mib": 7479.1,
+    "swap_delta_mib": 223.1,
+    "rss_after_unload_mib": 21790.4,
+    "mmproj_unloaded": true
+  },
+  "post_d3cold_vision_wakeup": {
+    "pass": true,
+    "wall_s": 2.394,
+    "tok_s": 130.46,
+    "free_vram_mib": 5019.2,
+    "added_gtt_mib": 107.0,
+    "reply": "NOMINAL"
+  },
+  "idle_recovered": true
+}

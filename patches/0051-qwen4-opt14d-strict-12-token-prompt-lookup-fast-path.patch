@@ -1,0 +1,262 @@
+From 1f19e83892df338ab48713bc0bdb8aca1199505d Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 17:58:14 -0500
+Subject: [PATCH] qwen4-opt14d: strict >=12-token prompt-lookup fast-path
+ before draft-mtp and skip inactive backend sampler chains
+
+---
+ common/arg.cpp         |  10 +++
+ common/common.h        |  11 +++-
+ common/speculative.cpp | 138 ++++++++++++++++++++++++++++++++++++++++-
+ src/llama-graph.cpp    |   7 ++-
+ 4 files changed, 163 insertions(+), 3 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index b661a888a..bf0f2ac1f 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4277,6 +4277,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.speculative.draft.n_max = value;
+         }
+     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_MAX"));
++    add_opt(common_arg(
++        {"--spec-mtp-lookup-min"}, "N",
++        string_format("minimum exact trailing token match length for prompt-lookup fast-path before draft-mtp (0 = disabled, default: %d)", params.speculative.draft.mtp_lookup_min),
++        [](common_params & params, int value) {
++            if (value < 0) {
++                throw std::invalid_argument("invalid value");
++            }
++            params.speculative.draft.mtp_lookup_min = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_MTP_LOOKUP_MIN"));
+     add_opt(common_arg(
+         {"--spec-draft-n-min"}, "N",
+         string_format("minimum number of draft tokens to use for speculative decoding (default: %d)", params.speculative.draft.n_min),
+diff --git a/common/common.h b/common/common.h
+index 0b23d342b..01a3c76b0 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -345,6 +345,7 @@ struct common_params_model {
+ struct common_params_speculative_draft {
+     int32_t n_max = 3; // maximum number of tokens to draft during speculative decoding
+     int32_t n_min = 0; // minimum number of draft tokens to use for speculative decoding
++    int32_t mtp_lookup_min = 12; // min exact trailing token match for prompt-lookup fast-path before draft-mtp (0 = off)
+ 
+     float p_split = 0.1f; // speculative decoding split probability
+     float p_min   = 0.0f; // minimum speculative decoding probability (greedy)
+@@ -425,7 +426,15 @@ struct common_params_speculative {
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+         });
+ 
+-        return needs_rs_seq ? draft.n_max : 0u;
++        if (!needs_rs_seq) {
++            return 0u;
++        }
++        uint32_t n_rs = (uint32_t) draft.n_max;
++        if (draft.mtp_lookup_min > 0 &&
++            std::find(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != types.end()) {
++            n_rs = std::max<uint32_t>(n_rs, 6u);
++        }
++        return n_rs;
+     }
+ };
+ 
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 9de1d399d..8ca0bba5b 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1968,8 +1968,122 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     int32_t n_batch_tgt = 0;
+     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
+ 
++    // Phase 14D: Exact long-span (>= mtp_lookup_min) CPU prompt-lookup fast-path before ctx_dft
++    struct mtp_lookup_index {
++        static constexpr uint32_t TABLE_BITS = 16u;
++        static constexpr uint32_t TABLE_SIZE = 1u << TABLE_BITS;
++        static constexpr uint32_t TABLE_MASK = TABLE_SIZE - 1u;
++        static constexpr uint32_t INVALID    = 0xFFFFFFFFu;
++
++        struct bucket {
++            uint32_t p[4] = { INVALID, INVALID, INVALID, INVALID };
++        };
++
++        // Prompt-only index: indexes only input/tool context from begin() so repetitive
++        // generated JSON/lists never false-trigger, while file edits & tool quotes hit 100%.
++        std::vector<llama_token> prompt_hist;
++        std::vector<bucket>      table;
++        int32_t                  indexed_k = 0;
++
++        static inline uint64_t hash_window(const llama_token * ptr, int32_t k, llama_token last_override, bool use_override) {
++            uint64_t h = 0x9e3779b97f4a7c15ULL ^ (uint64_t) k;
++            const int32_t n_main = use_override ? (k - 1) : k;
++            for (int32_t i = 0; i < n_main; ++i) {
++                uint64_t x = (uint64_t) (uint32_t) ptr[i] + 0x9e3779b97f4a7c15ULL;
++                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
++                x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
++                h = (h * 0x100000001b3ULL) ^ (x ^ (x >> 31));
++            }
++            if (use_override) {
++                uint64_t x = (uint64_t) (uint32_t) last_override + 0x9e3779b97f4a7c15ULL;
++                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
++                x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
++                h = (h * 0x100000001b3ULL) ^ (x ^ (x >> 31));
++            }
++            return h;
++        }
++
++        inline void insert_pos(uint32_t end_pos, int32_t k) {
++            const uint64_t h = hash_window(prompt_hist.data() + (end_pos + 1u - (uint32_t) k), k, 0, false);
++            auto & b = table[h & TABLE_MASK];
++            if (b.p[0] == end_pos) {
++                return;
++            }
++            b.p[3] = b.p[2];
++            b.p[2] = b.p[1];
++            b.p[1] = b.p[0];
++            b.p[0] = end_pos;
++        }
++
++        void reset_and_index(const llama_tokens & prompt, int32_t k) {
++            if (k <= 0) {
++                return;
++            }
++            if (table.size() != TABLE_SIZE) {
++                table.resize(TABLE_SIZE);
++            }
++            std::fill(table.begin(), table.end(), bucket{});
++            prompt_hist = prompt;
++            indexed_k = k;
++            const uint32_t n = (uint32_t) prompt_hist.size();
++            for (uint32_t end_pos = (uint32_t) (k - 1); end_pos < n; ++end_pos) {
++                insert_pos(end_pos, k);
++            }
++        }
++
++        bool sync_and_query(const llama_tokens & prompt, llama_token id_last, int32_t k, int32_t max_emit, llama_tokens & out) {
++            if (k <= 0 || max_emit < 3 || (int32_t) prompt.size() < k - 1) {
++                return false;
++            }
++            // If begin() was bypassed or slot prefix changed, index current prompt once
++            if (indexed_k != k || table.size() != TABLE_SIZE ||
++                prompt.size() < prompt_hist.size() ||
++                (!prompt_hist.empty() && (prompt[0] != prompt_hist[0] || prompt[prompt_hist.size() - 1] != prompt_hist.back()))) {
++                reset_and_index(prompt, k);
++            }
++            const uint32_t h_sz = (uint32_t) prompt_hist.size();
++            if (h_sz < (uint32_t) k + 3u) {
++                return false;
++            }
++            const llama_token * q_prefix = prompt.data() + (prompt.size() - (size_t) (k - 1));
++            const uint64_t h = hash_window(q_prefix, k, id_last, true);
++            const auto & b = table[h & TABLE_MASK];
++            for (int slot = 0; slot < 4; ++slot) {
++                const uint32_t cand_end = b.p[slot];
++                if (cand_end == INVALID || cand_end < (uint32_t) (k - 1) || cand_end + 3u >= h_sz) {
++                    continue;
++                }
++                if (prompt_hist[cand_end] != id_last) {
++                    continue;
++                }
++                const llama_token * h_prefix = prompt_hist.data() + (cand_end - (uint32_t) (k - 1));
++                bool eq = true;
++                for (int32_t j = 0; j < k - 1; ++j) {
++                    if (h_prefix[j] != q_prefix[j]) {
++                        eq = false;
++                        break;
++                    }
++                }
++                if (eq) {
++                    const int32_t avail  = (int32_t) (h_sz - (cand_end + 1u));
++                    const int32_t n_emit = std::min<int32_t>(avail, std::min<int32_t>(max_emit, 6));
++                    if (n_emit >= 3) {
++                        out.reserve(out.size() + (size_t) n_emit);
++                        for (int32_t j = 0; j < n_emit; ++j) {
++                            out.push_back(prompt_hist[cand_end + 1u + (uint32_t) j]);
++                        }
++                        return true;
++                    }
++                }
++            }
++            return false;
++        }
++    };
++    std::vector<mtp_lookup_index> mtp_lookups;
++
+     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
+-        : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
++        : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq,
++                std::max<int32_t>(params.draft.n_max, params.draft.mtp_lookup_min > 0 ? 6 : 0))
+         , params(params.draft)
+     {
+         auto * ctx_tgt = this->params.ctx_tgt;
+@@ -2045,6 +2159,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+         n_batch_tgt = (int32_t) llama_n_batch(ctx_tgt);
+         verify_row0.assign(n_seq, -1);
++        mtp_lookups.resize(n_seq);
+ 
+         // shared memory and chained heads keep the host rows
+         if (!is_mem_shared && !chain_heads) {
+@@ -2078,6 +2193,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
+         // reset here rather than per round, or two identical requests differ
+         common_sampler_reset(smpls[seq_id].get());
++        if (params.mtp_lookup_min > 0 && seq_id >= 0 && seq_id < (llama_seq_id) mtp_lookups.size()) {
++            mtp_lookups[seq_id].reset_and_index(prompt, params.mtp_lookup_min);
++        }
+ 
+         const int32_t N = (int32_t) prompt.size();
+         if (N <= 0) {
+@@ -2259,6 +2377,19 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 continue;
+             }
+ 
++            // Phase 14D: Strict long-span (>= mtp_lookup_min) exact prompt-lookup fast-path before ctx_dft
++            if (params.mtp_lookup_min > 0 && dp.prompt != nullptr && dp.n_max >= 3 &&
++                seq_id < (llama_seq_id) mtp_lookups.size()) {
++                const int32_t max_emit = std::min<int32_t>(6, dp.n_max);
++                if (mtp_lookups[seq_id].sync_and_query(*dp.prompt, dp.id_last, params.mtp_lookup_min, max_emit, *dp.result)) {
++                    if (dp.result_q) {
++                        dp.result_q->clear();
++                    }
++                    dp.result_q = nullptr;
++                    continue;
++                }
++            }
++
+             n_drafting++;
+             drafting[seq_id] = true;
+             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
+@@ -3031,6 +3162,11 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+             case COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:
++                n_max = std::max(n_max, std::max(0, spec->draft.n_max));
++                if (spec->draft.mtp_lookup_min > 0) {
++                    n_max = std::max(n_max, 6);
++                }
++                break;
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2:
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index e14fd2a86..8c865a36d 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -4800,7 +4800,12 @@ void llm_graph_context::build_sampling() const {
+         const auto it = sampling_rows.find(seq_id);
+         const auto & rows = it != sampling_rows.end() ? it->second : no_rows;
+ 
+-        for (uint32_t i = 0; i < cparams.n_outputs_max_per_seq; ++i) {
++        // During reserve (ubatch.data == nullptr), keep full n_outputs_max_per_seq chains for worst-case allocation.
++        // At runtime, allow_reuse() already verifies identical ubatch.output/seq_id, so skip inactive dummy chains.
++        const uint32_t n_chains = (ubatch.data == nullptr)
++            ? cparams.n_outputs_max_per_seq
++            : std::min<uint32_t>(cparams.n_outputs_max_per_seq, (uint32_t) rows.size());
++        for (uint32_t i = 0; i < n_chains; ++i) {
+             const bool     active = i < rows.size();
+             const uint32_t row    = active ? rows[i] : 0;
+             const int      i_out  = active ? 1       : 0;
+-- 
+2.43.0
+

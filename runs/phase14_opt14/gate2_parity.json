@@ -1,0 +1,11 @@
+{
+  "build": "qwen4-opt14-rc1",
+  "commit": "1f19e8389",
+  "backend": "Vulkan1",
+  "test_backend_ops_passed": 25721,
+  "test_backend_ops_total": 25721,
+  "test_backend_ops_rc": 0,
+  "verify_loop_math_t2": "PASS_BIT_EXACT",
+  "verify_loop_math_t3": "PASS_BIT_EXACT",
+  "passed": true
+}
