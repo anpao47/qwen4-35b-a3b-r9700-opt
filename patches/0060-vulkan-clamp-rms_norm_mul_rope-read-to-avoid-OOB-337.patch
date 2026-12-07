@@ -1,0 +1,40 @@
+From 4c5b6ab17061998a6728f03b91d454611bc2b726 Mon Sep 17 00:00:00 2001
+From: Ruben Ortlam <rortlam@redhat.com>
+Date: Sat, 5 Dec 2026 11:00:17 +0100
+Subject: [PATCH 60/61] vulkan: clamp rms_norm_mul_rope read to avoid OOB
+ (#33705)
+
+* vulkan: clamp rms_norm_mul_rope read to avoid OOB
+
+* add comments to mark as workaround
+---
+ ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp b/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
+index 350eeb401..e0c2dc048 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
+@@ -90,7 +90,8 @@ void rms_norm(uint num_iters) {
+ 
+ #if RMS_NORM_ROPE_FUSION
+             for (uint col = tid; col < ncols; col += BLOCK_SIZE) {
+-                const FLOAT_TYPE xi = FLOAT_TYPE(data_a[a_offset + col]);
++                // The min clamp is a workaround for an Nvidia compiler bug
++                const FLOAT_TYPE xi = FLOAT_TYPE(data_a[a_offset + min(col, ncols - 1)]);
+                 sum += xi * xi;
+             }
+ #else
+@@ -141,7 +142,8 @@ void rms_norm(uint num_iters) {
+ 
+ #if RMS_NORM_ROPE_FUSION
+             for (uint col = tid; col < ncols; col += BLOCK_SIZE) {
+-                FLOAT_TYPE value = scale * FLOAT_TYPE(data_a[a_offset + col]);
++                // The min clamp is a workaround for an Nvidia compiler bug
++                FLOAT_TYPE value = scale * FLOAT_TYPE(data_a[a_offset + min(col, ncols - 1)]);
+                 if (do_multiply) {
+                     value *= FLOAT_TYPE(data_b[b_offset + fastmod(col, p.ne10)]);
+                 }
+-- 
+2.43.0
+

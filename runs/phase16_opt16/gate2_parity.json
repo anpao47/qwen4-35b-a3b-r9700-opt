@@ -1,0 +1,29 @@
+{
+  "build": "qwen4-opt16-rc1",
+  "commit": "f7d35daee",
+  "backend": "Vulkan1",
+  "test_backend_ops_passed": 25721,
+  "test_backend_ops_total": 25721,
+  "test_backend_ops_rc": 0,
+  "verify_loop_math_t2": "PASS_BIT_EXACT",
+  "verify_loop_math_t3": "PASS_BIT_EXACT",
+  "concurrent_4slot_udq4_4x32k": {
+    "total_errors": 0,
+    "t1_mean_agg_wall_tok_s": 298.33,
+    "t1_mean_sum_slot_tok_s": 345.13,
+    "t2cd_mean_agg_wall_tok_s": 227.55,
+    "t2cd_mean_sum_slot_tok_s": 259.07,
+    "active_free_vram_mib": 4909.1,
+    "active_gtt_mib": 153.3
+  },
+  "concurrent_4slot_iq3s_4x64k": {
+    "total_errors": 0,
+    "t1_mean_agg_wall_tok_s": 274.65,
+    "t1_mean_sum_slot_tok_s": 322.78,
+    "t2cd_mean_agg_wall_tok_s": 219.0,
+    "t2cd_mean_sum_slot_tok_s": 249.18,
+    "active_free_vram_mib": 9983.8,
+    "active_gtt_mib": 153.3
+  },
+  "passed": true
+}

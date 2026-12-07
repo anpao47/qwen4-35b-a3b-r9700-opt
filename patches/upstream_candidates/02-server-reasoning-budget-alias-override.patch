@@ -1,0 +1,41 @@
+From d7afbb8f6c9acb020edc26085d8c13b24808fc46 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Mon, 7 Dec 2026 01:51:43 -0500
+Subject: [PATCH] qwen4-opt15a: accept per-request reasoning_budget alias and
+ explicit -1 override
+
+---
+ tools/server/server-common.cpp | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index f033ce8d6..8ed600a8c 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -1767,10 +1767,19 @@ json oaicompat_chat_params_parse(
+ 
+     // Reasoning budget: pass parameters through to sampling layer
+     {
+-        int reasoning_budget = json_value(body, "reasoning_budget_tokens",
+-                               json_value(body, "thinking_budget_tokens", -1));
+-        if (reasoning_budget == -1) {
+-            reasoning_budget = opt.reasoning_budget;
++        const bool has_budget =
++            body.contains("reasoning_budget_tokens") ||
++            body.contains("thinking_budget_tokens") ||
++            body.contains("reasoning_budget");
++        int reasoning_budget = opt.reasoning_budget;
++        if (has_budget) {
++            if (body.contains("reasoning_budget_tokens")) {
++                reasoning_budget = json_value(body, "reasoning_budget_tokens", opt.reasoning_budget);
++            } else if (body.contains("thinking_budget_tokens")) {
++                reasoning_budget = json_value(body, "thinking_budget_tokens", opt.reasoning_budget);
++            } else {
++                reasoning_budget = json_value(body, "reasoning_budget", opt.reasoning_budget);
++            }
+         }
+ 
+         if (!out_session.thinking_end_tags().empty()) {
+-- 
+2.43.0
+

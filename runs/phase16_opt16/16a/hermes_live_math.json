@@ -1,0 +1,29 @@
+{
+  "mode": "math",
+  "k": 2,
+  "answer": "16",
+  "votes": {
+    "16": 2
+  },
+  "chosen_idx": 0,
+  "content": "## Setting Up\n\nI want to compute $2^{100} \\bmod 17$.\n\n**Finding the pattern of powers of 2 mod 17:**\n\n$$2^1 \\equiv 2,\\quad 2^2 \\equiv 4,\\quad 2^3 \\equiv 8,\\quad 2^4 \\equiv 16$$\n$$2^5 \\equiv 32 \\equiv 15,\\quad 2^6 \\equiv 30 \\equiv 13,\\quad 2^7 \\equiv 26 \\equiv 9,\\quad 2^8 \\equiv 18 \\equiv 1$$\n\nSo the powers of 2 repeat with period **8** modulo 17.\n\n(Equivalently, Fermat's Little Theorem gives $2^{16} \\equiv 1 \\pmod{17}$, and the order 8 divides 16.)\n\n## Reducing the Exponent\n\n$$100 = 8 \\cdot 12 + 4$$\n\nTherefore:\n$$2^{100} = \\left(2^{8}\\right)^{12} \\cdot 2^{4} \\equiv 1^{12} \\cdot 16 \\equiv 16 \\pmod{17}$$\n\n## Verification\n\nNote $2^4 = 16 \\equiv -1 \\pmod{17}$, so $2^{100} = (2^4)^{25} \\equiv (-1)^{25} = -1 \\equiv 16 \\pmod{17}$. \u2713\n\n$$\\boxed{16}$$",
+  "total_wall_s": 5.522,
+  "candidates": [
+    {
+      "idx": 0,
+      "answer": "16",
+      "predicted_n": 592,
+      "tok_s": 111.29,
+      "wall_s": 5.521,
+      "finish_reason": "stop"
+    },
+    {
+      "idx": 1,
+      "answer": "16",
+      "predicted_n": 483,
+      "tok_s": 109.52,
+      "wall_s": 4.611,
+      "finish_reason": "stop"
+    }
+  ]
+}

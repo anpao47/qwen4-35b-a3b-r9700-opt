@@ -1,0 +1,27 @@
+From 4cfba3ef28f021008dcbd6d64d092f87b62788ad Mon Sep 17 00:00:00 2001
+From: Aman Gupta <amangupta052@gmail.com>
+Date: Mon, 7 Dec 2026 21:36:49 +0800
+Subject: [PATCH 59/61] server : clear the prompt of slots aborted by a failed
+ decode (#33777)
+
+---
+ tools/server/server-context.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 4c5307cf0..9c2e9a2d3 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -3908,6 +3908,9 @@ private:
+             if (slot.is_processing()) {
+                 send_error(slot, reason, ERROR_TYPE_SERVER);
+                 slot.release();
++
++                // the failed batch may not have reached the memory, so the cached prompt cannot be trusted
++                slot.prompt_clear();
+             }
+         }
+     }
+-- 
+2.43.0
+

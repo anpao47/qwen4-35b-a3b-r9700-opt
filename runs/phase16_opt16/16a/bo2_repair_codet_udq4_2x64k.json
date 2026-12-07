@@ -1,0 +1,3699 @@
+{
+  "summary": {
+    "arm": "t2_w0.20",
+    "k": 2,
+    "ctx_size": 131072,
+    "reasoning_budget": 12288,
+    "repair_budget": 8192,
+    "codet_budget": 768,
+    "enable_repair": true,
+    "enable_codet": true,
+    "total_wall_s": 5689.4,
+    "overall": {
+      "total": 40,
+      "k": 2,
+      "single_pass": 21,
+      "single_pct": 52.5,
+      "stage1_shortest_pass": 22,
+      "stage1_shortest_pct": 55.0,
+      "stage1_median_pass": 23,
+      "stage1_median_pct": 57.5,
+      "stage1_codet_pass": 23,
+      "stage1_codet_pct": 57.5,
+      "repair_shortest_pass": 23,
+      "repair_shortest_pct": 57.5,
+      "repair_median_pass": 24,
+      "repair_median_pct": 60.0,
+      "repair_codet_pass": 24,
+      "repair_codet_pct": 60.0,
+      "repair_codet_gain_vs_single_pp": 7.5,
+      "repair_codet_gain_vs_s1_shortest_pp": 5.0,
+      "oracle_stage1": 24,
+      "oracle_stage1_pct": 60.0,
+      "oracle_all": 25,
+      "oracle_all_pct": 62.5,
+      "repair_triggered": 13,
+      "repair_rescued_pub": 2,
+      "repair_rescued_full": 1,
+      "codet_triggered": 19,
+      "mean_single_wall_s": 91.84,
+      "mean_s1_wall_s": 103.83,
+      "mean_total_wall_s": 141.29,
+      "wall_ratio_vs_single": 1.538
+    },
+    "by_difficulty": {
+      "hard": {
+        "total": 20,
+        "k": 2,
+        "single_pass": 5,
+        "single_pct": 25.0,
+        "stage1_shortest_pass": 6,
+        "stage1_shortest_pct": 30.0,
+        "stage1_median_pass": 6,
+        "stage1_median_pct": 30.0,
+        "stage1_codet_pass": 6,
+        "stage1_codet_pct": 30.0,
+        "repair_shortest_pass": 6,
+        "repair_shortest_pct": 30.0,
+        "repair_median_pass": 6,
+        "repair_median_pct": 30.0,
+        "repair_codet_pass": 6,
+        "repair_codet_pct": 30.0,
+        "repair_codet_gain_vs_single_pp": 5.0,
+        "repair_codet_gain_vs_s1_shortest_pp": 0.0,
+        "oracle_stage1": 6,
+        "oracle_stage1_pct": 30.0,
+        "oracle_all": 6,
+        "oracle_all_pct": 30.0,
+        "repair_triggered": 11,
+        "repair_rescued_pub": 1,
+        "repair_rescued_full": 0,
+        "codet_triggered": 4,
+        "mean_single_wall_s": 120.19,
+        "mean_s1_wall_s": 132.0,
+        "mean_total_wall_s": 193.46,
+        "wall_ratio_vs_single": 1.61
+      },
+      "medium": {
+        "total": 20,
+        "k": 2,
+        "single_pass": 16,
+        "single_pct": 80.0,
+        "stage1_shortest_pass": 16,
+        "stage1_shortest_pct": 80.0,
+        "stage1_median_pass": 17,
+        "stage1_median_pct": 85.0,
+        "stage1_codet_pass": 17,
+        "stage1_codet_pct": 85.0,
+        "repair_shortest_pass": 17,
+        "repair_shortest_pct": 85.0,
+        "repair_median_pass": 18,
+        "repair_median_pct": 90.0,
+        "repair_codet_pass": 18,
+        "repair_codet_pct": 90.0,
+        "repair_codet_gain_vs_single_pp": 10.0,
+        "repair_codet_gain_vs_s1_shortest_pp": 10.0,
+        "oracle_stage1": 18,
+        "oracle_stage1_pct": 90.0,
+        "oracle_all": 19,
+        "oracle_all_pct": 95.0,
+        "repair_triggered": 2,
+        "repair_rescued_pub": 1,
+        "repair_rescued_full": 1,
+        "codet_triggered": 15,
+        "mean_single_wall_s": 63.49,
+        "mean_s1_wall_s": 75.66,
+        "mean_total_wall_s": 89.12,
+        "wall_ratio_vs_single": 1.404
+      }
+    }
+  },
+  "records": [
+    {
+      "id": "3793",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 44.893,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.025,
+      "total_wall_s": 50.918,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 4936,
+          "tok_s": 111.22,
+          "wall_s": 44.89,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1489,
+          "tok_s": 89.83,
+          "wall_s": 17.115,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc387_c",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 54.136,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.137,
+      "total_wall_s": 60.273,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          17.5,
+          17.5
+        ],
+        "verif_hits": [
+          3,
+          3
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 5233,
+          "tok_s": 97.26,
+          "wall_s": 54.136,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 4643,
+          "tok_s": 94.95,
+          "wall_s": 49.226,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3754",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 136.139,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 136.139,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 6059,
+          "tok_s": 86.69,
+          "wall_s": 70.586,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "\"NWSE\"\n1",
+            "expected": "3",
+            "actual": "2",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13565,
+          "tok_s": 100.09,
+          "wall_s": 136.138,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3791",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 12.347,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.551,
+      "total_wall_s": 18.898,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 1
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1150,
+          "tok_s": 99.29,
+          "wall_s": 11.992,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1177,
+          "tok_s": 98.6,
+          "wall_s": 12.347,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "abc388_d",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 66.371,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 12.366,
+      "total_wall_s": 78.737,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          0.0,
+          0.0
+        ],
+        "n_tests": 0,
+        "fallback": "median_pred"
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 6482,
+          "tok_s": 98.61,
+          "wall_s": 66.371,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 6093,
+          "tok_s": 97.63,
+          "wall_s": 62.968,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3760",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 27.429,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 7.513,
+      "total_wall_s": 34.942,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 1
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1507,
+          "tok_s": 92.24,
+          "wall_s": 16.93,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2792,
+          "tok_s": 103.68,
+          "wall_s": 27.428,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "abc397_b",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 23.401,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 7.153,
+      "total_wall_s": 30.554,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2491,
+          "tok_s": 108.8,
+          "wall_s": 23.401,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 1163,
+          "tok_s": 98.76,
+          "wall_s": 12.191,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3779",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 150.974,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 7.419,
+      "total_wall_s": 158.393,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          13.0,
+          13.0
+        ],
+        "verif_hits": [
+          3,
+          3
+        ],
+        "consensus_pts": [
+          5.0,
+          5.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 1
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_2",
+          "predicted_n": 12932,
+          "tok_s": 87.11,
+          "wall_s": 149.113,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 12970,
+          "tok_s": 86.24,
+          "wall_s": 150.974,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": false,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "3805",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 127.373,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.29,
+      "total_wall_s": 133.663,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          0.0,
+          0.0
+        ],
+        "n_tests": 0,
+        "fallback": "median_pred"
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 5806,
+          "tok_s": 89.82,
+          "wall_s": 65.339,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13240,
+          "tok_s": 104.45,
+          "wall_s": 127.372,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "3764",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 13.566,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 9.848,
+      "total_wall_s": 23.414,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          2.5,
+          0.0
+        ],
+        "verif_hits": [
+          1,
+          0
+        ],
+        "consensus_pts": [
+          0.0,
+          0.0
+        ],
+        "non_crash": [
+          1,
+          0
+        ],
+        "n_tests": 8,
+        "tied": [
+          0
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 760,
+          "tok_s": 96.48,
+          "wall_s": 8.25,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1483,
+          "tok_s": 112.42,
+          "wall_s": 13.566,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3720",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 110.803,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 8.083,
+      "total_wall_s": 118.886,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 10518,
+          "tok_s": 95.4,
+          "wall_s": 110.802,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 7387,
+          "tok_s": 88.22,
+          "wall_s": 84.375,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc400_d",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 170.742,
+      "s2_wall_s": 120.241,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 290.983,
+      "repair_triggered": true,
+      "repair_seed_idx": 1,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 4,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "10 10\n..........\n#########.\n#.......#.\n#..####.#.\n##....#.#.\n#####.#.#.\n.##.#.#.#.\n###.#.#.#.\n###.#.#.#.\n#.....#...\n1 1 7 1",
+            "expected": "1",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_42q_8a5z/sol.py\", line 120, in <module>\n    main()\n    ~~~~^^\n  File \"/tmp/lcb_pub_42q_8a5z/sol.py\", line 89, in main\n    idx = array('i', idx)\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:ain\n    idx = array('i', idx)\n          ^^^^^\nNameError: name 'array' is not defined. Did you forget to import 'array'?",
+          "predicted_n": 13995,
+          "tok_s": 82.46,
+          "wall_s": 170.742,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 4,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "10 10\n..........\n#########.\n#.......#.\n#..####.#.\n##....#.#.\n#####.#.#.\n.##.#.#.#.\n###.#.#.#.\n###.#.#.#.\n#.....#...\n1 1 7 1",
+            "expected": "1",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_6gle8zzx/sol.py\", line 107, in <module>\n    main()\n    ~~~~^^\n  File \"/tmp/lcb_pub_6gle8zzx/sol.py\", line 57, in main\n    if not visited[u] and "
+          },
+          "full_pass": false,
+          "detail": "re_test_0:line 57, in main\n    if not visited[u] and g[u] == DOT:\n           ~~~~~~~^^^\nIndexError: bytearray index out of range",
+          "predicted_n": 13460,
+          "tok_s": 80.43,
+          "wall_s": 168.47,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 4,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "10 10\n..........\n#########.\n#.......#.\n#..####.#.\n##....#.#.\n#####.#.#.\n.##.#.#.#.\n###.#.#.#.\n###.#.#.#.\n#.....#...\n1 1 7 1",
+            "expected": "1",
+            "actual": "3\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9599,
+          "tok_s": 81.02,
+          "wall_s": 119.965,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 4,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "10 10\n..........\n#########.\n#.......#.\n#..####.#.\n##....#.#.\n#####.#.#.\n.##.#.#.#.\n###.#.#.#.\n###.#.#.#.\n#.....#...\n1 1 7 1",
+            "expected": "1",
+            "actual": "-1\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9528,
+          "tok_s": 80.69,
+          "wall_s": 120.24,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "3743",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 115.5,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 115.5,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "5\n1\n[1, 3]\n[2, 5]",
+            "expected": "2",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_zduypsf1/run_pub_func.py\", line 78, in <module>\n    _got = _fn(*_args)\n  File \"/tmp/lcb_pub_zduypsf1/run_pub_func.py\", line 44, in maxFreeTime\n "
+          },
+          "full_pass": false,
+          "detail": " maxFreeTime\n    total = prefix[j + k + 1] - prefix[j]\n            ~~~~~~^^^^^^^^^^^\nIndexError: list index out of range",
+          "predicted_n": 1883,
+          "tok_s": 97.83,
+          "wall_s": 19.837,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13150,
+          "tok_s": 114.52,
+          "wall_s": 115.5,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": false,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 1,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "3751",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 153.398,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.443,
+      "total_wall_s": 159.841,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          17.5,
+          17.5
+        ],
+        "verif_hits": [
+          3,
+          3
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 1
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13218,
+          "tok_s": 86.44,
+          "wall_s": 153.397,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_3",
+          "predicted_n": 13306,
+          "tok_s": 89.9,
+          "wall_s": 148.48,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": true,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "3759",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 16.65,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 16.65,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1400,
+          "tok_s": 95.58,
+          "wall_s": 15.225,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "[4, 2, 1, 5, 3]\n[10, 20, 30, 40, 50]\n2",
+            "expected": "[80, 30, 0, 80, 50]",
+            "actual": "[50, 30, 0, 30, 50]",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 1543,
+          "tok_s": 96.53,
+          "wall_s": 16.649,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3721",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 8.329,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 11.718,
+      "total_wall_s": 20.047,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          0.0,
+          0.0
+        ],
+        "n_tests": 0,
+        "fallback": "median_pred"
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 918,
+          "tok_s": 121.5,
+          "wall_s": 8.329,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 353,
+          "tok_s": 94.71,
+          "wall_s": 4.402,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3794",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 145.308,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 145.308,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13160,
+          "tok_s": 91.5,
+          "wall_s": 144.521,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "[1, 5, 2, 4]\n[5, 1, 4, 2]",
+            "expected": "110",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_6zpcp6fe/run_pub_func.py\", line 8, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "/lcb_eval_ewlhb9ez/run_func.py\", line 8, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13251,
+          "tok_s": 91.57,
+          "wall_s": 145.308,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc400_c",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 65.654,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 5.555,
+      "total_wall_s": 71.209,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 7910,
+          "tok_s": 121.21,
+          "wall_s": 65.654,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 1448,
+          "tok_s": 100.56,
+          "wall_s": 14.79,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "3722",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 53.035,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.57,
+      "total_wall_s": 59.605,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 5715,
+          "tok_s": 108.48,
+          "wall_s": 53.034,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_2",
+          "predicted_n": 2873,
+          "tok_s": 99.04,
+          "wall_s": 29.358,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": false,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc396_c",
+      "difficulty": "medium",
+      "k": 2,
+      "s1_wall_s": 17.204,
+      "s2_wall_s": 29.785,
+      "codet_wall_s": 11.379,
+      "total_wall_s": 58.368,
+      "repair_triggered": true,
+      "repair_seed_idx": 1,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          2,
+          3
+        ],
+        "scores": [
+          0.0,
+          0.0
+        ],
+        "n_tests": 0,
+        "fallback": "median_pred"
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 2,
+            "input": "3 5\n-36 -33 -31\n12 12 28 24 27",
+            "expected": "0",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_7qu685sg/sol.py\", line 35, in <module>\n    main()\n    ~~~~^^\n  File \"/tmp/lcb_pub_7qu685sg/sol.py\", line 29, in main\n    val = prefixB[idx] + pr"
+          },
+          "full_pass": false,
+          "detail": "re_test_2:ol.py\", line 29, in main\n    val = prefixB[idx] + prefixW[k]\n          ~~~~~~~^^^^^\nIndexError: list index out of range",
+          "predicted_n": 1640,
+          "tok_s": 97.62,
+          "wall_s": 17.203,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 2,
+            "input": "3 5\n-36 -33 -31\n12 12 28 24 27",
+            "expected": "0",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_c_eeda9i/sol.py\", line 41, in <module>\n    main()\n    ~~~~^^\n  File \"/tmp/lcb_pub_c_eeda9i/sol.py\", line 35, in main\n    val = PB[idx] + PW[k]\n "
+          },
+          "full_pass": false,
+          "detail": "re_test_2:eval_hdgz_bjq/sol.py\", line 35, in main\n    val = PB[idx] + PW[k]\n          ~~^^^^^\nIndexError: list index out of range",
+          "predicted_n": 1406,
+          "tok_s": 95.63,
+          "wall_s": 15.105,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2762,
+          "tok_s": 95.49,
+          "wall_s": 29.785,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2606,
+          "tok_s": 94.05,
+          "wall_s": 28.464,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": false,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 3,
+        "repair_median": 2,
+        "repair_codet": 2
+      }
+    },
+    {
+      "id": "3781",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 158.514,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 158.514,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 2,
+            "input": "2\n[[0, 0], [0, 1], [0, 2], [1, 2], [2, 0], [2, 2], [2, 1]]\n5",
+            "expected": "1",
+            "actual": "2",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_2",
+          "predicted_n": 13428,
+          "tok_s": 85.03,
+          "wall_s": 158.513,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_12",
+          "predicted_n": 13250,
+          "tok_s": 85.81,
+          "wall_s": 154.915,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 1,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "arc192_d",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 159.227,
+      "s2_wall_s": 109.397,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 268.624,
+      "repair_triggered": true,
+      "repair_seed_idx": 1,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "6\n1 9 2 2 9",
+            "expected": "939634344",
+            "actual": "900\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13838,
+          "tok_s": 87.56,
+          "wall_s": 158.799,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "6\n1 9 2 2 9",
+            "expected": "939634344",
+            "actual": "0",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13792,
+          "tok_s": 86.99,
+          "wall_s": 159.226,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "6\n1 9 2 2 9",
+            "expected": "939634344",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_83ovotrm/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_iw70uqwa/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 9703,
+          "tok_s": 89.65,
+          "wall_s": 109.396,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "6\n1 9 2 2 9",
+            "expected": "939634344",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_y3_7qylc/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_xq4ny5yj/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 9437,
+          "tok_s": 87.86,
+          "wall_s": 108.862,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "abc388_e",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 86.883,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.579,
+      "total_wall_s": 93.462,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 10126,
+          "tok_s": 117.31,
+          "wall_s": 86.883,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 877,
+          "tok_s": 98.42,
+          "wall_s": 9.558,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc395_e",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 24.616,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 24.616,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 4,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "5 6 5\n1 2\n2 4\n3 1\n3 5\n4 3\n5 2",
+            "expected": "4",
+            "actual": "-1\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 2016,
+          "tok_s": 98.11,
+          "wall_s": 21.359,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2408,
+          "tok_s": 100.73,
+          "wall_s": 24.615,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": false,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 1,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "abc388_f",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 166.48,
+      "s2_wall_s": 118.245,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 284.725,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 2,
+            "input": "100 4 10 11\n16 18\n39 42\n50 55\n93 99",
+            "expected": "Yes",
+            "actual": "No\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 13511,
+          "tok_s": 83.06,
+          "wall_s": 163.269,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "30 1 5 8\n4 24",
+            "expected": "No",
+            "actual": "Yes\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 13571,
+          "tok_s": 81.85,
+          "wall_s": 166.48,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "wa_test_7",
+          "predicted_n": 9526,
+          "tok_s": 85.16,
+          "wall_s": 113.116,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "24 2 3 5\n7 8\n17 20",
+            "expected": "Yes",
+            "actual": "No\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9763,
+          "tok_s": 83.38,
+          "wall_s": 118.245,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 2,
+        "repair_median": 2,
+        "repair_codet": 2
+      }
+    },
+    {
+      "id": "3739",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 21.54,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 5.83,
+      "total_wall_s": 27.37,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          17.5,
+          17.5
+        ],
+        "verif_hits": [
+          3,
+          3
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 1
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1926,
+          "tok_s": 96.87,
+          "wall_s": 20.437,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2082,
+          "tok_s": 98.78,
+          "wall_s": 21.54,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "abc394_g",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 163.84,
+      "s2_wall_s": 118.427,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 282.268,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3 3\n12 10 6\n1 1 3\n8 6 7\n2\n1 1 10 3 1 6\n1 1 6 1 2 4",
+            "expected": "10\n2",
+            "actual": "16\n10",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13815,
+          "tok_s": 84.87,
+          "wall_s": 163.84,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "3 3\n12 10 6\n1 1 3\n8 6 7\n2\n1 1 10 3 1 6\n1 1 6 1 2 4",
+            "expected": "10\n2",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_w05tuquh/sol.py\", line 95, in <module>\n    main()\n    ~~~~^^\n  File \"/tmp/lcb_pub_w05tuquh/sol.py\", line 26, in main\n    if L > cap:\n       ^^^^"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:y\", line 26, in main\n    if L > cap:\n       ^^^^^^^\nTypeError: '>' not supported between instances of 'int' and 'bytes'",
+          "predicted_n": 13599,
+          "tok_s": 93.08,
+          "wall_s": 147.255,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3 3\n12 10 6\n1 1 3\n8 6 7\n2\n1 1 10 3 1 6\n1 1 6 1 2 4",
+            "expected": "10\n2",
+            "actual": "16\n10",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9898,
+          "tok_s": 85.57,
+          "wall_s": 118.427,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3 3\n12 10 6\n1 1 3\n8 6 7\n2\n1 1 10 3 1 6\n1 1 6 1 2 4",
+            "expected": "10\n2",
+            "actual": "14\n8",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9461,
+          "tok_s": 82.08,
+          "wall_s": 116.643,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "arc196_a",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 122.307,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 122.307,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "wa_test_4",
+          "predicted_n": 3484,
+          "tok_s": 92.11,
+          "wall_s": 38.191,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "7\n3 1 4 1 5 9 2",
+            "expected": "14",
+            "actual": "17\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 12845,
+          "tok_s": 105.34,
+          "wall_s": 122.306,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "arc193_b",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 157.029,
+      "s2_wall_s": 106.151,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 263.18,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n010",
+            "expected": "14",
+            "actual": "9\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13455,
+          "tok_s": 90.23,
+          "wall_s": 149.776,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n010",
+            "expected": "14",
+            "actual": "188925884\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 14241,
+          "tok_s": 91.13,
+          "wall_s": 157.028,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n010",
+            "expected": "14",
+            "actual": "2\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9383,
+          "tok_s": 89.37,
+          "wall_s": 106.151,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n010",
+            "expected": "14",
+            "actual": "8\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 8976,
+          "tok_s": 86.01,
+          "wall_s": 105.768,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "3701",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 158.039,
+      "s2_wall_s": 116.38,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 274.419,
+      "repair_triggered": true,
+      "repair_seed_idx": 1,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "\"cdcd\"",
+            "expected": "\"cccc\"",
+            "actual": "'```d'",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13574,
+          "tok_s": 88.35,
+          "wall_s": 154.243,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "\"cdcd\"",
+            "expected": "\"cccc\"",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_lzjc7aof/run_pub_func.py\", line 108, in <module>\n    _got = _fn(*_args)\n  File \"/tmp/lcb_pub_lzjc7aof/run_pub_func.py\", line 68, in minCostGoodC"
+          },
+          "full_pass": false,
+          "detail": "1/run_func.py\", line 68, in minCostGoodCaption\n    si1 = s[i + 1]\n          ~^^^^^^^\nIndexError: list index out of range",
+          "predicted_n": 13632,
+          "tok_s": 86.54,
+          "wall_s": 158.039,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "\"cdcd\"",
+            "expected": "\"cccc\"",
+            "actual": "'```d'",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 9437,
+          "tok_s": 84.88,
+          "wall_s": 112.61,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "\"cdcd\"",
+            "expected": "\"cccc\"",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_zlunwroq/run_pub_func.py\", line 7, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "/lcb_eval_k98d7d_y/run_func.py\", line 7, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 10249,
+          "tok_s": 88.97,
+          "wall_s": 116.38,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 1,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "arc196_b",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 158.113,
+      "s2_wall_s": 110.253,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 268.366,
+      "repair_triggered": true,
+      "repair_seed_idx": 1,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 3\nAAB\nAAB\nBBB\n3 3\nBBA\nABA\nAAB\n3 4\nBAAB\nBABA\nBBAA",
+            "expected": "2\n0\n2",
+            "actual": "0\n0\n0\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13844,
+          "tok_s": 88.63,
+          "wall_s": 157.075,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 3\nAAB\nAAB\nBBB\n3 3\nBBA\nABA\nAAB\n3 4\nBAAB\nBABA\nBBAA",
+            "expected": "2\n0\n2",
+            "actual": "0\n0\n0\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13442,
+          "tok_s": 85.43,
+          "wall_s": 158.112,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 3\nAAB\nAAB\nBBB\n3 3\nBBA\nABA\nAAB\n3 4\nBAAB\nBABA\nBBAA",
+            "expected": "2\n0\n2",
+            "actual": "0\n0\n0\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9212,
+          "tok_s": 87.45,
+          "wall_s": 106.806,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 1,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 3\nAAB\nAAB\nBBB\n3 3\nBBA\nABA\nAAB\n3 4\nBAAB\nBABA\nBBAA",
+            "expected": "2\n0\n2",
+            "actual": "0\n0\n0\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9476,
+          "tok_s": 86.87,
+          "wall_s": 110.252,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 2,
+        "repair_median": 2,
+        "repair_codet": 2
+      }
+    },
+    {
+      "id": "3744",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 54.862,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.69,
+      "total_wall_s": 61.552,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          18.0,
+          18.0
+        ],
+        "verif_hits": [
+          4,
+          4
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 0
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 5937,
+          "tok_s": 109.58,
+          "wall_s": 54.862,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2764,
+          "tok_s": 91.55,
+          "wall_s": 30.783,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 1,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc396_g",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 129.141,
+      "s2_wall_s": 110.519,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 239.66,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "3 3\n100\n010\n110",
+            "expected": "2",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub__gdwpiu3/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_5gt9sre6/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 3763,
+          "tok_s": 90.79,
+          "wall_s": 42.054,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "3 3\n100\n010\n110",
+            "expected": "2",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_qyrp76df/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_lfdum8lh/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13416,
+          "tok_s": 104.45,
+          "wall_s": 129.141,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3 3\n100\n010\n110",
+            "expected": "2",
+            "actual": "0\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9388,
+          "tok_s": 85.75,
+          "wall_s": 110.518,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 2,
+            "input": "10 5\n10000\n00111\n11000\n01000\n10110\n01110\n10101\n00100\n00100\n10001",
+            "expected": "13",
+            "actual": "15\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 9049,
+          "tok_s": 84.95,
+          "wall_s": 107.634,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "3733",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 159.256,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 159.256,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 4,
+          "pub_total_cnt": 4,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13668,
+          "tok_s": 89.72,
+          "wall_s": 152.958,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 4,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "[[2, 2, 1, 2, 2], [2, 0, 2, 2, 0], [2, 0, 1, 1, 0], [1, 0, 2, 2, 2], [2, 0, 0, 2, 2]]",
+            "expected": "5",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_s3my2_n2/run_pub_func.py\", line 95, in <module>\n    _got = _fn(*_args)\n  File \"/tmp/lcb_pub_s3my2_n2/run_pub_func.py\", line 70, in lenOfVDiagona"
+          },
+          "full_pass": false,
+          "detail": " 70, in lenOfVDiagonal\n    if t > ans:\n       ^^^^^^^\nTypeError: '>' not supported between instances of 'list' and 'int'",
+          "predicted_n": 13611,
+          "tok_s": 85.85,
+          "wall_s": 159.255,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "arc194_c",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 158.031,
+      "s2_wall_s": 100.553,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 258.585,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "4\n0 1 1 1\n1 0 1 0\n4 6 2 9",
+            "expected": "16",
+            "actual": "12\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13151,
+          "tok_s": 84.46,
+          "wall_s": 156.477,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "4\n0 1 1 1\n1 0 1 0\n4 6 2 9",
+            "expected": "16",
+            "actual": "27\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13643,
+          "tok_s": 86.71,
+          "wall_s": 158.031,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 2,
+            "input": "20\n1 1 1 1 0 0 1 1 0 0 0 1 0 1 0 1 1 0 1 0\n0 0 0 1 1 1 0 1 1 0 0 0 0 0 0 1 0 1 0 0\n52 73 97 72 54 15 79 67 13 55 65 22 36 90 84 46 1 2 27 8",
+            "expected": "2867",
+            "actual": "3300\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 8927,
+          "tok_s": 90.67,
+          "wall_s": 99.505,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 2,
+            "input": "20\n1 1 1 1 0 0 1 1 0 0 0 1 0 1 0 1 1 0 1 0\n0 0 0 1 1 1 0 1 1 0 0 0 0 0 0 1 0 1 0 0\n52 73 97 72 54 15 79 67 13 55 65 22 36 90 84 46 1 2 27 8",
+            "expected": "2867",
+            "actual": "3300\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 9004,
+          "tok_s": 90.57,
+          "wall_s": 100.553,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 2,
+        "repair_median": 2,
+        "repair_codet": 2
+      }
+    },
+    {
+      "id": "arc194_b",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 157.967,
+      "s2_wall_s": 104.2,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 262.167,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 2 1",
+            "expected": "4",
+            "actual": "3\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13222,
+          "tok_s": 87.47,
+          "wall_s": 151.557,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 2 1",
+            "expected": "4",
+            "actual": "6\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13361,
+          "tok_s": 84.79,
+          "wall_s": 157.967,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 2 1",
+            "expected": "4",
+            "actual": "2\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 9069,
+          "tok_s": 88.23,
+          "wall_s": 103.502,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "3\n3 2 1",
+            "expected": "4",
+            "actual": "8\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 8897,
+          "tok_s": 86.06,
+          "wall_s": 104.199,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "3696",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 153.419,
+      "s2_wall_s": 102.666,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 256.086,
+      "repair_triggered": true,
+      "repair_seed_idx": 0,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "\"12936\"",
+            "expected": "11",
+            "actual": "12",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13310,
+          "tok_s": 88.45,
+          "wall_s": 150.924,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 0,
+            "input": "\"12936\"",
+            "expected": "11",
+            "actual": "38",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13650,
+          "tok_s": 89.28,
+          "wall_s": 153.419,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "\"5701283\"",
+            "expected": "18",
+            "actual": "17",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_1",
+          "predicted_n": 9364,
+          "tok_s": 92.15,
+          "wall_s": 102.666,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "\"5701283\"",
+            "expected": "18",
+            "actual": "17",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "FAIL:wa_test_1",
+          "predicted_n": 9358,
+          "tok_s": 92.81,
+          "wall_s": 101.797,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 3,
+        "repair_median": 3,
+        "repair_codet": 3
+      }
+    },
+    {
+      "id": "3725",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 131.427,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 6.01,
+      "total_wall_s": 137.437,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": true,
+        "pool_idxs": [
+          0,
+          1
+        ],
+        "scores": [
+          17.5,
+          17.5
+        ],
+        "verif_hits": [
+          3,
+          3
+        ],
+        "consensus_pts": [
+          8.0,
+          8.0
+        ],
+        "non_crash": [
+          8,
+          8
+        ],
+        "n_tests": 8,
+        "tied": [
+          0,
+          1
+        ],
+        "winner_local": 1
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 10076,
+          "tok_s": 97.92,
+          "wall_s": 103.363,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 2,
+          "pub_total_cnt": 2,
+          "first_failure": null,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13393,
+          "tok_s": 102.27,
+          "wall_s": 131.427,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": true,
+      "stage1_shortest_pass": true,
+      "stage1_median_pass": true,
+      "stage1_codet_pass": true,
+      "repair_shortest_pass": true,
+      "repair_median_pass": true,
+      "repair_codet_pass": true,
+      "oracle_stage1": true,
+      "oracle_all": true,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 0,
+        "repair_median": 1,
+        "repair_codet": 1
+      }
+    },
+    {
+      "id": "arc195_b",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 163.157,
+      "s2_wall_s": 0.0,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 163.157,
+      "repair_triggered": false,
+      "repair_seed_idx": null,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": true,
+          "pub_passed_cnt": 3,
+          "pub_total_cnt": 3,
+          "first_failure": null,
+          "full_pass": false,
+          "detail": "tle_test_3",
+          "predicted_n": 13623,
+          "tok_s": 83.83,
+          "wall_s": 163.157,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 3,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "3\n1 2 3\n1 2 4",
+            "expected": "No",
+            "actual": "Yes\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 13364,
+          "tok_s": 83.85,
+          "wall_s": 159.941,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 0,
+        "s1_median": 0,
+        "s1_codet": 0,
+        "repair_shortest": 0,
+        "repair_median": 0,
+        "repair_codet": 0
+      }
+    },
+    {
+      "id": "abc389_e",
+      "difficulty": "hard",
+      "k": 2,
+      "s1_wall_s": 156.117,
+      "s2_wall_s": 107.374,
+      "codet_wall_s": 0.0,
+      "total_wall_s": 263.491,
+      "repair_triggered": true,
+      "repair_seed_idx": 1,
+      "codet_diag": {
+        "triggered": false
+      },
+      "s1_cands": [
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "3 9\n4 1 9",
+            "expected": "3",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub_x3o0wqoa/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_q7i35vu2/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13367,
+          "tok_s": 85.85,
+          "wall_s": 156.117,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 1,
+          "pub_pass": false,
+          "pub_passed_cnt": 0,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "runtime_error",
+            "test_idx": 0,
+            "input": "3 9\n4 1 9",
+            "expected": "3",
+            "actual": "",
+            "stderr": "Traceback (most recent call last):\n  File \"/tmp/lcb_pub__fwgplgl/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'\n"
+          },
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_an8sk4hc/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13185,
+          "tok_s": 87.08,
+          "wall_s": 151.825,
+          "finish_reason": "stop"
+        }
+      ],
+      "s2_cands": [
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "10 1000\n2 15 6 5 12 1 7 9 17 2",
+            "expected": "53",
+            "actual": "47\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 9185,
+          "tok_s": 88.01,
+          "wall_s": 105.132,
+          "finish_reason": "stop"
+        },
+        {
+          "stage": 2,
+          "pub_pass": false,
+          "pub_passed_cnt": 1,
+          "pub_total_cnt": 2,
+          "first_failure": {
+            "kind": "wrong_answer",
+            "test_idx": 1,
+            "input": "10 1000\n2 15 6 5 12 1 7 9 17 2",
+            "expected": "53",
+            "actual": "38\n",
+            "stderr": ""
+          },
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 9404,
+          "tok_s": 88.3,
+          "wall_s": 107.374,
+          "finish_reason": "stop"
+        }
+      ],
+      "single_pass": false,
+      "stage1_shortest_pass": false,
+      "stage1_median_pass": false,
+      "stage1_codet_pass": false,
+      "repair_shortest_pass": false,
+      "repair_median_pass": false,
+      "repair_codet_pass": false,
+      "oracle_stage1": false,
+      "oracle_all": false,
+      "choices": {
+        "s1_shortest": 1,
+        "s1_median": 1,
+        "s1_codet": 1,
+        "repair_shortest": 2,
+        "repair_median": 2,
+        "repair_codet": 2
+      }
+    }
+  ]
+}

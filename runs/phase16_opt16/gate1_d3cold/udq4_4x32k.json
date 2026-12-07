@@ -1,0 +1,43 @@
+{
+  "profile": "qwen4_opt16_udq4_4x32k",
+  "pass": true,
+  "parallel": 4,
+  "ctx_size": 131072,
+  "gpu_vision": false,
+  "modalities": {
+    "vision": true,
+    "video": false,
+    "audio": false
+  },
+  "text_smoke": {
+    "pass": true,
+    "reply": "399",
+    "wall_s": 0.17,
+    "rss_before_mib": 21532.2,
+    "rss_after_mib": 21538.0,
+    "text_bypassed_mmproj": true
+  },
+  "vision_smoke": {
+    "pass": true,
+    "reply": "red",
+    "wall_s": 0.362,
+    "rss_peak_vision_mib": 22627.2
+  },
+  "active_free_vram_mib": 4987.5,
+  "active_added_gtt_mib": 123.4,
+  "active_swap_delta_mib": 4.6,
+  "d3cold": {
+    "idle_sleep_s": 65,
+    "runtime_status": "suspended",
+    "cold_ram_avail_mib": 7430.4,
+    "cold_swap_delta_mib": 157.4,
+    "rss_after_idle_mib": 21714.6,
+    "mmproj_unloaded": true
+  },
+  "post_d3cold_vision_wakeup": {
+    "pass": true,
+    "reply": "red",
+    "wall_s": 1.69,
+    "free_vram_mib": 4998.4
+  }
+}

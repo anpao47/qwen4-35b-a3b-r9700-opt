@@ -1,0 +1,71 @@
+{
+  "health": {
+    "status": "ok"
+  },
+  "props": {
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    },
+    "total_slots": 2,
+    "n_ctx": 65536,
+    "model_alias": "Qwen4-35B-A3B-UD-Q4_K_XL-Dynamic-T2CD"
+  },
+  "t1_fast": {
+    "pass": true,
+    "wall_s": 1.626,
+    "tok_s": 131.98,
+    "reply": "{\"ans\": 399}"
+  },
+  "t2cd_thinking": {
+    "pass": true,
+    "wall_s": 0.268,
+    "tok_s": 115.24,
+    "reasoning_chars": 14,
+    "reply": "391"
+  },
+  "reasoning_budget_alias": {
+    "cap_64_pass": true,
+    "cap_64_reasoning_chars": 88,
+    "override_neg1_pass": true
+  },
+  "concurrent_temp06": {
+    "pass": true,
+    "slots": [
+      {
+        "pass": true,
+        "wall_s": 0.44,
+        "tok_s": 66.76
+      },
+      {
+        "pass": true,
+        "wall_s": 0.674,
+        "tok_s": 100.23
+      }
+    ]
+  },
+  "lazy_vision": {
+    "pass": true,
+    "wall_s": 0.21,
+    "reply": "red"
+  },
+  "hermes_tts_code_repair": {
+    "pass": true,
+    "stage": "repair_bo2_t2",
+    "escalated": true,
+    "repair_triggered": true,
+    "codet_triggered": true,
+    "codet_active_asserts": 8,
+    "wall_s": 45.948
+  },
+  "hermes_tts_math": {
+    "pass": true,
+    "answer": "1",
+    "votes": {
+      "1": 2
+    },
+    "wall_s": 3.583
+  },
+  "all_passed": true
+}

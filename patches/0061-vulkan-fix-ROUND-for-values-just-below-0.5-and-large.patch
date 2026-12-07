@@ -1,0 +1,36 @@
+From f7d35daee6918236b15fd4965918f3675b9019ce Mon Sep 17 00:00:00 2001
+From: Jazeupoi <356476604+Jazeupoi@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 13:23:07 +0100
+Subject: [PATCH 61/61] vulkan : fix ROUND for values just below 0.5 and large
+ odd integers (#33528)
+
+* vulkan : fix ROUND for values just below 0.5 and large odd integers
+
+* tests : drop the ROUND edge-value case
+
+WebGPU and et round these values differently from the CPU, so the case
+would fail their CI. This PR now changes only the Vulkan shader.
+
+Assisted-by: Claude Code
+---
+ ggml/src/ggml-vulkan/vulkan-shaders/unary.comp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/unary.comp b/ggml/src/ggml-vulkan/vulkan-shaders/unary.comp
+index 194a7201d..39a434582 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/unary.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/unary.comp
+@@ -169,7 +169,9 @@ float op_ceil(float x) {
+ 
+ float op_round(float x) {
+     // Round halfway cases away from zero as roundf does.
+-    return x >= 0.0f ? floor(x + 0.5f) : ceil(x - 0.5f);
++    // x - trunc(x) is exact, x + 0.5 is not for 0.49999997 or odd integers >= 2^23
++    const float t = trunc(x);
++    return abs(x - t) >= 0.5f ? t + sign(x) : t;
+ }
+ 
+ float op_trunc(float x) {
+-- 
+2.43.0
+

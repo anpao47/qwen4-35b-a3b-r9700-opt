@@ -15,8 +15,9 @@
 **Phase 12 Certified Anchor**: `qwen4-opt12-rc1` (commit `ab271cc81`, patches `0001..0044`)  
 **Phase 13 Certified Anchor**: `qwen4-opt13-rc1` (commit `bc8344bfb`, patches `0001..0050`)  
 **Phase 14 Certified Anchor**: `qwen4-opt14-rc1` + Hotfix `0052` (commit `f79b2ba13`, patches `0001..0052`)  
-**Phase 15 Release Candidate**: **`qwen4-opt15-rc1`** (commit `e9143e01e`, 55-patch series `0001..0055`)  
-**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity + bit-exact `t2`/`t3` + 4-slot concurrent `temp=0.6` stress, `6/6` bit-exact `+155.2%` edit / `+205.4%` multi-turn prompt-lookup speedup, `22/22` holdout, `22/24` `quality24`, `5/5` Hermes mixed-depth, `3/3` Gate 1 D3cold profiles including `GSQ-RCO IQ3_S` `4×64K` & `2×128K`, `1,124/1,124` 60-min soak on `qwen4_opt15_dynamic_t2cd` at `123.20 → 123.12 tok/s`, `-0.06%` drift, `4,462.3 MiB` free VRAM, `126.2 MiB` locked GTT, `0.0 MiB` swap)**
+**Phase 15 Certified Anchor**: `qwen4-opt15-rc1` (commit `e9143e01e`, patches `0001..0055`)  
+**Phase 16 Release Candidate**: **`qwen4-opt16-rc1`** (commit `f7d35daee`, 61-patch series `0001..0061`)  
+**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity + bit-exact `t2`/`t3` + 4-slot concurrent `UD-Q4` `4×32K` `298.33 tok/s` agg wall / `345.13` sum-slot `+20.7%` `T=1` & `227.55` / `259.07` `+21.8%` `T=2+CD`, `6/6` bit-exact `501.70` edit / `604.87 tok/s` multi-turn prompt-lookup, `22/22` holdout, `quality24` `23/24` `t1_stock` & `22/24` `t2_cd020`, `5/5` `dual_32k` `18.40–18.79 s`, `5/5` Hermes mixed-depth, `4/4` Gate 1 D3cold profiles, `1,196/1,196` 60-min soak on `qwen4_opt16_dynamic_t2cd` at `125.00 → 124.68 tok/s`, `-0.26%` drift, `4,792.7 MiB` free VRAM, `126.2 MiB` locked GTT, `0.0 MiB` swap)**
 
 ---
 
@@ -1011,4 +1012,99 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 
 # Phase 15 Long-Context 2x128K + GPU-Resident Vision Tier (GSQ-RCO IQ3_S, 2x128K, 8.6 GiB free VRAM):
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt15_iq3s_2x128k
+```
+
+---
+
+## 17. Phase 16 (`qwen4-opt16-rc1`): Hermes Verifier-Guided TTS, Zero-Spill Mid-Batch `n=5..12` RDNA 4 Kernels (`+20.7%..+21.8%` 4-Slot Swarm), Upstream Audit/Cherry-Picks & Standalone PR Patchsets
+
+Phase 16 (`qwen4-opt16-rc1`, commit `f7d35daee`, patches `0056..0061` stacked cleanly atop `qwen4-opt15-rc1` `e9143e01e` on `78ab1ed22`) executed Pre-Flight `16.0` (remote backup + `qwen4-opt15-rc1` tag) and five ordered, strictly ablated tracks (`16A → 16B → 16C → 16D [assessed/skipped] → 16E`) to close the verifier-guided TTS gap inside live `2×64K` serving, eliminate the mid-batch `n=5..12` RDNA 4 multi-slot/swarm cliff, harvest upstream `llama.cpp` MTP/Vulkan wins while exporting standalone PR patchsets, and 4-gate certify all four deployment tiers.
+
+### Track 1 (`16A`) — Hermes Intelligence Integration & Verifier-Guided TTS
+- **2-Stage `Bo2 → Stderr-Guided Repair` + `CodeT` Self-Generated Edge-Case Voting (`scripts/bench_tts_repair.py`)**:
+  - Empirical audit of Phase 15 `Bo4` artifacts proved that choosing `min(predicted_n)` among public-test-passing candidates systematically favored buggy shortcuts, whereas **median-length tie-breaking** lifted verified accuracy **`+5.0 pp`** on both `UD-Q4` (`24 → 26/40`) and `IQ3_S` (`22 → 24/40`).
+  - Guarded `n=40` `LCB v6` Medium + Hard benchmark inside live **`UD-Q4_K_XL` `2×64K`** (`t2_w0.20`, `reasoning_budget=12288`, `repair_budget=8192`, `codet_budget=768`, `runs/phase16_opt16/16a/bo2_repair_codet_udq4_2x64k.json`, `idle_recovered: true`):
+
+| Strategy (`UD-Q4_K_XL` `2×64K`, `n=40` LCB v6 Med+Hard) | Overall (`n=40`) | Medium (`n=20`) | Hard (`n=20`) | Mean Wall (`s`) | Wall Ratio |
+|---|---:|---:|---:|---:|---:|
+| **Single (`1×`)** | `21/40` (`52.5%`) | `16/20` (`80.0%`) | `5/20` (`25.0%`) | `91.84 s` | `1.000×` |
+| **Stage-1 Bo2 (Shortest Tie-Break)** | `22/40` (`55.0%`) | `16/20` (`80.0%`) | `6/20` (`30.0%`) | `103.83 s` | `1.131×` |
+| **Stage-1 Bo2 + CodeT / Median** | `23/40` (`57.5%`) | `17/20` (`85.0%`) | `6/20` (`30.0%`) | — | — |
+| **Stage-1 + Stage-2 Repair (Shortest)** | `23/40` (`57.5%`) | `17/20` (`85.0%`) | `6/20` (`30.0%`) | — | — |
+| **Stage-1 + Stage-2 Repair + CodeT (Winning)** | **`24/40` (`60.0%`, `+5.0 pp` vs Bo2)** | **`18/20` (`90.0%`, `+10.0 pp`)** | **`6/20` (`30.0%`)** | **`141.29 s`** | **`1.538×`** |
+| **Oracle (`Stage-1` / `All`)** | `24/40` (`60.0%`) / `25/40` (`62.5%`) | `18/20` (`90%`) / `19/20` (`95%`) | `6/20` (`30%`) | — | — |
+
+  - `Bo2 + Repair + CodeT` matched Phase 15's 4-slot `Bo4` (`24/40 = 60.0%`) directly inside live `2×64K` and beat Phase 15 `Bo4` on LCB Medium (`18/20 = 90.0%` vs `17/20 = 85.0%`), with `1/2` Stage-2 full rescue on Medium (`abc396_c`, `29.8 s`) and `1` public rescue on Hard (`abc388_f`).
+- **4-Slot `UD-Q4_K_XL` Profile & Native Hermes Skill**:
+  - Created reusable `scripts/run_gate1_d3cold.py` and `scripts/bench_concurrent_4slot.py`; Gate-1 certified and registered `qwen4_opt15_udq4_4x32k` (`4,979 MiB` free VRAM, `123.4 MiB` GTT, D3cold `suspended`, `mmproj_unloaded: true`, `2.025 s` wake) and captured the Phase 15 4-slot baseline (`247.17` agg wall / `285.34` sum-slot `T=1`, `186.80` / `215.05` `T=2+CD`).
+  - Upgraded `scripts/hermes_tts_solve.py` (`code`, `code-repair`, `code-codet`, `math`, `--escalate`, `--repair`, `--codet`, per-request `reasoning_budget`, median-length tie-break) and installed the native Hermes skill `$HOME/.hermes/skills/software-development/disiri-tts-solve/SKILL.md` with adaptive `reasoning_budget` (`896` chat vs `12288` deep code/math) and `T=1 → Bo2 T=2+CD → Repair+CodeT` escalation; live-verified end-to-end (`runs/phase16_opt16/16a/hermes_live_{code_repair,math}.json`).
+
+### Track 2 (`16B`) — Zero-Spill Mid-Batch `n=5..12` RDNA 4 Vulkan Kernels (`Patch 0056`)
+- **Profiling (`GGML_VK_PERF_LOGGER=1`, `runs/phase16_opt16/16b/perf_logger_opt15_n6_12_16.json`)**:
+  - Real 4-slot concurrent `D=2` MTP decode (`n=12`) suffered a sharp `2.1–6.9×` latency cliff on dense `Q8_0`/`Q6_K`/`Q5_K`/`IQ4_XS` (`HC_DOWN_SILU`, `GATE_UP_SILU`, `attn/GDN`, `lm_head` `248320×2048`) after falling off `n<=4`/`n<=8` matvec paths into low-occupancy narrow `CM1` tiles. Meanwhile, `256`-expert `top-8` MoE at `n=12` touched `~75–81` distinct experts/layer (`~1.25` tokens/expert average), which `mul_mat_vec_id_grouped_qk_q8_1.comp` already handled near GDDR6 bandwidth ceiling.
+- **Zero-Spill Architecture Rule & Patch `0056` (`3995bf5ba`)**:
+  - An initial inline-FP32→Q8_1 `NUM_ROWS=2, NUM_COLS=12` shader (`60+` VGPRs) spilled to scratch and regressed `2×`, and modifying `mul_mat_vec_id_grouped_qk_q8_1.comp` regressed `IQ3_S` `tg128` (`-2.9%`) and was cleanly reverted.
+  - Pre-quantizing `B` once via cached `quantize_q8_1_x4` + `NUM_ROWS=1` + streaming `B` from L1 per column inside the `blk` loop uses only `~23–28` VGPRs (zero spill, max occupancy, single GDDR6 read of `A`, `n=1..4` bit-for-bit untouched):
+    - `matvec_midbatch_q8_1.comp` (`Q8_0`, `Q6_K`, `Q5_K`, `IQ4_XS`, `c6/c8/c12` for `n ∈ [5..12]`),
+    - `q8_0_hc_down_silu_q8_1.comp` (`1` row/WG, `128` threads, `c6/c8/c12`) + tiled `q8_0_hc_down_silu.comp` fallback for `n=13..24`,
+    - `q8_0_gate_up_silu.comp` (`TILED=1`, `NUM_COLS=6` for `n=5..24`).
+  - **Measured Warm `llama-bench` Lift (`n=6/12/16`)**: `UD-Q4` `pp=6 +17.8% (16.93→14.37 ms)`, **`pp=12 +21.8% (22.30→18.32 ms, 538.2→655.5 tok/s)`**, `pp=16 +3.3%`; `IQ3_S` `pp=6 +21.9% (15.97→13.11 ms)`, **`pp=12 +20.4% (22.43→18.64 ms, 535.0→644.0 tok/s)`**, `tg128 123.27` (`0.0%` delta).
+
+### Track 3 (`16C`) — Upstream `llama.cpp` Audit, Cherry-Picks (`Patches 0057..0061`) & Standalone PR Patchsets
+- **Audit (`runs/phase16_opt16/16c/upstream_audit.md`)**: Audited all `87` upstream commits in `78ab1ed22..a9d9b7e28` (read-only fetch; zero upstream pushes). An isolated rebase worktree conflicted at patch #2 (`feaf3bd6b` in `ggml-vulkan.cpp`); per Track 3 risk/reward policy, we retained the proven `78ab1ed22` base (`0001..0055` strictly intact) and cleanly cherry-picked the **5 highest-value zero-conflict upstream commits**:
+  - `0057` (`0a069810e`, #33778): Qwen4 MTP full-width `hnorm` optimization.
+  - `0058` (`a105b1924`, #33702): Qwen4 MTP `eh_proj` single-matmul fusion.
+  - `0059` (`b40e0def7`, #33777): Server failed-decode prompt state clear.
+  - `0060` (`0379ee269`, #33705): Vulkan `rms_norm` out-of-bounds clamp fix.
+  - `0061` (`aace1f594`, #33528): Vulkan `ROUND` half-to-even parity fix.
+  - Verified `+5.1–6.4%` orthogonal 4-slot concurrent lift in isolation (`runs/phase16_opt16/16c/concurrent_4slot_udq4_up5.json`).
+- **Standalone Upstream PR Patchsets (`patches/upstream_candidates/`)**: Curated 4 clean, `git apply --check`-verified standalone patchsets against upstream `master` (`a9d9b7e28`): (1) `01-load-mode-none-posix-fadv-dontneed.patch`, (2) `02-server-reasoning-budget-alias-override.patch`, (3) `03-server-lazy-mmproj-idle-unload.patch`, and (4) `04-vulkan-iq3s-iq3xxs-load-vec-a8.patch`.
+
+### Track 4 (`16D`) — Optional Frontier Model Assessment
+- Verified `$MODELS_DIR` contained no new frontier Qwen4/MoE GGUF beyond the certified `UD-Q4_K_XL` and `GSQ-RCO IQ3_S` tiers; proceeded directly to `16E` per `PHASE16_HANDOFF.md`.
+
+### Track 5 (`16E`) — Full 4-Gate Certification of `qwen4-opt16-rc1` (`f7d35daee`)
+- **Gate 1 — Uninterrupted Idle D3cold & Lazy/GPU Vision Wakeup (`runs/phase16_opt16/gate1_d3cold/gate1_report.json`) — 4/4 PASS**:
+  - `qwen4_opt16_dynamic_t2cd` (`2×64K`, lazy `60s` CPU Vision): `5,042.0 MiB` free VRAM, `123.4 MiB` GTT, `65 s` idle `mmproj_unloaded=true`, `runtime_status=suspended`, post-D3cold Vision wakeup `PASS (1.930 s, 5,052.9 MiB free VRAM)`.
+  - `qwen4_opt16_udq4_4x32k` (`4×32K`, lazy `60s` CPU Vision): `4,987.5 MiB` free VRAM, `123.4 MiB` GTT, `mmproj_unloaded=true`, `runtime_status=suspended`, post-D3cold Vision wakeup `PASS (1.690 s, 4,998.4 MiB free VRAM)`.
+  - `qwen4_opt16_iq3s_4x64k` (`4×64K`, lazy `60s` CPU Vision): `10,058.8 MiB` free VRAM, `123.4 MiB` GTT, `0.0 MiB` active & cold swap, `mmproj_unloaded=true`, `runtime_status=suspended`, post-D3cold Vision wakeup `PASS (1.487 s)`.
+  - `qwen4_opt16_iq3s_2x128k` (`2×128K` + GPU-resident Vision): `modalities={vision: true, video: true}`, `8,777.6 MiB` free VRAM, `123.4 MiB` GTT, `0.0 MiB` active swap, `runtime_status=suspended`, post-D3cold Vision wakeup `PASS (1.367 s)`.
+- **Gate 2 — Full Vulkan1 Parity, Loop Math, & 4-Slot Concurrent Multi-Slot Lift (`runs/phase16_opt16/gate2_parity.json`)**:
+  - `test-backend-ops -b Vulkan1`: **`25,721 / 25,721` PASSED (`100.000%`, `rc=0`)**.
+  - `scripts/verify_loop_math.py`: **bit-exact PASS** for both `t2` and `t3`.
+  - **4-Slot Concurrent `UD-Q4_K_XL` `4×32K` (`0` errors, `4,909.1 MiB` free VRAM, `153.3 MiB` GTT)**: `T=1` **`298.33 tok/s` agg wall (`+20.7%`, peak `307.1`) / `345.13 tok/s` sum-slot (`+21.0%`, peak `357.2`)**; `T=2+CD` **`227.55 tok/s` agg wall (`+21.8%`, peak `228.1`) / `259.07 tok/s` sum-slot (`+20.5%`, peak `261.3`)**.
+  - **4-Slot Concurrent `GSQ-RCO IQ3_S` `4×64K` (`0` errors, `9,983.8 MiB` free VRAM, `153.3 MiB` GTT)**: `T=1` **`274.65 tok/s` agg wall (peak `282.8`) / `322.78 tok/s` sum-slot (`+5.8%`, peak `331.0`)**; `T=2+CD` **`219.00 tok/s` agg wall (`+11.7%`) / `249.18 tok/s` sum-slot (`+12.6%`)**.
+- **Gate 3 — ABBA, `0K..49K`, `22/22`, `phase6_suite`, `5/5` `dual_32k`, Mixed-Depth Hermes, Code-Edit, & `quality24` (`runs/phase16_opt16/gate3_rc1/`)**:
+  - **Standard ABBA (`abba_opt16_vs_opt15.json`, `UD-Q4_K_XL`, `ub=1024`)**: `p2048` `5,243.79 (-0.17%)`, `p8192` `4,965.72 (-0.08%)`, `tg128` `112.61 (-0.27%)` — all within `±0.5%` zero-regression bar; mid-batch ABBA (`abba_opt16_vs_opt15_{udq4,iq3s}.json`): `UD-Q4` `p12 @ d=8192` **`+14.23%`** (`455.4 → 520.2`), `tg128 @ d=0` `+0.03%`; `IQ3_S` `p12 @ d=0` **`+17.19%`** (`387.8 → 454.5`), `p16 @ d=0` **`+9.27%`**, `tg128 @ d=0` `+0.07%`.
+  - **`0K..49K` Scaling (`scaling_0k_49k.json`, `pp1024 / tg128`)**: `d=0` `5,260.2 / 113.23`, `d=16K` `4,602.9 / 103.93`, `d=32K` `4,345.4 / 105.92`, `d=49K` **`4,152.8 / 103.88 tok/s`**.
+  - **`22/22` Holdout (`qualify10.json`, `qualify12.json`)**: **`10/10` + `12/12` = `22/22` PASS** + `3/3` sampling smokes (`qualify10` mean `137.93` / peak `152.26 tok/s`, `json_grammar 164.15 tok/s`, `4,871.1 MiB` free VRAM, `0.0 MiB` swap; `qualify12` `6/6` MT + `6/6` concurrent waves in **`38.93 s`** (`-0.86 s` vs Phase 15), `4,828.5 MiB` free VRAM, `0.0 MiB` swap).
+  - **Phase 6 Server Suite (`phase6_suite_t1.json` & `phase6_suite_dynamic_t2cd.json`) & `5/5` Consecutive `dual_32k` (`dual_32k_5x.json`)**:
+    - `T=1`: `6/6` PASS (`ctx_32k` `4,064.5` pp / `128.66` tg, `ctx_49k` `4,061.4` pp / `143.32` tg, `dual_32k` `2/2` **`18.417 s`**, Official Thinking `2/2` `180.43 / 175.13 tok/s`, Sustained JSON `8/8` `186.41 tok/s`).
+    - `dynamic_t2cd`: `ctx_32k` `4,049.8` pp / `127.38` tg, `ctx_49k` `4,047.1` pp / `142.43` tg, `dual_32k` `2/2` **`18.610 s`**, Sustained JSON `8/8` `185.31 tok/s`; **`5/5` consecutive `dual_32k` (`10/10` slots) PASS in `18.40–18.79 s` (`-1.05 s` / `-5.5%` faster than Phase 15, `0.0 MiB` swap)**.
+  - **Mixed-Depth Hermes Cache (`hermes_mixed_depth.json`)**: **`5/5` PASS** (`A` `99.47%` `62.05 ms`, `B` `99.25%` `102.11 ms`, `C` `93.75%` `267.63 ms`, `D` `99.84%` `62.68 ms`, `E` **`98.92%` 11K retention**, **`0` cross-depth leaks**, `t1_json` `201.74 tok/s`).
+  - **Code-Edit & Multi-Turn (`code_edit_spec.json`, `N=14`)**: **`6/6` SHA-256 bit-exact**, **`+152.07%` edit mean (`501.70 tok/s`, peak `553.92 tok/s`, breaking `500 tok/s`!)**, **`+201.74%` multi-turn (`604.87 tok/s`, breaking `600 tok/s`!)**, `+0.06%` freeform control.
+  - **`quality24` (`q24/quality24_report.json`)**: **`t1_stock` = `23/24`** (`code 9/10`, `math 8/8`, `agent 6/6`, **`182.38 tok/s`**, `72.49%` MTP, `+1` pass & `+4.4 tok/s` vs Phase 15) and **`t2_cd020` = `22/24`** (`code 8/10`, `math 8/8`, `agent 6/6`, **`138.17 tok/s`**, `71.64%` MTP, `4,915.6 MiB` free VRAM).
+- **Gate 4 — 60-Minute Guarded Soak on `qwen4_opt16_dynamic_t2cd` (`runs/phase16_opt16/gate4_soak_60m/gate4_opt16_rc1_dynamic_t2cd_soak_60m.summary.json`)**:
+  - **`1,196 / 1,196` tasks passed (`100.0%`, `299` cycles, `3,606.89 s`, `+6.4%` more tasks than Phase 15)**, `0` failures, `0` HTTP errors, `0` guard trips.
+  - **Q1 `125.00 tok/s` → Q4 `124.68 tok/s` (`-0.26%` drift, `< 1%` gate)**, **`4,792.7 MiB` min free VRAM** (`+330.4 MiB` more headroom than Phase 15, `-4.07 MiB` drift), **`126.2 MiB` flat locked GTT**, **`33,977.1 MiB` (`33.18 GiB`) min free RAM**, **`0.0 MiB` swap delta**, **`0.0% → 0.0%` engram page-cache**, peak hotspot `90.0°C`, peak VRAM `80.0°C`, `272.04 Wh`, `idle_recovered: true`.
+
+### Phase 16 Profile Switching (`disiri_model_ctl.py`)
+```bash
+# Live Default — Phase 16 Dynamic T=1/T=2+CD + Mid-Batch n=5..12 + N=14 Multi-Turn Lookup + 60s Lazy CPU Vision (UD-Q4_K_XL, 2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_dynamic_t2cd
+
+# Phase 16 pure T=1 + Mid-Batch n=5..12 + N=14 Multi-Turn Lookup + 60s Lazy CPU Vision (UD-Q4_K_XL, 2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_engram_q8
+
+# Phase 16 Looped T=3 (ω=0.20) + Mid-Batch n=5..12 + N=14 Multi-Turn Lookup + 60s Lazy CPU Vision (UD-Q4_K_XL, 2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_loop_t3_2x64k
+
+# Phase 16 4-Slot UD-Q4 Swarm / Bo4 TTS Tier (UD-Q4_K_XL, 4x32K, 4.9 GiB free VRAM, 298.3 tok/s agg wall / 345.1 sum-slot):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_udq4_4x32k
+
+# Phase 16 High-Capacity 4x64K Swarm / Best-of-4 TTS Tier (GSQ-RCO IQ3_S, 4x64K, 10 GiB free VRAM, 274.7 tok/s agg wall / 322.8 sum-slot):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_iq3s_4x64k
+
+# Phase 16 Long-Context 2x128K + GPU-Resident Vision Tier (GSQ-RCO IQ3_S, 2x128K, 8.8 GiB free VRAM):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_iq3s_2x128k
 ```

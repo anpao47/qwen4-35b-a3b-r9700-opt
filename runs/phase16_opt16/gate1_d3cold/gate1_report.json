@@ -1,0 +1,174 @@
+{
+  "qwen4_opt16_dynamic_t2cd": {
+    "profile": "qwen4_opt16_dynamic_t2cd",
+    "pass": true,
+    "parallel": 2,
+    "ctx_size": 131072,
+    "gpu_vision": false,
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.167,
+      "rss_before_mib": 21532.3,
+      "rss_after_mib": 21538.0,
+      "text_bypassed_mmproj": true
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 0.365,
+      "rss_peak_vision_mib": 22627.2
+    },
+    "active_free_vram_mib": 5042.0,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 2.0,
+    "d3cold": {
+      "idle_sleep_s": 65,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 7352.5,
+      "cold_swap_delta_mib": 116.1,
+      "rss_after_idle_mib": 21711.9,
+      "mmproj_unloaded": true
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 1.93,
+      "free_vram_mib": 5052.9
+    }
+  },
+  "qwen4_opt16_udq4_4x32k": {
+    "profile": "qwen4_opt16_udq4_4x32k",
+    "pass": true,
+    "parallel": 4,
+    "ctx_size": 131072,
+    "gpu_vision": false,
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.17,
+      "rss_before_mib": 21532.2,
+      "rss_after_mib": 21538.0,
+      "text_bypassed_mmproj": true
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 0.362,
+      "rss_peak_vision_mib": 22627.2
+    },
+    "active_free_vram_mib": 4987.5,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 4.6,
+    "d3cold": {
+      "idle_sleep_s": 65,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 7430.4,
+      "cold_swap_delta_mib": 157.4,
+      "rss_after_idle_mib": 21714.6,
+      "mmproj_unloaded": true
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 1.69,
+      "free_vram_mib": 4998.4
+    }
+  },
+  "qwen4_opt16_iq3s_4x64k": {
+    "profile": "qwen4_opt16_iq3s_4x64k",
+    "pass": true,
+    "parallel": 4,
+    "ctx_size": 262144,
+    "gpu_vision": false,
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.167,
+      "rss_before_mib": 21330.4,
+      "rss_after_mib": 21463.8,
+      "text_bypassed_mmproj": true
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 0.369,
+      "rss_peak_vision_mib": 22566.1
+    },
+    "active_free_vram_mib": 10058.8,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 0.0,
+    "d3cold": {
+      "idle_sleep_s": 65,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 11876.6,
+      "cold_swap_delta_mib": 0.0,
+      "rss_after_idle_mib": 21691.0,
+      "mmproj_unloaded": true
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 1.487,
+      "free_vram_mib": 10070.0
+    }
+  },
+  "qwen4_opt16_iq3s_2x128k": {
+    "profile": "qwen4_opt16_iq3s_2x128k",
+    "pass": true,
+    "parallel": 2,
+    "ctx_size": 262144,
+    "gpu_vision": true,
+    "modalities": {
+      "vision": true,
+      "video": true,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.172,
+      "rss_before_mib": 21355.2,
+      "rss_after_mib": 21488.6,
+      "text_bypassed_mmproj": true
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 0.217,
+      "rss_peak_vision_mib": 21678.9
+    },
+    "active_free_vram_mib": 8777.6,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 0.0,
+    "d3cold": {
+      "idle_sleep_s": 25,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 10605.9,
+      "cold_swap_delta_mib": 3.5,
+      "rss_after_idle_mib": 21678.9,
+      "mmproj_unloaded": false
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 1.367,
+      "free_vram_mib": 8790.2
+    }
+  }
+}

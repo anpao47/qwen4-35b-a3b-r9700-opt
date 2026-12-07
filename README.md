@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–15 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–16 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -47,6 +47,33 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 | **Hermes Multi-Turn Cache (Warm Non-Think / Think / Sys-Mut / Aux-Iso)** | `63.5` / `70.3 ms` / `93.8%` / `99.8%` | **`51.8` / `72.0 ms` / `93.75%` (`240 ms`) / `99.83%` (`56 ms`)** | — |
 | **Gate 1 Idle D3cold (`18 s`, Free VRAM / GTT / RAM / Wake)** | `7,140 MiB` / `68 MiB` / `34.5 GiB` / `0.126 s` | **`4,663 MiB` / `95.3 MiB` / `34.3 GiB` / `0.178 s` (`0 MiB` swap)** | **`5,370 MiB` / `122.4 MiB` / `34.2 GiB` / `0.233 s`** |
 | **Gate 4 60-Minute Guarded Soak** | `1,662/1,662` (`163.22→163.26`, `+0.02%`) | **`1,217/1,217` (`123.02→123.14 tok/s`, `+0.10%`, `0.0 MiB` swap, `98.2 MiB` locked GTT)** | — |
+
+---
+
+## Phase 16 (`qwen4-opt16-rc1`): Zero-Spill Mid-Batch `n=5..12` RDNA 4 Kernels (`+20.7%..+21.8%` 4-Slot Swarm), Verifier-Guided Bo2+Repair+CodeT (`60%` / `90%` Med in `2×64K`), Upstream MTP/Vulkan Cherry-Picks (`604.9 tok/s` MT Edit), & Standalone PR Patchsets
+
+Patches `0056`–`0061` (commit `f7d35daee`, 61-patch series on `78ab1ed22`) extend `qwen4-opt15-rc1` across five ordered tracks while retaining `UD-Q4_K_XL` `2×64K` (`qwen4_opt16_dynamic_t2cd`) as the primary live default and certifying all four deployment tiers (`dynamic_t2cd`, `udq4_4x32k`, `iq3s_4x64k`, `iq3s_2x128k`):
+
+- **Phase 16A (Hermes Intelligence Integration & Verifier-Guided TTS)**: Built `scripts/bench_tts_repair.py` and upgraded `scripts/hermes_tts_solve.py` with 2-stage `Bo2 → stderr-guided repair` + `CodeT` self-generated edge-case cross-voting + median-length tie-breaking, and installed the native Hermes skill (`disiri-tts-solve`) with adaptive per-request `reasoning_budget` (`896` interactive chat vs `12288` deep code/math) and `T=1 → Bo2 T=2+CD → Repair+CodeT` escalation. On `LCB v6` Med+Hard (`n=40`, `budget=12288`) inside live **`UD-Q4_K_XL` `2×64K`**, `Bo2 + Repair + CodeT` lifted verified pass rate from `21/40 (52.5%)` single / `22/40 (55.0%)` shortest-Bo2 to **`24/40 (60.0%, +5.0 pp vs Bo2)`** — matching Phase 15's 4-slot `Bo4` without switching profiles — and achieved **`18/20 (90.0%)` on LCB Medium** (beating Phase 15 `Bo4` `17/20 = 85%`) at `1.538×` mean wall. Also Gate-1/3 certified & registered `qwen4_opt16_udq4_4x32k`.
+- **Phase 16B (`0056`, Zero-Spill L1-Streaming Mid-Batch `n=5..12` RDNA 4 Vulkan Kernels)**: Eliminated the `n=5..12` dense GEMM cliff (`Q8_0`, `Q6_K`, `Q5_K`, `IQ4_XS` + `HC_DOWN_SILU` + `GATE_UP_SILU`) where 4-slot concurrent `D=2` MTP decode (`n=12`) fell off `n<=4` matvec into low-occupancy narrow `CM1` tiles. Added zero-spill L1-streaming `matvec_midbatch_q8_1.comp` (`NUM_ROWS=1`, `~23–28` VGPRs, single GDDR6 read of `A`, `n=1..4` bit-for-bit untouched), `q8_0_hc_down_silu_q8_1.comp` (`c6/c8/c12` + tiled `n=13..24`), and tiled `q8_0_gate_up_silu.comp` (`NUM_COLS=6` for `n=5..24`). Lifted warm `llama-bench` `pp=12` by **`+21.8%` (`UD-Q4`) / `+20.4%` (`IQ3_S`)** at `0.0%` single-slot `tg128` delta.
+- **Phase 16C (`0057`–`0061`, Upstream `llama.cpp` Audit, Cherry-Picks & Standalone PR Patchsets)**: Audited all `87` commits in `78ab1ed22..a9d9b7e28` (`runs/phase16_opt16/16c/upstream_audit.md`), retained the `78ab1ed22` base (`0001..0055` strictly intact), cleanly cherry-picked the 5 highest-value zero-conflict upstream commits (`0a069810e` MTP full-width `hnorm`, `a105b1924` MTP `eh_proj` single matmul, `b40e0def7` server failed-decode prompt clear, `0379ee269` Vulkan `rms_norm` OOB clamp, `aace1f594` Vulkan `ROUND` fix) adding `+5.1–6.4%` orthogonal 4-slot lift, and curated 4 `git apply --check`-verified standalone PR patchsets against upstream `master` in `patches/upstream_candidates/`.
+- **Phase 16E (`qwen4-opt16-rc1`, 4-Gate Certification)**: Passed `25,721/25,721` Vulkan1 parity, bit-exact `t2`/`t3`, **`4/4` Gate 1 D3cold profiles**, **4-slot `UD-Q4` `4×32K` `+20.7%` (`T=1`: `298.33 tok/s` agg wall / `345.13` sum-slot, peak `357.2`) and `+21.8%` (`T=2+CD`: `227.55` agg wall / `259.07` sum-slot)**, **`501.70 tok/s` edit / `604.87 tok/s` multi-turn** (`6/6` SHA-256 bit-exact), `5/5` consecutive `dual_32k` **`18.40–18.79 s`** (`-1.05 s`), `quality24` **`23/24` (`t1_stock`) / `22/24` (`t2_cd020`)**, and a record **`1,196/1,196` 60-minute soak (`+6.4%` tasks, `125.00→124.68 tok/s`, `-0.26%` drift, `4,792.7 MiB` free VRAM, `0.0 MiB` swap)**.
+
+| Metric (`qwen4-opt16-rc1`, commit `f7d35daee`, 61-patch series `0001..0061`) | Phase 15 `qwen4-opt15-rc1` | **Phase 16 `qwen4-opt16-rc1` (4-Gate Certified)** | Delta vs Phase 15 |
+|---|---:|---:|---:|
+| **4-Slot Concurrent `UD-Q4` `4×32K` (`T=1` agg wall / sum-slot)** | `247.17` / `285.34 tok/s` | **`298.33` (peak `307.1`) / `345.13 tok/s` (peak `357.2`)** | **`+20.7%` / `+21.0%`** |
+| **4-Slot Concurrent `UD-Q4` `4×32K` (`T=2+CD` agg wall / sum-slot)** | `186.80` / `215.05 tok/s` | **`227.55` (peak `228.1`) / `259.07 tok/s` (peak `261.3`)** | **`+21.8%` / `+20.5%`** |
+| **4-Slot Concurrent `IQ3_S` `4×64K` (`T=1` / `T=2+CD` agg wall)** | `239.9` / `196.1 tok/s` | **`274.65` (`322.8` sum) / `219.00 tok/s` (`249.2` sum)** | **`+14.5%` / `+11.7%`** |
+| **Live `2×64K` Verifier-Guided TTS (`LCB v6` Med+Hard `n=40`)** | `22/40` (`55.0%` Bo2, Med `80%`) | **`24/40` (`60.0%` Bo2+Repair+CodeT, Med `18/20 = 90.0%`)** | **`+5.0 pp` (`+10 pp` Med)** |
+| **Code-Edit & Multi-Turn Speculative Decode (`N=14`, `temp=0`)** | `490.65` / `588.89 tok/s` | **`501.70` edit mean / `604.87 tok/s` multi-turn (`6/6` bit-exact)** | **`+2.3%` / `+2.7%`** |
+| **ABBA `llama-bench` `p2048` / `p8192` / `tg128` (`UD-Q4`, `ub=1024`)** | `5,252.8` / `4,969.5` / `112.91` | **`5,243.8` / `4,965.7` / `112.61 tok/s`** (`IQ3_S` `tg128`: `+0.07%`) | **Parity (`-0.17%` / `-0.08%` / `-0.27%`)** |
+| **Mid-Batch `llama-bench` `pp12` (`UD-Q4` / `IQ3_S`)** | `538.2` / `535.0 tok/s` (warm) | **`655.5` (`+21.8%`) / `644.0 tok/s` (`+20.4%`)** (ABBA `+14.2%`/`+17.2%`) | **`+20.4%..+21.8%` warm** |
+| **Server `5/5` Consecutive `dual_32k` (`dynamic_t2cd`)** | `19.54–19.73 s` (`5/5`) | **`18.40–18.79 s` (`5/5`, `0.0 MiB` swap)** | **`-1.05 s` (`-5.5%` wall)** |
+| **`22/22` Holdout (`qualify10` / `qualify12`) + `quality24`** | `22/22` (`39.79 s`), `22/24` / `22/24` | **`22/22` (`137.9` mean, `38.93 s`), `t1=23/24` (`182.4`), `t2=22/24` (`138.2`)** | **`+1` `t1_stock`, `-0.86 s` `q12`** |
+| **Hermes Mixed-Depth Cache (`A..E`)** | `5/5` (`98.92%`, `0` leaks) | **`5/5` PASS (`98.92%` 11K, `0` leaks, `t1_json` `201.7 tok/s`)** | **Parity, `0` leaks** |
+| **Gate 1 Uninterrupted D3cold (`4` Profiles)** | `3/3` PASS | **`4/4` PASS (`5,042` / `4,988` / `10,059` / `8,778 MiB` free VRAM, `123.4 MiB` GTT)** | **`4/4` profiles certified** |
+| **Gate 2 Full `test-backend-ops -b Vulkan1` & Loop Math** | `25,721 / 25,721` | **`25,721 / 25,721` (`100.000%`, `rc=0`) + bit-exact `t2`/`t3` + `4×` `0` err** | **100% Certified** |
+| **Gate 4 60-Minute Guarded Soak (`qwen4_opt16_dynamic_t2cd`)** | `1,124/1,124` (`123.2→123.1`, `4,462 MiB`) | **`1,196/1,196` (`125.00→124.68 tok/s`, `-0.26%`, `4,793 MiB` free VRAM, `0.0 MiB` swap)** | **`+6.4%` tasks, `+330 MiB` VRAM** |
 
 ---
 
@@ -172,29 +199,29 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── handoff/phase14-opt14-handoff/      # Phase 14 (qwen4-opt14, Native Q8_0 FA audit + 16K sweep/TTS + selective precision + 12-tok lookup) handoff package
 ├── handoff/phase15-opt15-handoff/      # Phase 15 (qwen4-opt15, Thinking budget/split-temp + max_draft 8..12 + IQ3_S RDNA4 MoE + Bo4 TTS) handoff package
 ├── handoff/phase16-opt16-handoff/      # Phase 16 (qwen4-opt16, Hermes TTS/CodeT/Repair + mid-batch n=6..24 kernels + upstream rebase/PRs) handoff package
-└── runs/                               # Structured JSON/JSONL evidence across Phases 1–15
+└── runs/                               # Structured JSON/JSONL evidence across Phases 1–16
 ```
 
 ---
 
-## Reproducing the Certified Release Build (`qwen4-opt15-rc1`)
+## Reproducing the Certified Release Build (`qwen4-opt16-rc1`)
 
-Apply the unified patch series (`patches/0001..0055`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
+Apply the unified patch series (`patches/0001..0061`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
-git checkout -b qwen4-opt15 78ab1ed22
+git checkout -b qwen4-opt16 78ab1ed22
 git am /path/to/qwen4-35b-a3b-r9700-opt/patches/*.patch
 
-cmake -S . -B build-opt15-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-opt16-rc1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGGML_VULKAN=ON -DGGML_CCACHE=OFF \
   -DVulkan_GLSLC_EXECUTABLE=/path/to/vulkan-sdk/x86_64/bin/glslc \
   -DVulkan_INCLUDE_DIR=/path/to/vulkan-sdk/x86_64/include \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON \
   -DGGML_AVX512=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
   -DLLAMA_BUILD_TESTS=ON
-cmake --build build-opt15-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
+cmake --build build-opt16-rc1 --target llama-server llama-bench llama-cli test-backend-ops -j $(nproc)
 ```
 
 ### Patch Series Summary (`patches/`)
@@ -246,6 +273,8 @@ cmake --build build-opt15-rc1 --target llama-server llama-bench llama-cli test-b
 - `0053`: **Phase 15A (`a488744e8`)** — Accepts per-request `reasoning_budget` JSON alias alongside `reasoning_budget_tokens`/`thinking_budget_tokens` in `tools/server/server-common.cpp` and honors explicit `-1` (unrestricted) override against a non-negative server default, preserving full GPU backend sampling & MTP throughput (`+10.0 pp` LCB v6 rescue at `budget=12288`, `0/90` truncations, `-16.5%` wall time).
 - `0054`: **Phase 15B (`450091e8c`)** — Configurable `--spec-mtp-lookup-max N` (`3..15`, default `14`, env `LLAMA_ARG_SPEC_MTP_LOOKUP_MAX`), incremental multi-turn prompt/tool corpus indexing (`append_prompt_tokens()`, strictly excluding current-turn generated tokens), and raising `use_small_cache` token cap from `8 → 16` in `src/llama-context.cpp` (eliminating graph rebuilds for both `N=14` prompt-lookup verify and 4-slot concurrent `D=2` decode; **`490.65 tok/s` edit mean `+155.2%`**, **`588.89 tok/s` multi-turn `+205.4%`**, `6/6` SHA-256 bit-exact at `temp=0`).
 - `0055`: **Phase 15C (`e9143e01e`, `qwen4-opt15-rc1`)** — RDNA 4 `IQ3_S`/`IQ3_XXS` `LOAD_VEC_A=8` + branchless sign-negation `KHR_coopmat` `MUL_MAT_ID` prefill (`vulkan-shaders-gen.cpp`, `mul_mm_funcs.glsl`), fused `gate+up+SwiGLU` prefill (`mul_mm_id_glu_cm1.comp`, `34/40` MoE layers), and zero-LDS L1-cached `iq_grid` Wave32 `SDOT4` grouped `IQ3_S`/`IQ3_XXS` decode (`mul_mat_vec_id_grouped_qk_q8_1.comp`, `min_batch=2` for `for_glu`), passing `1,302/1,302` `MUL_MAT_ID` parity and enabling certified `GSQ-RCO IQ3_S` `4×64K` (`239.9 tok/s` 4-slot) and `2×128K` + GPU Vision (`108.9K` haystack exact recall) profiles.
+- `0056`: **Phase 16B (`3995bf5ba`)** — Zero-spill L1-streaming RDNA 4 mid-batch (`n ∈ [5..12]`) `Q8_1` MatVec (`matvec_midbatch_q8_1.comp` for `Q8_0`/`Q6_K`/`Q5_K`/`IQ4_XS`, `NUM_ROWS=1`, `~23–28` VGPRs, `c6/c8/c12`), `q8_0_hc_down_silu_q8_1.comp` (`c6/c8/c12` + tiled `n=13..24`), and tiled `q8_0_gate_up_silu.comp` (`NUM_COLS=6`, `n=5..24`), eliminating the mid-batch dense GEMM cliff (`+21.8%` `UD-Q4` / `+20.4%` `IQ3_S` warm `pp=12`, `0.0%` `n=1..4` delta).
+- `0057`–`0061`: **Phase 16C (`f7d35daee`, `qwen4-opt16-rc1`)** — Cleanly cherry-picked upstream `llama.cpp` wins (`0a069810e` MTP full-width `hnorm`, `a105b1924` MTP `eh_proj` single matmul, `b40e0def7` server failed-decode prompt clear, `0379ee269` Vulkan `rms_norm` OOB clamp, `aace1f594` Vulkan `ROUND` fix), delivering `+5.1–6.4%` additional orthogonal 4-slot lift (total **`+20.7%..+21.8%`** on `UD-Q4` `4×32K`), `501.70` / `604.87 tok/s` code-edit/multi-turn, and `1,196/1,196` 60-min soak. Standalone upstream-ready PR patchsets against `origin/master` (`a9d9b7e28`) are curated in `patches/upstream_candidates/`.
 
 ---
 

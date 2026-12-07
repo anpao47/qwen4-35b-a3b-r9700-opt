@@ -1,0 +1,110 @@
+From 8ded4a9a6244baa1cc707783de16a256b997d7fa Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sat, 5 Dec 2026 08:04:02 -0500
+Subject: [PATCH] qwen4-opt9a1: evict Linux page cache with POSIX_FADV_DONTNEED
+ under --load-mode none
+
+---
+ src/llama-model-loader.cpp | 57 ++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index ca75d5830..71e4239c5 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -15,6 +15,25 @@
+ #include <regex>
+ #include <unordered_set>
+ 
++#ifdef __linux__
++#include <fcntl.h>
++static void llama_drop_page_cache(int fd, size_t offset, size_t len) {
++    if (fd < 0) {
++        return;
++    }
++    if (len == 0) {
++        (void) posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
++        return;
++    }
++    constexpr size_t page_sz = 4096;
++    const size_t start = (offset + page_sz - 1) & ~(page_sz - 1);
++    const size_t end   = (offset + len) & ~(page_sz - 1);
++    if (end > start) {
++        (void) posix_fadvise(fd, (off_t) start, (off_t) (end - start), POSIX_FADV_DONTNEED);
++    }
++}
++#endif
++
+ static const size_t kiB = 1024;
+ static const size_t MiB = 1024*kiB;
+ static const size_t GiB = 1024*MiB;
+@@ -1922,7 +1941,25 @@ bool llama_model_loader::load_all_data(
+ 
+             if (ggml_backend_buffer_is_host(cur->buffer)) {
+                 file->seek(weight->offs, SEEK_SET);
++#ifdef __linux__
++                if (!use_direct_io && n_size > 64 * MiB) {
++                    uint8_t * dst = reinterpret_cast<uint8_t *>(cur->data);
++                    size_t done = 0;
++                    while (done < n_size) {
++                        const size_t chunk = std::min<size_t>(64 * MiB, n_size - done);
++                        file->read_raw(dst + done, chunk);
++                        llama_drop_page_cache(file->file_id(), weight->offs + done, chunk);
++                        done += chunk;
++                    }
++                } else {
++                    file->read_raw(cur->data, n_size);
++                    if (!use_direct_io && n_size >= 4 * MiB) {
++                        llama_drop_page_cache(file->file_id(), weight->offs, n_size);
++                    }
++                }
++#else
+                 file->read_raw(cur->data, n_size);
++#endif
+                 if (check_tensors) {
+                     validation_result.emplace_back(std::async(std::launch::async, [cur, n_size] {
+                         return std::make_pair(cur, ggml_validate_row_data(cur->type, cur->data, n_size));
+@@ -1955,6 +1992,11 @@ bool llama_model_loader::load_all_data(
+ 
+                         // Read aligned chunk from file
+                         file->read_raw_unsafe(reinterpret_cast<void *>(ptr_dest_aligned), read_size);
++#ifdef __linux__
++                        if (!use_direct_io) {
++                            llama_drop_page_cache(file->file_id(), aligned_offset + bytes_read, read_size);
++                        }
++#endif
+ 
+                         // Calculate actual data portion (excluding alignment padding)
+                         uintptr_t ptr_data = ptr_dest_aligned;
+@@ -2003,6 +2045,11 @@ bool llama_model_loader::load_all_data(
+                     uint8_t * read_dst = (uint8_t *) GGML_PAD((uintptr_t) ggml_backend_buffer_get_base(read_buf.get()), align);
+                     file->seek(aligned_offset, SEEK_SET);
+                     file->read_raw_unsafe(read_dst, read_size);
++#ifdef __linux__
++                    if (!use_direct_io && read_size >= 4 * MiB) {
++                        llama_drop_page_cache(file->file_id(), aligned_offset, read_size);
++                    }
++#endif
+ 
+                     const uint8_t * data = read_dst + pad;
+                     ggml_backend_tensor_set(cur, data, 0, n_size);
+@@ -2052,6 +2099,16 @@ bool llama_model_loader::load_all_data(
+                 }
+             }
+         }
++#ifdef __linux__
++        else if (!use_direct_io && !lazy.any()) {
++            // Release residual Linux page cache for shards read under --load-mode none
++            for (const auto & file : files) {
++                if (file) {
++                    llama_drop_page_cache(file->file_id(), 0, 0);
++                }
++            }
++        }
++#endif
+         if (progress_callback) {
+             // Even though the model is done loading, we still honor
+             // cancellation since we need to free allocations.
+-- 
+2.43.0
+
