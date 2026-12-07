@@ -55,6 +55,14 @@ def main() -> int:
     ap.add_argument("--dataset-dir", default="runs/phase13_opt13/13c2/datasets")
     ap.add_argument("--n-lcb", type=int, default=60)
     ap.add_argument("--difficulties", default="medium,hard", help="Comma-separated LCB difficulties to evaluate")
+    ap.add_argument("--k", type=int, default=2, choices=[2, 4], help="Number of parallel TTS candidates (2 or 4)")
+    ap.add_argument("--ctx-size", type=int, default=131072, help="Total KV context size across --parallel K slots")
+    ap.add_argument("--reasoning-budget", type=int, default=-1, help="Per-request reasoning_budget_tokens (-1 = unlimited)")
+    ap.add_argument(
+        "--reasoning-budget-message",
+        default="\nI need to wrap up my reasoning now and output the final complete solution.\n",
+        help="Message injected before </think> when reasoning budget is exhausted",
+    )
     ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--port", type=int, default=18144)
     ap.add_argument("--out-json", required=True)
@@ -64,7 +72,7 @@ def main() -> int:
     _, lcb_all = paired.select_datasets(Path(args.dataset_dir), n_aime=0, n_lcb=args.n_lcb)
     lcb = [it for it in lcb_all if it.get("difficulty", "").lower() in diffs]
     depth, omega = paired.parse_arm_spec(args.arm)
-    print(f"Slot-2 TTS Best-of-2: n={len(lcb)} LCB problems ({sorted(diffs)}) | arm={args.arm} (T={depth}, omega={omega}) | max_tokens={args.max_tokens}", flush=True)
+    print(f"Slot-{args.k} TTS Best-of-{args.k}: n={len(lcb)} LCB problems ({sorted(diffs)}) | arm={args.arm} (T={depth}, omega={omega}) | ctx={args.ctx_size} | budget={args.reasoning_budget} | max_tokens={args.max_tokens}", flush=True)
 
     tasks: List[Dict[str, Any]] = []
     for idx, it in enumerate(lcb):
@@ -85,8 +93,7 @@ def main() -> int:
             "difficulty": it["difficulty"],
             "prompt": f"Problem: {it['question_title']}\n\n{it['question_content']}\n\n{fmt}",
             "lcb_item": it,
-            "seed0": 20000 + idx,
-            "seed1": 50000 + idx,
+            "seeds": [20000 + idx + 30000 * j for j in range(args.k)],
         })
 
     device_dir = guard.find_drm_device()
@@ -111,8 +118,8 @@ def main() -> int:
         "-ot", "per_layer_token_embd=CPU",
         "--load-mode", "none", "--lazy-mode", "off",
         "--flash-attn", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-        "--parallel", "2", "--no-kv-unified",
-        "--ctx-size", "131072",
+        "--parallel", str(args.k), "--no-kv-unified",
+        "--ctx-size", str(args.ctx_size),
         "--batch-size", "1024", "--ubatch-size", "1024",
         "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
         "--slot-prompt-similarity", "0.50",
@@ -149,58 +156,74 @@ def main() -> int:
                 continue
 
             t0 = time.monotonic()
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-                f0 = ex.submit(paired.query_model, args.port, task["prompt"], args.arm, task["seed0"], args.max_tokens, omega)
-                f1 = ex.submit(paired.query_model, args.port, task["prompt"], args.arm, task["seed1"], args.max_tokens, omega)
-                r0 = f0.result()
-                r1 = f1.result()
-            pair_wall_s = time.monotonic() - t0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.k) as ex:
+                futs = [
+                    ex.submit(
+                        paired.query_model,
+                        args.port,
+                        task["prompt"],
+                        args.arm,
+                        s,
+                        args.max_tokens,
+                        omega,
+                        args.reasoning_budget,
+                        args.reasoning_budget_message if args.reasoning_budget >= 0 else "",
+                    )
+                    for s in task["seeds"]
+                ]
+                resps = [f.result() for f in futs]
+            batch_wall_s = time.monotonic() - t0
 
-            c0 = paired.extract_python_code(r0["content"])
-            c1 = paired.extract_python_code(r1["content"])
-            pub0, pub0_msg = grade_public_only(task["lcb_item"], c0)
-            pub1, pub1_msg = grade_public_only(task["lcb_item"], c1)
-            full0, full0_msg = paired.grade_lcb_problem(task["lcb_item"], c0)
-            full1, full1_msg = paired.grade_lcb_problem(task["lcb_item"], c1)
+            cands: List[Dict[str, Any]] = []
+            for r in resps:
+                code = paired.extract_python_code(r["content"])
+                pub_ok, _ = grade_public_only(task["lcb_item"], code)
+                full_ok, full_msg = paired.grade_lcb_problem(task["lcb_item"], code)
+                cands.append({
+                    "pub_pass": pub_ok,
+                    "full_pass": full_ok,
+                    "detail": full_msg,
+                    "predicted_n": r["predicted_n"],
+                    "tok_s": r["tok_s"],
+                    "wall_s": r["wall_s"],
+                    "finish_reason": r["finish_reason"],
+                })
 
             # Selection policy using ONLY public test verification (zero private leakage)
-            if pub0 and not pub1:
-                chosen_idx = 0
-            elif pub1 and not pub0:
-                chosen_idx = 1
-            elif pub0 and pub1:
-                chosen_idx = 0 if r0["predicted_n"] <= r1["predicted_n"] else 1
-            else:
-                chosen_idx = 0
+            def choose_best(sub: List[Dict[str, Any]]) -> int:
+                pub_indices = [i for i, c in enumerate(sub) if c["pub_pass"]]
+                if pub_indices:
+                    return min(pub_indices, key=lambda i: sub[i]["predicted_n"])
+                return 0
 
-            bo2_passed = full0 if chosen_idx == 0 else full1
-            rec = {
+            chosen_k = choose_best(cands)
+            chosen_2 = choose_best(cands[:2])
+            rec: Dict[str, Any] = {
                 "id": task["id"],
                 "difficulty": task["difficulty"],
-                "pair_wall_s": round(pair_wall_s, 3),
-                "cand0": {
-                    "pub_pass": pub0, "full_pass": full0, "detail": full0_msg,
-                    "predicted_n": r0["predicted_n"], "tok_s": r0["tok_s"],
-                    "wall_s": r0["wall_s"], "finish_reason": r0["finish_reason"],
-                },
-                "cand1": {
-                    "pub_pass": pub1, "full_pass": full1, "detail": full1_msg,
-                    "predicted_n": r1["predicted_n"], "tok_s": r1["tok_s"],
-                    "wall_s": r1["wall_s"], "finish_reason": r1["finish_reason"],
-                },
-                "chosen_idx": chosen_idx,
-                "single_pass": full0,
-                "bo2_verified_pass": bo2_passed,
-                "oracle_pass_at_2": bool(full0 or full1),
+                "k": args.k,
+                "pair_wall_s": round(batch_wall_s, 3),
+                "batch_wall_s": round(batch_wall_s, 3),
+                "cands": cands,
+                "cand0": cands[0],
+                "cand1": cands[1],
+                "chosen_idx": chosen_k,
+                "chosen_bo2_idx": chosen_2,
+                "single_pass": cands[0]["full_pass"],
+                "bo2_verified_pass": cands[chosen_2]["full_pass"],
+                "bok_verified_pass": cands[chosen_k]["full_pass"],
+                "oracle_pass_at_2": any(c["full_pass"] for c in cands[:2]),
+                "oracle_pass_at_k": any(c["full_pass"] for c in cands),
             }
             records.append(rec)
             done_by_id[task["id"]] = rec
             if (idx + 1) % 5 == 0 or (idx + 1) == len(tasks):
                 s1 = sum(1 for x in records if x["single_pass"])
                 b2 = sum(1 for x in records if x["bo2_verified_pass"])
-                o2 = sum(1 for x in records if x["oracle_pass_at_2"])
-                mw = sum(x["pair_wall_s"] for x in records) / len(records)
-                print(f"[TTS Bo2] {len(records)}/{len(tasks)} | single={s1}/{len(records)} | bo2_verified={b2}/{len(records)} | oracle@2={o2}/{len(records)} | mean_pair_wall={mw:.1f}s", flush=True)
+                bk = sum(1 for x in records if x["bok_verified_pass"])
+                ok = sum(1 for x in records if x["oracle_pass_at_k"])
+                mw = sum(x["batch_wall_s"] for x in records) / len(records)
+                print(f"[TTS Bo{args.k}] {len(records)}/{len(tasks)} | single={s1}/{len(records)} | bo2={b2}/{len(records)} | bo{args.k}={bk}/{len(records)} | oracle@{args.k}={ok}/{len(records)} | mean_wall={mw:.1f}s", flush=True)
                 ckpt_path.write_text(json.dumps(records, indent=2))
     finally:
         p.terminate()
@@ -214,22 +237,33 @@ def main() -> int:
         n = len(arr)
         s1 = sum(1 for x in arr if x["single_pass"])
         b2 = sum(1 for x in arr if x["bo2_verified_pass"])
+        bk = sum(1 for x in arr if x.get("bok_verified_pass", x["bo2_verified_pass"]))
         o2 = sum(1 for x in arr if x["oracle_pass_at_2"])
+        ok = sum(1 for x in arr if x.get("oracle_pass_at_k", x["oracle_pass_at_2"]))
         return {
             "total": n,
+            "k": args.k,
             "single_pass": s1,
             "single_pct": round(100.0 * s1 / max(n, 1), 2),
             "bo2_verified_pass": b2,
             "bo2_verified_pct": round(100.0 * b2 / max(n, 1), 2),
             "bo2_gain_pp": round(100.0 * (b2 - s1) / max(n, 1), 2),
+            f"bo{args.k}_verified_pass": bk,
+            f"bo{args.k}_verified_pct": round(100.0 * bk / max(n, 1), 2),
+            f"bo{args.k}_gain_pp": round(100.0 * (bk - s1) / max(n, 1), 2),
             "oracle_pass_at_2": o2,
-            "oracle_pct": round(100.0 * o2 / max(n, 1), 2),
+            "oracle_pass_at_2_pct": round(100.0 * o2 / max(n, 1), 2),
+            f"oracle_pass_at_{args.k}": ok,
+            f"oracle_pass_at_{args.k}_pct": round(100.0 * ok / max(n, 1), 2),
             "mean_single_wall_s": round(sum(x["cand0"]["wall_s"] for x in arr) / max(n, 1), 2),
-            "mean_pair_wall_s": round(sum(x["pair_wall_s"] for x in arr) / max(n, 1), 2),
+            "mean_batch_wall_s": round(sum(x.get("batch_wall_s", x["pair_wall_s"]) for x in arr) / max(n, 1), 2),
         }
 
     summary = {
         "arm": args.arm,
+        "k": args.k,
+        "ctx_size": args.ctx_size,
+        "reasoning_budget": args.reasoning_budget,
         "loop_depth": depth,
         "loop_cd_omega": omega,
         "max_tokens": args.max_tokens,
@@ -241,7 +275,7 @@ def main() -> int:
         },
     }
     out_path.write_text(json.dumps({"summary": summary, "records": records}, indent=2))
-    print("\n=== SLOT-2 TTS BEST-OF-2 SUMMARY ===")
+    print(f"\n=== SLOT-{args.k} TTS BEST-OF-{args.k} SUMMARY ===")
     print(json.dumps(summary, indent=2))
     return 0
 

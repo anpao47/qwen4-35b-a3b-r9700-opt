@@ -1,0 +1,151 @@
+From 450091e8ccb2dc192f694edb249a3c71f9065172 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Mon, 7 Dec 2026 01:51:43 -0500
+Subject: [PATCH 54/55] qwen4-opt15b: configurable --spec-mtp-lookup-max
+ (default 14), incremental multi-turn prompt index, small_graph_cache<=16
+
+---
+ common/arg.cpp         | 10 ++++++++++
+ common/common.h        |  5 +++--
+ common/speculative.cpp | 31 ++++++++++++++++++++++++++-----
+ src/llama-context.cpp  |  2 +-
+ 4 files changed, 40 insertions(+), 8 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index bf0f2ac1f..55bd9fdc4 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4287,6 +4287,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.speculative.draft.mtp_lookup_min = value;
+         }
+     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_MTP_LOOKUP_MIN"));
++    add_opt(common_arg(
++        {"--spec-mtp-lookup-max"}, "N",
++        string_format("maximum draft tokens emitted per prompt-lookup hit before draft-mtp (3..15, default: %d)", params.speculative.draft.mtp_lookup_max),
++        [](common_params & params, int value) {
++            if (value < 3 || value > 15) {
++                throw std::invalid_argument("invalid value (must be in 3..15)");
++            }
++            params.speculative.draft.mtp_lookup_max = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_MTP_LOOKUP_MAX"));
+     add_opt(common_arg(
+         {"--spec-draft-n-min"}, "N",
+         string_format("minimum number of draft tokens to use for speculative decoding (default: %d)", params.speculative.draft.n_min),
+diff --git a/common/common.h b/common/common.h
+index 01a3c76b0..a6694ab80 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -346,6 +346,7 @@ struct common_params_speculative_draft {
+     int32_t n_max = 3; // maximum number of tokens to draft during speculative decoding
+     int32_t n_min = 0; // minimum number of draft tokens to use for speculative decoding
+     int32_t mtp_lookup_min = 12; // min exact trailing token match for prompt-lookup fast-path before draft-mtp (0 = off)
++    int32_t mtp_lookup_max = 14; // max draft tokens emitted per prompt-lookup hit before draft-mtp (3..15)
+ 
+     float p_split = 0.1f; // speculative decoding split probability
+     float p_min   = 0.0f; // minimum speculative decoding probability (greedy)
+@@ -430,9 +431,9 @@ struct common_params_speculative {
+             return 0u;
+         }
+         uint32_t n_rs = (uint32_t) draft.n_max;
+-        if (draft.mtp_lookup_min > 0 &&
++        if (draft.mtp_lookup_min > 0 && draft.mtp_lookup_max >= 3 &&
+             std::find(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != types.end()) {
+-            n_rs = std::max<uint32_t>(n_rs, 6u);
++            n_rs = std::max<uint32_t>(n_rs, (uint32_t) draft.mtp_lookup_max);
+         }
+         return n_rs;
+     }
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 8ca0bba5b..452b4b737 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -2031,6 +2031,27 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             }
+         }
+ 
++        void append_prompt_tokens(const llama_tokens & prompt, int32_t k) {
++            if (k <= 0) {
++                return;
++            }
++            if (indexed_k == k && table.size() == TABLE_SIZE && !prompt_hist.empty() &&
++                prompt.size() >= prompt_hist.size() &&
++                std::memcmp(prompt.data(), prompt_hist.data(), prompt_hist.size() * sizeof(llama_token)) == 0) {
++                const uint32_t old_n = (uint32_t) prompt_hist.size();
++                const uint32_t new_n = (uint32_t) prompt.size();
++                if (new_n > old_n) {
++                    prompt_hist.insert(prompt_hist.end(), prompt.begin() + old_n, prompt.end());
++                    const uint32_t start_pos = std::max<uint32_t>(old_n, (uint32_t) (k - 1));
++                    for (uint32_t end_pos = start_pos; end_pos < new_n; ++end_pos) {
++                        insert_pos(end_pos, k);
++                    }
++                }
++                return;
++            }
++            reset_and_index(prompt, k);
++        }
++
+         bool sync_and_query(const llama_tokens & prompt, llama_token id_last, int32_t k, int32_t max_emit, llama_tokens & out) {
+             if (k <= 0 || max_emit < 3 || (int32_t) prompt.size() < k - 1) {
+                 return false;
+@@ -2066,7 +2087,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 }
+                 if (eq) {
+                     const int32_t avail  = (int32_t) (h_sz - (cand_end + 1u));
+-                    const int32_t n_emit = std::min<int32_t>(avail, std::min<int32_t>(max_emit, 6));
++                    const int32_t n_emit = std::min<int32_t>(avail, max_emit);
+                     if (n_emit >= 3) {
+                         out.reserve(out.size() + (size_t) n_emit);
+                         for (int32_t j = 0; j < n_emit; ++j) {
+@@ -2083,7 +2104,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
+         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq,
+-                std::max<int32_t>(params.draft.n_max, params.draft.mtp_lookup_min > 0 ? 6 : 0))
++                std::max<int32_t>(params.draft.n_max, params.draft.mtp_lookup_min > 0 ? params.draft.mtp_lookup_max : 0))
+         , params(params.draft)
+     {
+         auto * ctx_tgt = this->params.ctx_tgt;
+@@ -2194,7 +2215,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         // reset here rather than per round, or two identical requests differ
+         common_sampler_reset(smpls[seq_id].get());
+         if (params.mtp_lookup_min > 0 && seq_id >= 0 && seq_id < (llama_seq_id) mtp_lookups.size()) {
+-            mtp_lookups[seq_id].reset_and_index(prompt, params.mtp_lookup_min);
++            mtp_lookups[seq_id].append_prompt_tokens(prompt, params.mtp_lookup_min);
+         }
+ 
+         const int32_t N = (int32_t) prompt.size();
+@@ -2380,7 +2401,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             // Phase 14D: Strict long-span (>= mtp_lookup_min) exact prompt-lookup fast-path before ctx_dft
+             if (params.mtp_lookup_min > 0 && dp.prompt != nullptr && dp.n_max >= 3 &&
+                 seq_id < (llama_seq_id) mtp_lookups.size()) {
+-                const int32_t max_emit = std::min<int32_t>(6, dp.n_max);
++                const int32_t max_emit = std::min<int32_t>(params.mtp_lookup_max, dp.n_max);
+                 if (mtp_lookups[seq_id].sync_and_query(*dp.prompt, dp.id_last, params.mtp_lookup_min, max_emit, *dp.result)) {
+                     if (dp.result_q) {
+                         dp.result_q->clear();
+@@ -3164,7 +3185,7 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+             case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:
+                 n_max = std::max(n_max, std::max(0, spec->draft.n_max));
+                 if (spec->draft.mtp_lookup_min > 0) {
+-                    n_max = std::max(n_max, 6);
++                    n_max = std::max(n_max, spec->draft.mtp_lookup_max);
+                 }
+                 break;
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 9ffa94cf4..3f3843245 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1884,7 +1884,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+ 
+     const bool use_small_cache = small_cache_cap > 0 && !graph_reuse_disable &&
+                                  gtype != LLM_GRAPH_TYPE_ENCODER &&
+-                                 ubatch.n_tokens >= 1 && ubatch.n_tokens <= 8 &&
++                                 ubatch.n_tokens >= 1 && ubatch.n_tokens <= 16 &&
+                                  !cparams.training && !cparams.embeddings;
+ 
+     llm_graph_result * res = nullptr;
+-- 
+2.43.0
+

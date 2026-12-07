@@ -1,0 +1,28 @@
+{
+  "label": "gate4_opt15_rc1_dynamic_t2cd_soak_60m",
+  "target_duration_s": 3600,
+  "actual_duration_s": 3602.92,
+  "cycles_completed": 281,
+  "tasks_passed": 1124,
+  "tasks_total": 1124,
+  "tasks_failed": 0,
+  "http_errors": 0,
+  "guard_error": null,
+  "gpu_energy_wh": 273.8288,
+  "peak_hotspot_c": 88.0,
+  "peak_vram_c": 80.0,
+  "min_free_vram_mib": 4462.3,
+  "peak_added_gtt_mib": 126.2,
+  "min_ram_avail_mib": 33781.2,
+  "max_swap_delta_mib": 0.0,
+  "engram_start_pct": 0.0,
+  "engram_end_pct": 0.0,
+  "idle_recovered": true,
+  "drift": {
+    "vram_drift_mib": -3.13,
+    "tg_first_quarter": 123.2,
+    "tg_last_quarter": 123.12,
+    "tg_drift_pct": -0.06
+  },
+  "failures": []
+}

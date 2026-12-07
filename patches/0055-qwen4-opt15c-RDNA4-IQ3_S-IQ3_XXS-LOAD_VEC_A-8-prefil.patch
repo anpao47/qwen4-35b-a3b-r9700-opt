@@ -1,0 +1,621 @@
+From e9143e01e1cce14a8fdf6399d677c452b1c60bdd Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Mon, 7 Dec 2026 01:51:43 -0500
+Subject: [PATCH 55/55] qwen4-opt15c: RDNA4 IQ3_S/IQ3_XXS LOAD_VEC_A=8 prefill,
+ fused WMMA gate+up+SwiGLU, and zero-LDS Wave32 grouped decode
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan-types.h      |   6 +-
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp          |  96 +++++++++----
+ .../mul_mat_vec_id_grouped_qk_q8_1.comp       |  79 ++++++++++-
+ .../vulkan-shaders/mul_mm_funcs.glsl          |  52 ++++++-
+ .../vulkan-shaders/mul_mm_id_glu_cm1.comp     | 134 ++++++++++++++++--
+ .../vulkan-shaders/vulkan-shaders-gen.cpp     |   6 +-
+ 6 files changed, 331 insertions(+), 42 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 1e224979a..d4c0f481d 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1046,6 +1046,10 @@ struct vk_device_struct {
+     vk_pipeline pipeline_mmid_grouped_q4_k_q8_1_swiglu;
+     vk_pipeline pipeline_mmid_grouped_q5_k_q8_1_swiglu;
+     vk_pipeline pipeline_mmid_grouped_q6_k_q8_1_swiglu;
++    vk_pipeline pipeline_mmid_grouped_iq3_s_q8_1;
++    vk_pipeline pipeline_mmid_grouped_iq3_xxs_q8_1;
++    vk_pipeline pipeline_mmid_grouped_iq3_s_q8_1_swiglu;
++    vk_pipeline pipeline_mmid_grouped_iq3_xxs_q8_1_swiglu;
+     vk_pipeline pipeline_mmid_grouped_bf16;
+     vk_pipeline pipeline_mmv_bf16_v4[8];
+     vk_pipeline pipeline_mmv_bf16_v4_small[8];
+@@ -1100,7 +1104,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_gated_delta_net_cm_v32[2];
+     vk_pipeline pipeline_gated_delta_net_cm_v128[2];
+     vk_pipeline pipeline_gated_delta_net_cm1_nom1[2];
+-    vk_pipeline pipeline_mmid_glu_cm1[2];
++    vk_pipeline pipeline_mmid_glu_cm1[4];
+     vk_pipeline pipeline_ssm_scan_f32_d96;
+     vk_pipeline pipeline_ssm_scan_f32_d128;
+     vk_pipeline pipeline_ssm_scan_f32_d256;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 0daf5f657..9edca90d8 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4534,6 +4534,26 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+                     mul_mat_vec_id_grouped_q6_k_q8_1_swiglu_len, mul_mat_vec_id_grouped_q6_k_q8_1_swiglu_data,
+                     "main", 5, sizeof(vk_mat_vec_id_grouped_qk_push_constants),
+                     {mmid_glu_rows, 1, 1}, {mmid_sg, mmid_glu_rows}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_iq3_s_q8_1,
++                    "mul_mat_vec_id_grouped_iq3_s_q8_1",
++                    mul_mat_vec_id_grouped_iq3_s_q8_1_len, mul_mat_vec_id_grouped_iq3_s_q8_1_data,
++                    "main", 5, sizeof(vk_mat_vec_id_grouped_qk_push_constants),
++                    {4u, 1, 1}, {mmid_sg, 4u}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_iq3_xxs_q8_1,
++                    "mul_mat_vec_id_grouped_iq3_xxs_q8_1",
++                    mul_mat_vec_id_grouped_iq3_xxs_q8_1_len, mul_mat_vec_id_grouped_iq3_xxs_q8_1_data,
++                    "main", 5, sizeof(vk_mat_vec_id_grouped_qk_push_constants),
++                    {4u, 1, 1}, {mmid_sg, 4u}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_iq3_s_q8_1_swiglu,
++                    "mul_mat_vec_id_grouped_iq3_s_q8_1_swiglu",
++                    mul_mat_vec_id_grouped_iq3_s_q8_1_swiglu_len, mul_mat_vec_id_grouped_iq3_s_q8_1_swiglu_data,
++                    "main", 5, sizeof(vk_mat_vec_id_grouped_qk_push_constants),
++                    {mmid_glu_rows, 1, 1}, {mmid_sg, mmid_glu_rows}, 1, true, true, mmid_force_sg);
++                ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_iq3_xxs_q8_1_swiglu,
++                    "mul_mat_vec_id_grouped_iq3_xxs_q8_1_swiglu",
++                    mul_mat_vec_id_grouped_iq3_xxs_q8_1_swiglu_len, mul_mat_vec_id_grouped_iq3_xxs_q8_1_swiglu_data,
++                    "main", 5, sizeof(vk_mat_vec_id_grouped_qk_push_constants),
++                    {mmid_glu_rows, 1, 1}, {mmid_sg, mmid_glu_rows}, 1, true, true, mmid_force_sg);
+             }
+ #endif
+             ggml_vk_create_pipeline(device, device->pipeline_mmid_grouped_bf16,
+@@ -4808,10 +4828,15 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+             device->coopmat_support && device->coopmat_acc_f32_support &&
+             device->subgroup_size == 64 &&
+             device->properties.limits.maxComputeSharedMemorySize >= 32768u) {
+-            for (uint32_t ti = 0u; ti < 2u; ++ti) {
+-                const char * nm = (ti == 0u) ? "mul_mm_id_glu_q4_k_f16_cm1" : "mul_mm_id_glu_q5_k_f16_cm1";
++            static const char * const mmid_glu_names[4] = {
++                "mul_mm_id_glu_q4_k_f16_cm1",
++                "mul_mm_id_glu_q5_k_f16_cm1",
++                "mul_mm_id_glu_iq3_s_f16_cm1",
++                "mul_mm_id_glu_iq3_xxs_f16_cm1",
++            };
++            for (uint32_t ti = 0u; ti < 4u; ++ti) {
+                 ggml_vk_create_pipeline(device, device->pipeline_mmid_glu_cm1[ti],
+-                    nm, mul_mm_id_glu_len, mul_mm_id_glu_data,
++                    mmid_glu_names[ti], mul_mm_id_glu_len, mul_mm_id_glu_data,
+                     "main", 6, sizeof(vk_mat_mat_id_push_constants),
+                     {64, 64, 1}, {ti}, 1, true, true, 64u);
+             }
+@@ -10221,10 +10246,12 @@ static bool ggml_vk_can_mul_mat_vec_id_grouped_qk(const ggml_backend_vk_context
+     if (mmid->src[3] != nullptr) {
+         return false;
+     }
+-    const bool is_q4k = src0->type == GGML_TYPE_Q4_K;
+-    const bool is_q5k = src0->type == GGML_TYPE_Q5_K;
+-    const bool is_q6k = src0->type == GGML_TYPE_Q6_K;
+-    if (!is_q4k && !is_q5k && !is_q6k) {
++    const bool is_q4k    = src0->type == GGML_TYPE_Q4_K;
++    const bool is_q5k    = src0->type == GGML_TYPE_Q5_K;
++    const bool is_q6k    = src0->type == GGML_TYPE_Q6_K;
++    const bool is_iq3s   = src0->type == GGML_TYPE_IQ3_S;
++    const bool is_iq3xxs = src0->type == GGML_TYPE_IQ3_XXS;
++    if (!is_q4k && !is_q5k && !is_q6k && !is_iq3s && !is_iq3xxs) {
+         return false;
+     }
+     if (src1->type != GGML_TYPE_F32 || out_dst->type != GGML_TYPE_F32 || out_dst->nb[0] != sizeof(float)) {
+@@ -10255,7 +10282,7 @@ static bool ggml_vk_can_mul_mat_vec_id_grouped_qk(const ggml_backend_vk_context
+         const char * env = std::getenv("GGML_VK_MMID_GLU_MIN_BATCH");
+         return env ? std::max<uint64_t>(1u, (uint64_t)std::strtoul(env, nullptr, 10)) : 1u;
+     }();
+-    const uint64_t min_batch = for_glu ? glu_min_batch : qk_min_batch;
++    const uint64_t min_batch = for_glu ? ((is_iq3s || is_iq3xxs) ? std::max<uint64_t>(glu_min_batch, 2u) : glu_min_batch) : qk_min_batch;
+     if (nei1 < min_batch || nei1 > max_batch) {
+         return false;
+     }
+@@ -10269,12 +10296,16 @@ static bool ggml_vk_can_mul_mat_vec_id_grouped_qk(const ggml_backend_vk_context
+         return false;
+     }
+     vk_pipeline pipeline = for_glu
+-        ? (is_q4k ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1_swiglu
+-         : is_q5k ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1_swiglu
+-                  : ctx->device->pipeline_mmid_grouped_q6_k_q8_1_swiglu)
+-        : (is_q4k ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1
+-         : is_q5k ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1
+-                  : ctx->device->pipeline_mmid_grouped_q6_k_q8_1);
++        ? (is_q4k    ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1_swiglu
++         : is_q5k    ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1_swiglu
++         : is_q6k    ? ctx->device->pipeline_mmid_grouped_q6_k_q8_1_swiglu
++         : is_iq3s   ? ctx->device->pipeline_mmid_grouped_iq3_s_q8_1_swiglu
++                     : ctx->device->pipeline_mmid_grouped_iq3_xxs_q8_1_swiglu)
++        : (is_q4k    ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1
++         : is_q5k    ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1
++         : is_q6k    ? ctx->device->pipeline_mmid_grouped_q6_k_q8_1
++         : is_iq3s   ? ctx->device->pipeline_mmid_grouped_iq3_s_q8_1
++                     : ctx->device->pipeline_mmid_grouped_iq3_xxs_q8_1);
+     if (pipeline == nullptr || ctx->device->pipeline_quantize_q8_1_x4 == nullptr) {
+         return false;
+     }
+@@ -10295,7 +10326,10 @@ static bool ggml_vk_can_mul_mat_id_cm1_glu(const ggml_backend_vk_context * ctx,
+     const ggml_tensor * w1   = n1->src[0];
+     const ggml_tensor * src1 = n0->src[1];
+     const ggml_tensor * ids  = n0->src[2];
+-    const int ti = (w0->type == GGML_TYPE_Q4_K) ? 0 : (w0->type == GGML_TYPE_Q5_K ? 1 : -1);
++    const int ti = (w0->type == GGML_TYPE_Q4_K)    ? 0
++                 : (w0->type == GGML_TYPE_Q5_K)    ? 1
++                 : (w0->type == GGML_TYPE_IQ3_S)   ? 2
++                 : (w0->type == GGML_TYPE_IQ3_XXS) ? 3 : -1;
+     if (ti < 0 || ctx->device->pipeline_mmid_glu_cm1[ti] == nullptr) {
+         return false;
+     }
+@@ -10412,10 +10446,12 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+ 
+     const bool is_nvfp4 = src0->type == GGML_TYPE_NVFP4;
+     const bool is_bf16  = src0->type == GGML_TYPE_BF16;
+-    const bool is_q4k   = src0->type == GGML_TYPE_Q4_K;
+-    const bool is_q5k   = src0->type == GGML_TYPE_Q5_K;
+-    const bool is_q6k   = src0->type == GGML_TYPE_Q6_K;
+-    const bool is_qk    = is_q4k || is_q5k || is_q6k;
++    const bool is_q4k    = src0->type == GGML_TYPE_Q4_K;
++    const bool is_q5k    = src0->type == GGML_TYPE_Q5_K;
++    const bool is_q6k    = src0->type == GGML_TYPE_Q6_K;
++    const bool is_iq3s   = src0->type == GGML_TYPE_IQ3_S;
++    const bool is_iq3xxs = src0->type == GGML_TYPE_IQ3_XXS;
++    const bool is_qk     = is_q4k || is_q5k || is_q6k || is_iq3s || is_iq3xxs;
+     if (!is_nvfp4 && !is_bf16 && !is_qk) {
+         return false;
+     }
+@@ -10448,7 +10484,7 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+             const char * env = std::getenv("GGML_VK_MMID_GLU_MIN_BATCH");
+             return env ? std::max<uint64_t>(1u, (uint64_t)std::strtoul(env, nullptr, 10)) : 1u;
+         }();
+-        const uint64_t min_batch = fused_glu ? glu_min_batch : qk_min_batch;
++        const uint64_t min_batch = fused_glu ? ((is_iq3s || is_iq3xxs) ? std::max<uint64_t>(glu_min_batch, 2u) : glu_min_batch) : qk_min_batch;
+         if (nei1 < min_batch || nei1 > max_batch) {
+             return false;
+         }
+@@ -10460,12 +10496,16 @@ static bool ggml_vk_try_mul_mat_vec_id_grouped(ggml_backend_vk_context * ctx, vk
+             return false;
+         }
+         pipeline = fused_glu
+-                 ? (is_q4k ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1_swiglu
+-                  : is_q5k ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1_swiglu
+-                           : ctx->device->pipeline_mmid_grouped_q6_k_q8_1_swiglu)
+-                 : (is_q4k ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1
+-                  : is_q5k ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1
+-                           : ctx->device->pipeline_mmid_grouped_q6_k_q8_1);
++                 ? (is_q4k    ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1_swiglu
++                  : is_q5k    ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1_swiglu
++                  : is_q6k    ? ctx->device->pipeline_mmid_grouped_q6_k_q8_1_swiglu
++                  : is_iq3s   ? ctx->device->pipeline_mmid_grouped_iq3_s_q8_1_swiglu
++                              : ctx->device->pipeline_mmid_grouped_iq3_xxs_q8_1_swiglu)
++                 : (is_q4k    ? ctx->device->pipeline_mmid_grouped_q4_k_q8_1
++                  : is_q5k    ? ctx->device->pipeline_mmid_grouped_q5_k_q8_1
++                  : is_q6k    ? ctx->device->pipeline_mmid_grouped_q6_k_q8_1
++                  : is_iq3s   ? ctx->device->pipeline_mmid_grouped_iq3_s_q8_1
++                              : ctx->device->pipeline_mmid_grouped_iq3_xxs_q8_1);
+         quantize_y = true;
+     } else {
+         if (nei1 < 1u || nei1 > max_batch) {
+@@ -10650,7 +10690,9 @@ static bool ggml_vk_try_mul_mat_id_cm1_glu(ggml_backend_vk_context * ctx, vk_con
+     const ggml_tensor * src1   = mmid_gate->src[1];
+     const ggml_tensor * ids    = mmid_gate->src[2];
+ 
+-    const int ti = (src0_g->type == GGML_TYPE_Q4_K) ? 0 : 1;
++    const int ti = (src0_g->type == GGML_TYPE_Q4_K)    ? 0
++                 : (src0_g->type == GGML_TYPE_Q5_K)    ? 1
++                 : (src0_g->type == GGML_TYPE_IQ3_S)   ? 2 : 3;
+     vk_pipeline pipeline = ctx->device->pipeline_mmid_glu_cm1[ti];
+     GGML_ASSERT(pipeline != nullptr);
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+index 384dbac27..3b4b71809 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_id_grouped_qk_q8_1.comp
+@@ -13,6 +13,9 @@
+ 
+ #define FLOAT_TYPE float
+ #include "types.glsl"
++#if defined(GROUPED_IQ3_S) || defined(GROUPED_IQ3_XXS)
++layout (binding = IQ_GRID_BINDING) readonly buffer IQGrid { uint32_t iq_grid[]; };
++#endif
+ 
+ layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+ 
+@@ -34,6 +37,16 @@ layout (binding = 0) readonly buffer A_PACKED16 { block_q6_K_packed16 data_a_p16
+ #if defined(FUSED_SWIGLU)
+ layout (binding = 4) readonly buffer A_UP_PACKED16 { block_q6_K_packed16 data_a_up_p16[]; };
+ #endif
++#elif defined(GROUPED_IQ3_S)
++layout (binding = 0) readonly buffer A_PACKED16 { block_iq3_s_packed16 data_a_p16[]; };
++#if defined(FUSED_SWIGLU)
++layout (binding = 4) readonly buffer A_UP_PACKED16 { block_iq3_s_packed16 data_a_up_p16[]; };
++#endif
++#elif defined(GROUPED_IQ3_XXS)
++layout (binding = 0) readonly buffer A_PACKED16 { block_iq3_xxs_packed16 data_a_p16[]; };
++#if defined(FUSED_SWIGLU)
++layout (binding = 4) readonly buffer A_UP_PACKED16 { block_iq3_xxs_packed16 data_a_up_p16[]; };
++#endif
+ #else
+ #error "Unsupported DATA_A type for mul_mat_vec_id_grouped_qk_q8_1"
+ #endif
+@@ -156,9 +169,73 @@ vec2 decode_dm_scale_qk(const uvec3 scales, const f16vec2 dm, const uint is) {
+             ACC[c][n] = fma(float(q_sum) * d_scale, b_ds[c].x, ACC[c][n]); \
+         } \
+     }
++#elif defined(GROUPED_IQ3_S)
++#define PROC_UNPACK_AND_ACC(C, BUF, ACC) \
++    { \
++        const uint ib32   = (sub_idx & 15u) >> 1; \
++        const uint half32 = sub_idx & 1u; \
++        const uint scale  = (uint(BUF[row_blk].scales[ib32 >> 2]) >> ((ib32 & 3u) * 4u)) & 0xFu; \
++        const float d_scale = float(BUF[row_blk].d) * float(1u + 2u * scale); \
++        const uint qh_all = uint(BUF[row_blk].qh[ib32 >> 1]) >> ((ib32 & 1u) * 8u + half32 * 4u); \
++        const uint s16    = uint(BUF[row_blk].signs[ib32 * 2u + half32]); \
++        const uint qs01   = uint(BUF[row_blk].qs[ib32 * 4u + half32 * 2u]); \
++        const uint qs23   = uint(BUF[row_blk].qs[ib32 * 4u + half32 * 2u + 1u]); \
++        const ivec4 vals0 = ivec4(unpack8(iq_grid[IQ3S_GRID_OFFSET / 4u + (( qs01       & 0xFFu) | ((qh_all & 1u) << 8))])); \
++        const ivec4 vals1 = ivec4(unpack8(iq_grid[IQ3S_GRID_OFFSET / 4u + (((qs01 >> 8) & 0xFFu) | ((qh_all & 2u) << 7))])); \
++        const ivec4 vals2 = ivec4(unpack8(iq_grid[IQ3S_GRID_OFFSET / 4u + (( qs23       & 0xFFu) | ((qh_all & 4u) << 6))])); \
++        const ivec4 vals3 = ivec4(unpack8(iq_grid[IQ3S_GRID_OFFSET / 4u + (((qs23 >> 8) & 0xFFu) | ((qh_all & 8u) << 5))])); \
++        const ivec4 m0 = -(ivec4(s16,       s16 >>  1, s16 >>  2, s16 >>  3) & 1); \
++        const ivec4 m1 = -(ivec4(s16 >>  4, s16 >>  5, s16 >>  6, s16 >>  7) & 1); \
++        const ivec4 m2 = -(ivec4(s16 >>  8, s16 >>  9, s16 >> 10, s16 >> 11) & 1); \
++        const ivec4 m3 = -(ivec4(s16 >> 12, s16 >> 13, s16 >> 14, s16 >> 15) & 1); \
++        a0 = int32_t(pack32(i8vec4((vals0 ^ m0) - m0))); \
++        a1 = int32_t(pack32(i8vec4((vals1 ^ m1) - m1))); \
++        a2 = int32_t(pack32(i8vec4((vals2 ^ m2) - m2))); \
++        a3 = int32_t(pack32(i8vec4((vals3 ^ m3) - m3))); \
++        [[unroll]] for (uint c = 0; c < C; ++c) { \
++            const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
++                                + dotPacked4x8EXT(a1, b_qs[c].y) \
++                                + dotPacked4x8EXT(a2, b_qs[c].z) \
++                                + dotPacked4x8EXT(a3, b_qs[c].w); \
++            ACC[c][n] = fma(float(q_sum) * d_scale, b_ds[c].x, ACC[c][n]); \
++        } \
++    }
++#elif defined(GROUPED_IQ3_XXS)
++#define PROC_UNPACK_AND_ACC(C, BUF, ACC) \
++    { \
++        const uint ib32   = (sub_idx & 15u) >> 1; \
++        const uint half32 = sub_idx & 1u; \
++        const uint sg32   = pack32(u16vec2(BUF[row_blk].qs[32u + 2u * ib32], BUF[row_blk].qs[33u + 2u * ib32])); \
++        const float d_scale = float(BUF[row_blk].d) * 0.5f * (0.5f + float(sg32 >> 28)); \
++        const uint s7a    = bitfieldExtract(sg32, 7 * int(half32 * 2u), 7); \
++        const uint s7b    = bitfieldExtract(sg32, 7 * int(half32 * 2u + 1u), 7); \
++        const uint s8a    = s7a | (uint(bitCount(s7a)) << 7); \
++        const uint s8b    = s7b | (uint(bitCount(s7b)) << 7); \
++        const uint qs01   = uint(BUF[row_blk].qs[ib32 * 4u + half32 * 2u]); \
++        const uint qs23   = uint(BUF[row_blk].qs[ib32 * 4u + half32 * 2u + 1u]); \
++        const ivec4 vals0 = ivec4(unpack8(iq_grid[IQ3XXS_GRID_OFFSET / 4u + (qs01 & 0xFFu)])); \
++        const ivec4 vals1 = ivec4(unpack8(iq_grid[IQ3XXS_GRID_OFFSET / 4u + (qs01 >> 8)])); \
++        const ivec4 vals2 = ivec4(unpack8(iq_grid[IQ3XXS_GRID_OFFSET / 4u + (qs23 & 0xFFu)])); \
++        const ivec4 vals3 = ivec4(unpack8(iq_grid[IQ3XXS_GRID_OFFSET / 4u + (qs23 >> 8)])); \
++        const ivec4 m0 = -(ivec4(s8a,      s8a >> 1, s8a >> 2, s8a >> 3) & 1); \
++        const ivec4 m1 = -(ivec4(s8a >> 4, s8a >> 5, s8a >> 6, s8a >> 7) & 1); \
++        const ivec4 m2 = -(ivec4(s8b,      s8b >> 1, s8b >> 2, s8b >> 3) & 1); \
++        const ivec4 m3 = -(ivec4(s8b >> 4, s8b >> 5, s8b >> 6, s8b >> 7) & 1); \
++        a0 = int32_t(pack32(i8vec4((vals0 ^ m0) - m0))); \
++        a1 = int32_t(pack32(i8vec4((vals1 ^ m1) - m1))); \
++        a2 = int32_t(pack32(i8vec4((vals2 ^ m2) - m2))); \
++        a3 = int32_t(pack32(i8vec4((vals3 ^ m3) - m3))); \
++        [[unroll]] for (uint c = 0; c < C; ++c) { \
++            const int32_t q_sum = dotPacked4x8EXT(a0, b_qs[c].x) \
++                                + dotPacked4x8EXT(a1, b_qs[c].y) \
++                                + dotPacked4x8EXT(a2, b_qs[c].z) \
++                                + dotPacked4x8EXT(a3, b_qs[c].w); \
++            ACC[c][n] = fma(float(q_sum) * d_scale, b_ds[c].x, ACC[c][n]); \
++        } \
++    }
+ #endif
+ 
+-#if defined(DATA_A_Q6_K)
++#if defined(DATA_A_Q6_K) || defined(GROUPED_IQ3_S) || defined(GROUPED_IQ3_XXS)
+ #define DATA_A_BUF    data_a_p16
+ #define DATA_A_UP_BUF data_a_up_p16
+ #else
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+index a531667bb..fe39bdaae 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+@@ -213,6 +213,32 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+     const uint idx = pos_a + col * p.stride_a / LOAD_VEC_A + row;
+     const uint k_pair = row * LOAD_VEC_A / 2;
+ 
++#if LOAD_VEC_A == 8
++    const uint ib = idx / 32;
++    const uint iqs = idx % 32;
++    const uint ib32 = iqs / 4;
++    const uint iqs_in32 = iqs & 3;
++
++    const uint qs16 = uint(data_a_packed16[ib].qs[iqs]);
++    const uint signs = pack32(u16vec2(
++        data_a_packed16[ib].qs[32 + 2 * ib32],
++        data_a_packed16[ib].qs[33 + 2 * ib32]
++    ));
++    const float db = float(data_a_packed16[ib].d) * 0.5 * (0.5 + float(signs >> 28));
++    const uint32_t sign7 = bitfieldExtract(signs, 7 * int(iqs_in32), 7);
++    const uint sign8 = sign7 | (uint(bitCount(sign7)) << 7);
++    const ivec4 vals0 = ivec4(unpack8(iq3xxs_grid[qs16 & 0xFFu]));
++    const ivec4 vals1 = ivec4(unpack8(iq3xxs_grid[qs16 >> 8]));
++    const ivec4 m0 = -(ivec4(sign8,      sign8 >> 1, sign8 >> 2, sign8 >> 3) & 1);
++    const ivec4 m1 = -(ivec4(sign8 >> 4, sign8 >> 5, sign8 >> 6, sign8 >> 7) & 1);
++    const vec4 v0 = db * vec4((vals0 ^ m0) - m0);
++    const vec4 v1 = db * vec4((vals1 ^ m1) - m1);
++
++    store_a(col, k_pair + 0, FLOAT_TYPEV2(v0.xy));
++    store_a(col, k_pair + 1, FLOAT_TYPEV2(v0.zw));
++    store_a(col, k_pair + 2, FLOAT_TYPEV2(v1.xy));
++    store_a(col, k_pair + 3, FLOAT_TYPEV2(v1.zw));
++#else
+     const uint ib = idx / 64;
+     const uint iqs = idx % 64;
+     const uint is = QUANT_K_IQ3_XXS / 4 + 4 * (iqs / 8);
+@@ -234,11 +260,35 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+ 
+     store_a(col, k_pair + 1, FLOAT_TYPEV2((sign &   4) != 0 ? -v.z : v.z,
+                                         (sign &   8) != 0 ? -v.w : v.w));
++#endif
+ 
+ #elif defined(DATA_A_IQ3_S)
+     const uint idx = pos_a + col * p.stride_a / LOAD_VEC_A + row;
+     const uint k_pair = row * LOAD_VEC_A / 2;
+ 
++#if LOAD_VEC_A == 8
++    const uint ib = idx / 32;
++    const uint iqs = idx % 32;
++    const uint ib32 = iqs / 4;
++    const uint iqs_in32 = iqs & 3;
++
++    const uint qs16 = uint(data_a_packed16[ib].qs[iqs]);
++    const uint qh = uint(data_a_packed16[ib].qh[ib32 >> 1]) >> ((ib32 & 1) * 8 + 2 * iqs_in32);
++    const uint signs = uint(data_a_packed16[ib].signs[ib32 * 2 + (iqs_in32 >> 1)]) >> ((iqs_in32 & 1) * 8);
++    const uint scale = (uint(data_a_packed16[ib].scales[ib32 >> 2]) >> ((ib32 & 3) * 4)) & 0xFu;
++    const float db = float(data_a_packed16[ib].d) * float(1 + 2 * scale);
++    const ivec4 vals0 = ivec4(unpack8(iq3s_grid[( qs16       & 0xFFu) | ((qh & 1u) << 8)]));
++    const ivec4 vals1 = ivec4(unpack8(iq3s_grid[((qs16 >> 8) & 0xFFu) | ((qh & 2u) << 7)]));
++    const ivec4 m0 = -(ivec4(signs,      signs >> 1, signs >> 2, signs >> 3) & 1);
++    const ivec4 m1 = -(ivec4(signs >> 4, signs >> 5, signs >> 6, signs >> 7) & 1);
++    const vec4 v0 = db * vec4((vals0 ^ m0) - m0);
++    const vec4 v1 = db * vec4((vals1 ^ m1) - m1);
++
++    store_a(col, k_pair + 0, FLOAT_TYPEV2(v0.xy));
++    store_a(col, k_pair + 1, FLOAT_TYPEV2(v0.zw));
++    store_a(col, k_pair + 2, FLOAT_TYPEV2(v1.xy));
++    store_a(col, k_pair + 3, FLOAT_TYPEV2(v1.zw));
++#else
+     const uint ib = idx / 64;
+     const uint iqs = idx % 64;
+     const uint iqh = iqs / 8;
+@@ -248,7 +298,6 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+     const uint qh = data_a[ib].qh[iqh];
+     const int8_t sign = int8_t(data_a[ib].signs[iqs / 2] >> (4 * (idx % 2)));
+     const uint scale = data_a[ib].scales[iqs / 16];
+-    const i8vec2 sign01 = i8vec2(1 - (2 & i8vec2(sign << 1, sign)));
+     const float db = d * (1 + 2 * ((scale >> (4 * (iqh & 1))) & 0xf));
+     const uint32_t grid = iq3s_grid[qs | ((qh << (8 - (iqs % 8))) & 256)];
+     const vec4 v = db * vec4(unpack8(grid));
+@@ -258,6 +307,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+ 
+     store_a(col, k_pair + 1, FLOAT_TYPEV2((sign &   4) != 0 ? -v.z : v.z,
+                                         (sign &   8) != 0 ? -v.w : v.w));
++#endif
+ 
+ #elif defined(DATA_A_IQ4_XS)
+     const uint idx = pos_a + col * p.stride_a / LOAD_VEC_A + row;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp
+index ea538d776..3f1b24729 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_id_glu_cm1.comp
+@@ -2,6 +2,7 @@
+ 
+ #extension GL_EXT_control_flow_attributes : enable
+ #extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_8bit_storage : require
+ #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+ #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+ #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+@@ -35,23 +36,29 @@
+ 
+ layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+ 
+-// 0 = Q4_K, 1 = Q5_K
++// 0 = Q4_K, 1 = Q5_K, 2 = IQ3_S, 3 = IQ3_XXS
+ layout(constant_id = 0) const uint TYPE_A = 0u;
+ 
+-layout(binding = 0) readonly buffer BUF_G_Q4_K     { block_q4_K data[];          } g_q4_k;
+-layout(binding = 0) readonly buffer BUF_G_Q4_K_P32 { block_q4_K_packed32 data[]; } g_q4_k_p32;
+-layout(binding = 0) readonly buffer BUF_G_Q5_K     { block_q5_K data[];          } g_q5_k;
+-layout(binding = 0) readonly buffer BUF_G_Q5_K_P32 { block_q5_K_packed32 data[]; } g_q5_k_p32;
++layout(binding = 0) readonly buffer BUF_G_Q4_K        { block_q4_K data[];              } g_q4_k;
++layout(binding = 0) readonly buffer BUF_G_Q4_K_P32    { block_q4_K_packed32 data[];     } g_q4_k_p32;
++layout(binding = 0) readonly buffer BUF_G_Q5_K        { block_q5_K data[];              } g_q5_k;
++layout(binding = 0) readonly buffer BUF_G_Q5_K_P32    { block_q5_K_packed32 data[];     } g_q5_k_p32;
++layout(binding = 0) readonly buffer BUF_G_IQ3_S_P16   { block_iq3_s_packed16 data[];    } g_iq3_s_p16;
++layout(binding = 0) readonly buffer BUF_G_IQ3_XXS_P16 { block_iq3_xxs_packed16 data[];  } g_iq3_xxs_p16;
+ 
+ layout(binding = 1) readonly buffer B      { f16vec4 data_b[];      };
+ layout(binding = 2) writeonly buffer D     { float   data_d[];      };
+ layout(binding = 3) readonly buffer IDS    { int     data_ids[];    };
+ layout(binding = 4) readonly buffer RowMap { uint    data_row_map[];};
+ 
+-layout(binding = 5) readonly buffer BUF_U_Q4_K     { block_q4_K data[];          } u_q4_k;
+-layout(binding = 5) readonly buffer BUF_U_Q4_K_P32 { block_q4_K_packed32 data[]; } u_q4_k_p32;
+-layout(binding = 5) readonly buffer BUF_U_Q5_K     { block_q5_K data[];          } u_q5_k;
+-layout(binding = 5) readonly buffer BUF_U_Q5_K_P32 { block_q5_K_packed32 data[]; } u_q5_k_p32;
++layout(binding = 5) readonly buffer BUF_U_Q4_K        { block_q4_K data[];              } u_q4_k;
++layout(binding = 5) readonly buffer BUF_U_Q4_K_P32    { block_q4_K_packed32 data[];     } u_q4_k_p32;
++layout(binding = 5) readonly buffer BUF_U_Q5_K        { block_q5_K data[];              } u_q5_k;
++layout(binding = 5) readonly buffer BUF_U_Q5_K_P32    { block_q5_K_packed32 data[];     } u_q5_k_p32;
++layout(binding = 5) readonly buffer BUF_U_IQ3_S_P16   { block_iq3_s_packed16 data[];    } u_iq3_s_p16;
++layout(binding = 5) readonly buffer BUF_U_IQ3_XXS_P16 { block_iq3_xxs_packed16 data[];  } u_iq3_xxs_p16;
++
++layout(binding = IQ_GRID_BINDING) readonly buffer IQGrid { uint32_t iq_grid[]; };
+ 
+ layout(push_constant) uniform parameter {
+     uint M;
+@@ -76,6 +83,7 @@ shared f16vec2 buf_a_up[BM * SHMEM_STRIDE];
+ shared f16vec2 buf_b[BN * SHMEM_STRIDE];
+ shared float   coopmat_stage[TM * TN * NUM_WARPS];
+ shared u16vec2 row_ids[BN];
++shared uint32_t sh_iq_grid[512];
+ 
+ void load_a_pair(const uint pos_a, const uint row, const uint col, const uint row_m) {
+     const uint k_pair = row * 2u;
+@@ -149,6 +157,97 @@ void load_a_pair(const uint pos_a, const uint row, const uint col, const uint ro
+     }
+ }
+ 
++void load_a_pair_iq3(const uint pos_a8, const uint row8, const uint col8, const uint row_m) {
++    const uint sh_off = col8 * SHMEM_STRIDE + row8 * 4u;
++    if (row_m >= p.M) {
++        buf_a[sh_off + 0u]    = f16vec2(0.0);
++        buf_a[sh_off + 1u]    = f16vec2(0.0);
++        buf_a[sh_off + 2u]    = f16vec2(0.0);
++        buf_a[sh_off + 3u]    = f16vec2(0.0);
++        buf_a_up[sh_off + 0u] = f16vec2(0.0);
++        buf_a_up[sh_off + 1u] = f16vec2(0.0);
++        buf_a_up[sh_off + 2u] = f16vec2(0.0);
++        buf_a_up[sh_off + 3u] = f16vec2(0.0);
++        return;
++    }
++
++    const uint idx8     = pos_a8 + col8 * (p.stride_a >> 3u) + row8;
++    const uint ib       = idx8 >> 5u;
++    const uint iqs      = idx8 & 31u;
++    const uint ib32     = iqs >> 2u;
++    const uint iqs_in32 = iqs & 3u;
++
++    if (TYPE_A == 2u) {
++        // Gate IQ3_S
++        const uint gqs  = uint(g_iq3_s_p16.data[ib].qs[iqs]);
++        const uint gqh  = uint(g_iq3_s_p16.data[ib].qh[ib32 >> 1]) >> ((ib32 & 1u) * 8u + 2u * iqs_in32);
++        const uint gsg  = uint(g_iq3_s_p16.data[ib].signs[ib32 * 2u + (iqs_in32 >> 1)]) >> ((iqs_in32 & 1u) * 8u);
++        const uint gsc  = (uint(g_iq3_s_p16.data[ib].scales[ib32 >> 2]) >> ((ib32 & 3u) * 4u)) & 0xFu;
++        const float gdb = float(g_iq3_s_p16.data[ib].d) * float(1u + 2u * gsc);
++        const ivec4 gv0 = ivec4(unpack8(sh_iq_grid[( gqs       & 0xFFu) | ((gqh & 1u) << 8)]));
++        const ivec4 gv1 = ivec4(unpack8(sh_iq_grid[((gqs >> 8) & 0xFFu) | ((gqh & 2u) << 7)]));
++        const ivec4 gm0 = -(ivec4(gsg,      gsg >> 1, gsg >> 2, gsg >> 3) & 1);
++        const ivec4 gm1 = -(ivec4(gsg >> 4, gsg >> 5, gsg >> 6, gsg >> 7) & 1);
++        const vec4  gf0 = gdb * vec4((gv0 ^ gm0) - gm0);
++        const vec4  gf1 = gdb * vec4((gv1 ^ gm1) - gm1);
++        buf_a[sh_off + 0u] = f16vec2(gf0.xy);
++        buf_a[sh_off + 1u] = f16vec2(gf0.zw);
++        buf_a[sh_off + 2u] = f16vec2(gf1.xy);
++        buf_a[sh_off + 3u] = f16vec2(gf1.zw);
++
++        // Up IQ3_S
++        const uint uqs  = uint(u_iq3_s_p16.data[ib].qs[iqs]);
++        const uint uqh  = uint(u_iq3_s_p16.data[ib].qh[ib32 >> 1]) >> ((ib32 & 1u) * 8u + 2u * iqs_in32);
++        const uint usg  = uint(u_iq3_s_p16.data[ib].signs[ib32 * 2u + (iqs_in32 >> 1)]) >> ((iqs_in32 & 1u) * 8u);
++        const uint usc  = (uint(u_iq3_s_p16.data[ib].scales[ib32 >> 2]) >> ((ib32 & 3u) * 4u)) & 0xFu;
++        const float udb = float(u_iq3_s_p16.data[ib].d) * float(1u + 2u * usc);
++        const ivec4 uv0 = ivec4(unpack8(sh_iq_grid[( uqs       & 0xFFu) | ((uqh & 1u) << 8)]));
++        const ivec4 uv1 = ivec4(unpack8(sh_iq_grid[((uqs >> 8) & 0xFFu) | ((uqh & 2u) << 7)]));
++        const ivec4 um0 = -(ivec4(usg,      usg >> 1, usg >> 2, usg >> 3) & 1);
++        const ivec4 um1 = -(ivec4(usg >> 4, usg >> 5, usg >> 6, usg >> 7) & 1);
++        const vec4  uf0 = udb * vec4((uv0 ^ um0) - um0);
++        const vec4  uf1 = udb * vec4((uv1 ^ um1) - um1);
++        buf_a_up[sh_off + 0u] = f16vec2(uf0.xy);
++        buf_a_up[sh_off + 1u] = f16vec2(uf0.zw);
++        buf_a_up[sh_off + 2u] = f16vec2(uf1.xy);
++        buf_a_up[sh_off + 3u] = f16vec2(uf1.zw);
++    } else {
++        // Gate IQ3_XXS
++        const uint gqs   = uint(g_iq3_xxs_p16.data[ib].qs[iqs]);
++        const uint gsg32 = pack32(u16vec2(g_iq3_xxs_p16.data[ib].qs[32u + 2u * ib32], g_iq3_xxs_p16.data[ib].qs[33u + 2u * ib32]));
++        const float gdb  = float(g_iq3_xxs_p16.data[ib].d) * 0.5f * (0.5f + float(gsg32 >> 28));
++        const uint gs7   = bitfieldExtract(gsg32, 7 * int(iqs_in32), 7);
++        const uint gsg   = gs7 | (uint(bitCount(gs7)) << 7);
++        const ivec4 gv0  = ivec4(unpack8(sh_iq_grid[gqs & 0xFFu]));
++        const ivec4 gv1  = ivec4(unpack8(sh_iq_grid[gqs >> 8]));
++        const ivec4 gm0  = -(ivec4(gsg,      gsg >> 1, gsg >> 2, gsg >> 3) & 1);
++        const ivec4 gm1  = -(ivec4(gsg >> 4, gsg >> 5, gsg >> 6, gsg >> 7) & 1);
++        const vec4  gf0  = gdb * vec4((gv0 ^ gm0) - gm0);
++        const vec4  gf1  = gdb * vec4((gv1 ^ gm1) - gm1);
++        buf_a[sh_off + 0u] = f16vec2(gf0.xy);
++        buf_a[sh_off + 1u] = f16vec2(gf0.zw);
++        buf_a[sh_off + 2u] = f16vec2(gf1.xy);
++        buf_a[sh_off + 3u] = f16vec2(gf1.zw);
++
++        // Up IQ3_XXS
++        const uint uqs   = uint(u_iq3_xxs_p16.data[ib].qs[iqs]);
++        const uint usg32 = pack32(u16vec2(u_iq3_xxs_p16.data[ib].qs[32u + 2u * ib32], u_iq3_xxs_p16.data[ib].qs[33u + 2u * ib32]));
++        const float udb  = float(u_iq3_xxs_p16.data[ib].d) * 0.5f * (0.5f + float(usg32 >> 28));
++        const uint us7   = bitfieldExtract(usg32, 7 * int(iqs_in32), 7);
++        const uint usg   = us7 | (uint(bitCount(us7)) << 7);
++        const ivec4 uv0  = ivec4(unpack8(sh_iq_grid[uqs & 0xFFu]));
++        const ivec4 uv1  = ivec4(unpack8(sh_iq_grid[uqs >> 8]));
++        const ivec4 um0  = -(ivec4(usg,      usg >> 1, usg >> 2, usg >> 3) & 1);
++        const ivec4 um1  = -(ivec4(usg >> 4, usg >> 5, usg >> 6, usg >> 7) & 1);
++        const vec4  uf0  = udb * vec4((uv0 ^ um0) - um0);
++        const vec4  uf1  = udb * vec4((uv1 ^ um1) - um1);
++        buf_a_up[sh_off + 0u] = f16vec2(uf0.xy);
++        buf_a_up[sh_off + 1u] = f16vec2(uf0.zw);
++        buf_a_up[sh_off + 2u] = f16vec2(uf1.xy);
++        buf_a_up[sh_off + 3u] = f16vec2(uf1.zw);
++    }
++}
++
+ void main() {
+     const uint tile_idx = gl_WorkGroupID.y + gl_WorkGroupID.z * gl_NumWorkGroups.y;
+     if (tile_idx >= data_row_map[0]) {
+@@ -174,6 +273,12 @@ void main() {
+         const uint packed = data_row_map[p.row_ids_offset + row_begin + tid];
+         row_ids[tid] = u16vec2(packed & 0xffffu, packed >> 16u);
+     }
++    if (TYPE_A == 2u) {
++        sh_iq_grid[tid]        = iq_grid[IQ3S_GRID_OFFSET / 4u + tid];
++        sh_iq_grid[tid + 256u] = iq_grid[IQ3S_GRID_OFFSET / 4u + tid + 256u];
++    } else if (TYPE_A == 3u) {
++        sh_iq_grid[tid]        = iq_grid[IQ3XXS_GRID_OFFSET / 4u + tid];
++    }
+     barrier();
+ 
+     const uint required_warp_c = (_ne1 + WN - 1u) / WN;
+@@ -199,9 +304,16 @@ void main() {
+         sums_u[i] = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0f);
+     }
+ 
++    const uint loadr8 = tid & 3u;
++    const uint loadc8 = tid >> 2u;
++
+     for (uint block = 0u; block < p.K; block += BK) {
+-        [[unroll]] for (uint l = 0u; l < BM; l += 32u) {
+-            load_a_pair(pos_a, loadr, loadc + l, ir * BM + loadc + l);
++        if (TYPE_A < 2u) {
++            [[unroll]] for (uint l = 0u; l < BM; l += 32u) {
++                load_a_pair(pos_a, loadr, loadc + l, ir * BM + loadc + l);
++            }
++        } else {
++            load_a_pair_iq3(pos_a >> 1u, loadr8, loadc8, ir * BM + loadc8);
+         }
+         [[unroll]] for (uint bi = 0u; bi < 2u; ++bi) {
+             const uint col = loadc + bi * 32u;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index ed271910e..a25e7b53d 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -650,7 +650,7 @@ void matmul_shaders(bool fp16, MatMulIdType matmul_id_type, bool coopmat, bool c
+         }
+ 
+         if (is_lut_quant(tname)) {
+-            std::string lva = lut_load_vec_a(tname);
++            std::string lva = (!coopmat2 && (tname == "iq3_s" || tname == "iq3_xxs")) ? "8" : lut_load_vec_a(tname);
+ 
+             string_to_spv(shader_name + "_" + tname + "_f16" + dot2_sfx, source_name, merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", lva}, {"LOAD_VEC_B", load_vec}, {"B_TYPE", aligned_b_type_f16}, {"B_TYPE_SCALAR", "float16_t"}, {"B_TYPEV4", "f16vec4"}, {"D_TYPE", "float"}}), fp16, coopmat, coopmat2, f16acc);
+ 
+@@ -1139,6 +1139,10 @@ void process_shaders() {
+     string_to_spv("mul_mat_vec_id_grouped_q4_k_q8_1_swiglu", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"DATA_A_Q4_K", "1"}, {"FUSED_SWIGLU", "1"}});
+     string_to_spv("mul_mat_vec_id_grouped_q5_k_q8_1_swiglu", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"DATA_A_Q5_K", "1"}, {"FUSED_SWIGLU", "1"}});
+     string_to_spv("mul_mat_vec_id_grouped_q6_k_q8_1_swiglu", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"DATA_A_Q6_K", "1"}, {"FUSED_SWIGLU", "1"}});
++    string_to_spv("mul_mat_vec_id_grouped_iq3_s_q8_1", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"GROUPED_IQ3_S", "1"}});
++    string_to_spv("mul_mat_vec_id_grouped_iq3_xxs_q8_1", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"GROUPED_IQ3_XXS", "1"}});
++    string_to_spv("mul_mat_vec_id_grouped_iq3_s_q8_1_swiglu", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"GROUPED_IQ3_S", "1"}, {"FUSED_SWIGLU", "1"}});
++    string_to_spv("mul_mat_vec_id_grouped_iq3_xxs_q8_1_swiglu", "mul_mat_vec_id_grouped_qk_q8_1.comp", {{"GROUPED_IQ3_XXS", "1"}, {"FUSED_SWIGLU", "1"}});
+ #endif
+     string_to_spv("mul_mat_vec_id_grouped_bf16", "mul_mat_vec_id_grouped_bf16.comp", {});
+     string_to_spv("mul_mat_vec_bf16_v4",         "mul_mat_vec_bf16_v4.comp", {});
+-- 
+2.43.0
+

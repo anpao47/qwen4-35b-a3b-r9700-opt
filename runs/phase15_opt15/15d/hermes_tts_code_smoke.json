@@ -1,0 +1,28 @@
+{
+  "mode": "code",
+  "escalated": false,
+  "verified_pass": true,
+  "chosen_stage": "t1_fast",
+  "chosen_idx": 0,
+  "code": "def is_valid_parens(s: str) -> bool:\n    \"\"\"Return True if the brackets (), [], and {} in `s` are balanced and properly nested.\n\n    Characters other than brackets are ignored.\n\n    Examples:\n        >>> is_valid_parens(\"{[()]}\")\n        True\n        >>> is_valid_parens(\"([)]\")\n        False\n        >>> is_valid_parens(\"a(b[c]d{e})\")\n        True\n        >>> is_valid_parens(\"(((\")\n        False\n    \"\"\"\n    pairs = {')': '(', ']': '[', '}': '{'}\n    openers = frozenset(pairs.values())\n    stack = []\n\n    for ch in s:\n        if ch in openers:\n            stack.append(ch)\n        elif ch in pairs:\n            # A closing bracket must match the most recent unmatched opener.\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n        # Any other character is ignored.\n\n    return not stack",
+  "content": "```python\ndef is_valid_parens(s: str) -> bool:\n    \"\"\"Return True if the brackets (), [], and {} in `s` are balanced and properly nested.\n\n    Characters other than brackets are ignored.\n\n    Examples:\n        >>> is_valid_parens(\"{[()]}\")\n        True\n        >>> is_valid_parens(\"([)]\")\n        False\n        >>> is_valid_parens(\"a(b[c]d{e})\")\n        True\n        >>> is_valid_parens(\"(((\")\n        False\n    \"\"\"\n    pairs = {')': '(', ']': '[', '}': '{'}\n    openers = frozenset(pairs.values())\n    stack = []\n\n    for ch in s:\n        if ch in openers:\n            stack.append(ch)\n        elif ch in pairs:\n            # A closing bracket must match the most recent unmatched opener.\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n        # Any other character is ignored.\n\n    return not stack\n```",
+  "total_wall_s": 2.376,
+  "stages": [
+    {
+      "stage": "t1_fast",
+      "passed": true,
+      "detail": "ok",
+      "candidate": {
+        "content": "```python\ndef is_valid_parens(s: str) -> bool:\n    \"\"\"Return True if the brackets (), [], and {} in `s` are balanced and properly nested.\n\n    Characters other than brackets are ignored.\n\n    Examples:\n        >>> is_valid_parens(\"{[()]}\")\n        True\n        >>> is_valid_parens(\"([)]\")\n        False\n        >>> is_valid_parens(\"a(b[c]d{e})\")\n        True\n        >>> is_valid_parens(\"(((\")\n        False\n    \"\"\"\n    pairs = {')': '(', ']': '[', '}': '{'}\n    openers = frozenset(pairs.values())\n    stack = []\n\n    for ch in s:\n        if ch in openers:\n            stack.append(ch)\n        elif ch in pairs:\n            # A closing bracket must match the most recent unmatched opener.\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n        # Any other character is ignored.\n\n    return not stack\n```",
+        "reasoning": "The user wants a Python function `is_valid_parens(s: str) -> bool` that checks balanced (), [], {}. Output inside a single ```python``` block.\n\nLet me write a clean implementation with a stack.\n\nI should consider: should non-bracket characters be ignored? Probably yes \u2014 typical implementation ignores other characters. I'll note that.\n\nLet me write it with docstring, type hints, and maybe a small test in comments. Keep it in a single python block.",
+        "finish_reason": "stop",
+        "predicted_n": 332,
+        "tok_s": 148.35,
+        "wall_s": 2.368,
+        "seed": 1000,
+        "loop_depth": 1,
+        "loop_cd_omega": 0.0
+      }
+    }
+  ]
+}

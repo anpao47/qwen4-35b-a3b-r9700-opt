@@ -1,0 +1,29 @@
+{
+  "mode": "math",
+  "k": 2,
+  "answer": "16",
+  "votes": {
+    "16": 2
+  },
+  "chosen_idx": 1,
+  "content": "## Setting Up\n\nSince 17 is prime and $\\gcd(2,17)=1$, Fermat's Little Theorem gives:\n$$2^{16} \\equiv 1 \\pmod{17}$$\n\n## Reducing the Exponent\n\nWrite $100 = 16 \\cdot 6 + 4$, so:\n$$2^{100} = \\left(2^{16}\\right)^6 \\cdot 2^4 \\equiv 1^6 \\cdot 2^4 \\equiv 16 \\pmod{17}$$\n\n## Verification (alternate route)\n\nNote $2^4 = 16 \\equiv -1 \\pmod{17}$, so:\n$$2^{100} = \\left(2^4\\right)^{25} \\equiv (-1)^{25} = -1 \\equiv 16 \\pmod{17}$$\n\nBoth methods agree.\n\n$$\\boxed{16}$$",
+  "total_wall_s": 3.82,
+  "candidates": [
+    {
+      "idx": 0,
+      "answer": "16",
+      "predicted_n": 402,
+      "tok_s": 111.08,
+      "wall_s": 3.819,
+      "finish_reason": "stop"
+    },
+    {
+      "idx": 1,
+      "answer": "16",
+      "predicted_n": 355,
+      "tok_s": 106.24,
+      "wall_s": 3.541,
+      "finish_reason": "stop"
+    }
+  ]
+}

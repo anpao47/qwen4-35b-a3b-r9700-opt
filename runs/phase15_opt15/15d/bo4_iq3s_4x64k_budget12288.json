@@ -1,0 +1,2870 @@
+{
+  "summary": {
+    "arm": "t2_w0.20",
+    "k": 4,
+    "ctx_size": 262144,
+    "reasoning_budget": 12288,
+    "loop_depth": 2,
+    "loop_cd_omega": 0.2,
+    "max_tokens": 16384,
+    "total_wall_s": 7146.2,
+    "overall": {
+      "total": 40,
+      "k": 4,
+      "single_pass": 19,
+      "single_pct": 47.5,
+      "bo2_verified_pass": 23,
+      "bo2_verified_pct": 57.5,
+      "bo2_gain_pp": 10.0,
+      "bo4_verified_pass": 22,
+      "bo4_verified_pct": 55.0,
+      "bo4_gain_pp": 7.5,
+      "oracle_pass_at_2": 23,
+      "oracle_pass_at_2_pct": 57.5,
+      "oracle_pass_at_4": 27,
+      "oracle_pass_at_4_pct": 67.5,
+      "mean_single_wall_s": 146.41,
+      "mean_batch_wall_s": 175.65
+    },
+    "by_difficulty": {
+      "hard": {
+        "total": 20,
+        "k": 4,
+        "single_pass": 5,
+        "single_pct": 25.0,
+        "bo2_verified_pass": 6,
+        "bo2_verified_pct": 30.0,
+        "bo2_gain_pp": 5.0,
+        "bo4_verified_pass": 6,
+        "bo4_verified_pct": 30.0,
+        "bo4_gain_pp": 5.0,
+        "oracle_pass_at_2": 6,
+        "oracle_pass_at_2_pct": 30.0,
+        "oracle_pass_at_4": 8,
+        "oracle_pass_at_4_pct": 40.0,
+        "mean_single_wall_s": 184.51,
+        "mean_batch_wall_s": 212.42
+      },
+      "medium": {
+        "total": 20,
+        "k": 4,
+        "single_pass": 14,
+        "single_pct": 70.0,
+        "bo2_verified_pass": 17,
+        "bo2_verified_pct": 85.0,
+        "bo2_gain_pp": 15.0,
+        "bo4_verified_pass": 16,
+        "bo4_verified_pct": 80.0,
+        "bo4_gain_pp": 10.0,
+        "oracle_pass_at_2": 17,
+        "oracle_pass_at_2_pct": 85.0,
+        "oracle_pass_at_4": 19,
+        "oracle_pass_at_4_pct": 95.0,
+        "mean_single_wall_s": 108.3,
+        "mean_batch_wall_s": 138.89
+      }
+    }
+  },
+  "records": [
+    {
+      "id": "3793",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 203.496,
+      "batch_wall_s": 203.496,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_13",
+          "predicted_n": 13587,
+          "tok_s": 67.04,
+          "wall_s": 203.495,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1121,
+          "tok_s": 59.08,
+          "wall_s": 20.082,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1064,
+          "tok_s": 67.57,
+          "wall_s": 16.856,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 5434,
+          "tok_s": 38.75,
+          "wall_s": 141.452,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_13",
+        "predicted_n": 13587,
+        "tok_s": 67.04,
+        "wall_s": 203.495,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1121,
+        "tok_s": 59.08,
+        "wall_s": 20.082,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc387_c",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 118.497,
+      "batch_wall_s": 118.497,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 5675,
+          "tok_s": 51.39,
+          "wall_s": 111.218,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 3944,
+          "tok_s": 64.98,
+          "wall_s": 61.479,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 6657,
+          "tok_s": 56.47,
+          "wall_s": 118.497,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_3",
+          "predicted_n": 4428,
+          "tok_s": 58.55,
+          "wall_s": 76.497,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 5675,
+        "tok_s": 51.39,
+        "wall_s": 111.218,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 3944,
+        "tok_s": 64.98,
+        "wall_s": 61.479,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3754",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 132.743,
+      "batch_wall_s": 132.743,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 1714,
+          "tok_s": 60.99,
+          "wall_s": 29.159,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 6478,
+          "tok_s": 79.56,
+          "wall_s": 82.096,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_4",
+          "predicted_n": 2301,
+          "tok_s": 66.55,
+          "wall_s": 35.747,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13251,
+          "tok_s": 100.72,
+          "wall_s": 132.742,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 1714,
+        "tok_s": 60.99,
+        "wall_s": 29.159,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 6478,
+        "tok_s": 79.56,
+        "wall_s": 82.096,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3791",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 32.293,
+      "batch_wall_s": 32.293,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1449,
+          "tok_s": 56.63,
+          "wall_s": 26.537,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1259,
+          "tok_s": 66.18,
+          "wall_s": 19.868,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1995,
+          "tok_s": 63.44,
+          "wall_s": 32.292,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1605,
+          "tok_s": 57.32,
+          "wall_s": 28.948,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1449,
+        "tok_s": 56.63,
+        "wall_s": 26.537,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1259,
+        "tok_s": 66.18,
+        "wall_s": 19.868,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc388_d",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 165.278,
+      "batch_wall_s": 165.278,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 5906,
+          "tok_s": 64.0,
+          "wall_s": 93.435,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 8078,
+          "tok_s": 52.33,
+          "wall_s": 155.242,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 5676,
+          "tok_s": 64.06,
+          "wall_s": 89.85,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 9401,
+          "tok_s": 57.28,
+          "wall_s": 165.277,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 5906,
+        "tok_s": 64.0,
+        "wall_s": 93.435,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 8078,
+        "tok_s": 52.33,
+        "wall_s": 155.242,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3760",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 36.304,
+      "batch_wall_s": 36.304,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2092,
+          "tok_s": 65.65,
+          "wall_s": 33.083,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1277,
+          "tok_s": 65.03,
+          "wall_s": 20.947,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2222,
+          "tok_s": 62.95,
+          "wall_s": 36.304,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2177,
+          "tok_s": 64.57,
+          "wall_s": 34.932,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2092,
+        "tok_s": 65.65,
+        "wall_s": 33.083,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1277,
+        "tok_s": 65.03,
+        "wall_s": 20.947,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc397_b",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 50.768,
+      "batch_wall_s": 50.768,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2042,
+          "tok_s": 45.4,
+          "wall_s": 45.781,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 1066,
+          "tok_s": 60.07,
+          "wall_s": 18.555,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2743,
+          "tok_s": 54.9,
+          "wall_s": 50.767,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "re_test_10:cb_eval_iw1ruz7i/sol.py\", line 8, in main\n    while T[pos] != c:\n          ~^^^^^\nIndexError: string index out of range",
+          "predicted_n": 1031,
+          "tok_s": 63.55,
+          "wall_s": 17.141,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 2042,
+        "tok_s": 45.4,
+        "wall_s": 45.781,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 1066,
+        "tok_s": 60.07,
+        "wall_s": 18.555,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3779",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 241.541,
+      "batch_wall_s": 241.541,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_2",
+          "predicted_n": 13103,
+          "tok_s": 58.57,
+          "wall_s": 224.823,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 12833,
+          "tok_s": 56.84,
+          "wall_s": 226.694,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 12928,
+          "tok_s": 57.15,
+          "wall_s": 227.34,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 14451,
+          "tok_s": 60.13,
+          "wall_s": 241.54,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_2",
+        "predicted_n": 13103,
+        "tok_s": 58.57,
+        "wall_s": 224.823,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 12833,
+        "tok_s": 56.84,
+        "wall_s": 226.694,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3805",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 140.667,
+      "batch_wall_s": 140.667,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13076,
+          "tok_s": 93.96,
+          "wall_s": 140.667,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 3881,
+          "tok_s": 62.39,
+          "wall_s": 63.706,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 6058,
+          "tok_s": 70.71,
+          "wall_s": 86.59,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 3208,
+          "tok_s": 64.83,
+          "wall_s": 51.084,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 13076,
+        "tok_s": 93.96,
+        "wall_s": 140.667,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 3881,
+        "tok_s": 62.39,
+        "wall_s": 63.706,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3764",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 26.995,
+      "batch_wall_s": 26.995,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2505,
+          "tok_s": 95.95,
+          "wall_s": 26.995,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 754,
+          "tok_s": 61.85,
+          "wall_s": 13.073,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 731,
+          "tok_s": 60.72,
+          "wall_s": 13.073,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1037,
+          "tok_s": 69.93,
+          "wall_s": 15.867,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2505,
+        "tok_s": 95.95,
+        "wall_s": 26.995,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 754,
+        "tok_s": 61.85,
+        "wall_s": 13.073,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3720",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 281.015,
+      "batch_wall_s": 281.015,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 6818,
+          "tok_s": 33.65,
+          "wall_s": 204.206,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_2",
+          "predicted_n": 13091,
+          "tok_s": 46.79,
+          "wall_s": 280.648,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13341,
+          "tok_s": 47.72,
+          "wall_s": 281.014,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_2",
+          "predicted_n": 1521,
+          "tok_s": 63.56,
+          "wall_s": 25.405,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 6818,
+        "tok_s": 33.65,
+        "wall_s": 204.206,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_2",
+        "predicted_n": 13091,
+        "tok_s": 46.79,
+        "wall_s": 280.648,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc400_d",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 258.01,
+      "batch_wall_s": 258.01,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13967,
+          "tok_s": 54.75,
+          "wall_s": 258.01,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13486,
+          "tok_s": 52.68,
+          "wall_s": 257.946,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "tle_test_0",
+          "predicted_n": 13528,
+          "tok_s": 54.97,
+          "wall_s": 247.311,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13631,
+          "tok_s": 56.29,
+          "wall_s": 244.886,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13967,
+        "tok_s": 54.75,
+        "wall_s": 258.01,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13486,
+        "tok_s": 52.68,
+        "wall_s": 257.946,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "3743",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 341.933,
+      "batch_wall_s": 341.933,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 6386,
+          "tok_s": 61.28,
+          "wall_s": 105.461,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_1",
+          "predicted_n": 12852,
+          "tok_s": 38.22,
+          "wall_s": 337.494,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13070,
+          "tok_s": 38.37,
+          "wall_s": 341.932,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_9",
+          "predicted_n": 12872,
+          "tok_s": 38.39,
+          "wall_s": 336.289,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 6386,
+        "tok_s": 61.28,
+        "wall_s": 105.461,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_1",
+        "predicted_n": 12852,
+        "tok_s": 38.22,
+        "wall_s": 337.494,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3751",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 296.664,
+      "batch_wall_s": 296.664,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 12184,
+          "tok_s": 43.5,
+          "wall_s": 280.835,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 12944,
+          "tok_s": 44.02,
+          "wall_s": 294.79,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 8246,
+          "tok_s": 62.49,
+          "wall_s": 132.879,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13337,
+          "tok_s": 45.1,
+          "wall_s": 296.663,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 12184,
+        "tok_s": 43.5,
+        "wall_s": 280.835,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 12944,
+        "tok_s": 44.02,
+        "wall_s": 294.79,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3759",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 27.376,
+      "batch_wall_s": 27.376,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 1615,
+          "tok_s": 61.02,
+          "wall_s": 27.376,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1556,
+          "tok_s": 62.94,
+          "wall_s": 26.006,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1553,
+          "tok_s": 61.58,
+          "wall_s": 26.408,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1629,
+          "tok_s": 63.63,
+          "wall_s": 26.791,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 1615,
+        "tok_s": 61.02,
+        "wall_s": 27.376,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1556,
+        "tok_s": 62.94,
+        "wall_s": 26.006,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3721",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 18.762,
+      "batch_wall_s": 18.762,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 829,
+          "tok_s": 62.21,
+          "wall_s": 14.898,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1138,
+          "tok_s": 65.36,
+          "wall_s": 18.761,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 976,
+          "tok_s": 62.77,
+          "wall_s": 17.215,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 694,
+          "tok_s": 58.21,
+          "wall_s": 12.766,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 829,
+        "tok_s": 62.21,
+        "wall_s": 14.898,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1138,
+        "tok_s": 65.36,
+        "wall_s": 18.761,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3794",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 253.931,
+      "batch_wall_s": 253.931,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 12948,
+          "tok_s": 58.35,
+          "wall_s": 223.716,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 16384,
+          "tok_s": 64.81,
+          "wall_s": 253.931,
+          "finish_reason": "length"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 12511,
+          "tok_s": 59.57,
+          "wall_s": 211.711,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "/lcb_eval_hb0yufhg/run_func.py\", line 8, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13002,
+          "tok_s": 56.85,
+          "wall_s": 230.39,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 12948,
+        "tok_s": 58.35,
+        "wall_s": 223.716,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 16384,
+        "tok_s": 64.81,
+        "wall_s": 253.931,
+        "finish_reason": "length"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc400_c",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 47.003,
+      "batch_wall_s": 47.003,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 1670,
+          "tok_s": 69.12,
+          "wall_s": 24.893,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 1338,
+          "tok_s": 71.01,
+          "wall_s": 19.745,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 4721,
+          "tok_s": 102.42,
+          "wall_s": 47.002,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 1921,
+          "tok_s": 72.27,
+          "wall_s": 27.485,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 1670,
+        "tok_s": 69.12,
+        "wall_s": 24.893,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 1338,
+        "tok_s": 71.01,
+        "wall_s": 19.745,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3722",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 65.925,
+      "batch_wall_s": 65.925,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2757,
+          "tok_s": 48.0,
+          "wall_s": 58.265,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2293,
+          "tok_s": 50.55,
+          "wall_s": 46.189,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1685,
+          "tok_s": 67.24,
+          "wall_s": 25.784,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 3751,
+          "tok_s": 57.53,
+          "wall_s": 65.925,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2757,
+        "tok_s": 48.0,
+        "wall_s": 58.265,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2293,
+        "tok_s": 50.55,
+        "wall_s": 46.189,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc396_c",
+      "difficulty": "medium",
+      "k": 4,
+      "pair_wall_s": 38.544,
+      "batch_wall_s": 38.544,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_20",
+          "predicted_n": 2065,
+          "tok_s": 63.91,
+          "wall_s": 33.178,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_2:b_eval_xfb8aj2r/sol.py\", line 31, in main\n    cand = pw + g[j]\n                ~^^^\nIndexError: list index out of range",
+          "predicted_n": 1591,
+          "tok_s": 64.39,
+          "wall_s": 25.686,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2108,
+          "tok_s": 66.06,
+          "wall_s": 32.887,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 2796,
+          "tok_s": 74.21,
+          "wall_s": 38.543,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "wa_test_20",
+        "predicted_n": 2065,
+        "tok_s": 63.91,
+        "wall_s": 33.178,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_2:b_eval_xfb8aj2r/sol.py\", line 31, in main\n    cand = pw + g[j]\n                ~^^^\nIndexError: list index out of range",
+        "predicted_n": 1591,
+        "tok_s": 64.39,
+        "wall_s": 25.686,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3781",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 234.369,
+      "batch_wall_s": 234.369,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13309,
+          "tok_s": 57.93,
+          "wall_s": 230.965,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": ", line 27, in maxDistance\n    pset = set(points)\nTypeError: cannot use 'list' as a set element (unhashable type: 'list')",
+          "predicted_n": 13398,
+          "tok_s": 57.45,
+          "wall_s": 234.369,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_1",
+          "predicted_n": 13719,
+          "tok_s": 58.89,
+          "wall_s": 234.112,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_11",
+          "predicted_n": 13462,
+          "tok_s": 58.7,
+          "wall_s": 230.259,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 13309,
+        "tok_s": 57.93,
+        "wall_s": 230.965,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": ", line 27, in maxDistance\n    pset = set(points)\nTypeError: cannot use 'list' as a set element (unhashable type: 'list')",
+        "predicted_n": 13398,
+        "tok_s": 57.45,
+        "wall_s": 234.369,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "arc192_d",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 234.296,
+      "batch_wall_s": 234.296,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:al_9mpk4zqs/sol.py\", line 47, in main\n    tot = dp[v + a[i]]\n          ~~^^^^^^^^^^\nIndexError: list index out of range",
+          "predicted_n": 13826,
+          "tok_s": 59.36,
+          "wall_s": 234.296,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_8d5zkpz2/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13590,
+          "tok_s": 60.06,
+          "wall_s": 227.559,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13618,
+          "tok_s": 59.82,
+          "wall_s": 229.025,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13419,
+          "tok_s": 61.18,
+          "wall_s": 220.19,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:al_9mpk4zqs/sol.py\", line 47, in main\n    tot = dp[v + a[i]]\n          ~~^^^^^^^^^^\nIndexError: list index out of range",
+        "predicted_n": 13826,
+        "tok_s": 59.36,
+        "wall_s": 234.296,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:/tmp/lcb_eval_8d5zkpz2/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "predicted_n": 13590,
+        "tok_s": 60.06,
+        "wall_s": 227.559,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "abc388_e",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 211.552,
+      "batch_wall_s": 211.552,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 858,
+          "tok_s": 63.74,
+          "wall_s": 14.169,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_134p954_/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13148,
+          "tok_s": 62.52,
+          "wall_s": 211.552,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_3",
+          "predicted_n": 12913,
+          "tok_s": 61.46,
+          "wall_s": 211.244,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 13026,
+          "tok_s": 65.03,
+          "wall_s": 201.558,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 858,
+        "tok_s": 63.74,
+        "wall_s": 14.169,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:/tmp/lcb_eval_134p954_/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "predicted_n": 13148,
+        "tok_s": 62.52,
+        "wall_s": 211.552,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc395_e",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 167.764,
+      "batch_wall_s": 167.764,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_1:_eval_oeeoog28/sol.py\", line 73, in main\n    if fd < dist[fs]:\n            ~~~~^^^^\nIndexError: list index out of range",
+          "predicted_n": 1466,
+          "tok_s": 65.79,
+          "wall_s": 24.768,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 11070,
+          "tok_s": 66.7,
+          "wall_s": 167.763,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 5104,
+          "tok_s": 43.4,
+          "wall_s": 118.646,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 4067,
+          "tok_s": 38.65,
+          "wall_s": 107.798,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_1:_eval_oeeoog28/sol.py\", line 73, in main\n    if fd < dist[fs]:\n            ~~~~^^^^\nIndexError: list index out of range",
+        "predicted_n": 1466,
+        "tok_s": 65.79,
+        "wall_s": 24.768,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 11070,
+        "tok_s": 66.7,
+        "wall_s": 167.763,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc388_f",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 242.448,
+      "batch_wall_s": 242.448,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13461,
+          "tok_s": 55.81,
+          "wall_s": 242.448,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13269,
+          "tok_s": 57.19,
+          "wall_s": 233.152,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 12986,
+          "tok_s": 56.69,
+          "wall_s": 229.977,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 13074,
+          "tok_s": 54.93,
+          "wall_s": 239.151,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13461,
+        "tok_s": 55.81,
+        "wall_s": 242.448,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13269,
+        "tok_s": 57.19,
+        "wall_s": 233.152,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "3739",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 36.555,
+      "batch_wall_s": 36.555,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1807,
+          "tok_s": 65.22,
+          "wall_s": 28.53,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2335,
+          "tok_s": 69.77,
+          "wall_s": 34.291,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1834,
+          "tok_s": 65.1,
+          "wall_s": 29.102,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2586,
+          "tok_s": 72.59,
+          "wall_s": 36.554,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1807,
+        "tok_s": 65.22,
+        "wall_s": 28.53,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2335,
+        "tok_s": 69.77,
+        "wall_s": 34.291,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc394_g",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 249.259,
+      "batch_wall_s": 249.259,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_3q92mm5w/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13934,
+          "tok_s": 56.66,
+          "wall_s": 248.854,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13891,
+          "tok_s": 56.87,
+          "wall_s": 245.494,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:stamp += 1\n    ^^^^^\nUnboundLocalError: cannot access local variable 'stamp' where it is not associated with a value",
+          "predicted_n": 13768,
+          "tok_s": 56.72,
+          "wall_s": 245.79,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13966,
+          "tok_s": 56.45,
+          "wall_s": 249.258,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:/tmp/lcb_eval_3q92mm5w/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "predicted_n": 13934,
+        "tok_s": 56.66,
+        "wall_s": 248.854,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13891,
+        "tok_s": 56.87,
+        "wall_s": 245.494,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "arc196_a",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 238.94,
+      "batch_wall_s": 238.94,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_1:] - pre[n - rp]) - (pre[n - rp + R] - pre[n - R])\n                      ~~~^^^^^^^^\nIndexError: list index out of range",
+          "predicted_n": 14060,
+          "tok_s": 59.06,
+          "wall_s": 238.94,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_4",
+          "predicted_n": 12975,
+          "tok_s": 55.83,
+          "wall_s": 233.401,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 13307,
+          "tok_s": 57.64,
+          "wall_s": 231.731,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_4",
+          "predicted_n": 12910,
+          "tok_s": 56.78,
+          "wall_s": 228.389,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_1:] - pre[n - rp]) - (pre[n - rp + R] - pre[n - R])\n                      ~~~^^^^^^^^\nIndexError: list index out of range",
+        "predicted_n": 14060,
+        "tok_s": 59.06,
+        "wall_s": 238.94,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "wa_test_4",
+        "predicted_n": 12975,
+        "tok_s": 55.83,
+        "wall_s": 233.401,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "arc193_b",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 227.171,
+      "batch_wall_s": 227.171,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13212,
+          "tok_s": 58.66,
+          "wall_s": 226.839,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13713,
+          "tok_s": 60.59,
+          "wall_s": 227.171,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13194,
+          "tok_s": 58.63,
+          "wall_s": 226.581,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13061,
+          "tok_s": 59.14,
+          "wall_s": 222.171,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13212,
+        "tok_s": 58.66,
+        "wall_s": 226.839,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13713,
+        "tok_s": 60.59,
+        "wall_s": 227.171,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "3701",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 239.116,
+      "batch_wall_s": 239.116,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_3",
+          "predicted_n": 13577,
+          "tok_s": 58.05,
+          "wall_s": 234.861,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "tle_functional",
+          "predicted_n": 13465,
+          "tok_s": 56.86,
+          "wall_s": 238.117,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "tle_functional",
+          "predicted_n": 13586,
+          "tok_s": 57.33,
+          "wall_s": 238.201,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "e/run_func.py\", line 27, in minCostGoodCaption\n    Gi3 = G[i + 3]\n          ~^^^^^^^\nIndexError: list index out of range",
+          "predicted_n": 13477,
+          "tok_s": 56.65,
+          "wall_s": 239.115,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_3",
+        "predicted_n": 13577,
+        "tok_s": 58.05,
+        "wall_s": 234.861,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "tle_functional",
+        "predicted_n": 13465,
+        "tok_s": 56.86,
+        "wall_s": 238.117,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "arc196_b",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 233.922,
+      "batch_wall_s": 233.922,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_j4rnokb_/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13615,
+          "tok_s": 59.18,
+          "wall_s": 230.993,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13349,
+          "tok_s": 58.77,
+          "wall_s": 229.639,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_1",
+          "predicted_n": 13430,
+          "tok_s": 58.65,
+          "wall_s": 231.391,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_6b8uv4ii/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13471,
+          "tok_s": 58.0,
+          "wall_s": 233.921,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:/tmp/lcb_eval_j4rnokb_/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "predicted_n": 13615,
+        "tok_s": 59.18,
+        "wall_s": 230.993,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13349,
+        "tok_s": 58.77,
+        "wall_s": 229.639,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "3744",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 32.084,
+      "batch_wall_s": 32.084,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 2174,
+          "tok_s": 70.15,
+          "wall_s": 32.084,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1524,
+          "tok_s": 63.12,
+          "wall_s": 25.374,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1608,
+          "tok_s": 60.14,
+          "wall_s": 27.827,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 1526,
+          "tok_s": 66.15,
+          "wall_s": 24.298,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 2174,
+        "tok_s": 70.15,
+        "wall_s": 32.084,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 1524,
+        "tok_s": 63.12,
+        "wall_s": 25.374,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "abc396_g",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 158.923,
+      "batch_wall_s": 158.923,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 8549,
+          "tok_s": 72.6,
+          "wall_s": 119.246,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_g79vheta/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 3758,
+          "tok_s": 61.73,
+          "wall_s": 61.79,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 13385,
+          "tok_s": 85.08,
+          "wall_s": 158.922,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_h6enlzt0/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 5018,
+          "tok_s": 63.75,
+          "wall_s": 80.201,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "passed_25",
+        "predicted_n": 8549,
+        "tok_s": 72.6,
+        "wall_s": 119.246,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:/tmp/lcb_eval_g79vheta/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "predicted_n": 3758,
+        "tok_s": 61.73,
+        "wall_s": 61.79,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3733",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 335.309,
+      "batch_wall_s": 335.309,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "fVDiagonal\n    if Trow[k] > ans:\n       ^^^^^^^^^^^^^\nTypeError: '>' not supported between instances of 'list' and 'int'",
+          "predicted_n": 13491,
+          "tok_s": 41.15,
+          "wall_s": 328.618,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13492,
+          "tok_s": 41.43,
+          "wall_s": 327.241,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13888,
+          "tok_s": 41.6,
+          "wall_s": 335.309,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_3",
+          "predicted_n": 8300,
+          "tok_s": 58.77,
+          "wall_s": 142.508,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "fVDiagonal\n    if Trow[k] > ans:\n       ^^^^^^^^^^^^^\nTypeError: '>' not supported between instances of 'list' and 'int'",
+        "predicted_n": 13491,
+        "tok_s": 41.15,
+        "wall_s": 328.618,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 13492,
+        "tok_s": 41.43,
+        "wall_s": 327.241,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "arc194_c",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 234.807,
+      "batch_wall_s": 234.807,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 13178,
+          "tok_s": 57.83,
+          "wall_s": 229.796,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 13043,
+          "tok_s": 58.87,
+          "wall_s": 223.146,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13284,
+          "tok_s": 56.78,
+          "wall_s": 234.806,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_2",
+          "predicted_n": 12992,
+          "tok_s": 56.42,
+          "wall_s": 232.096,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_2",
+        "predicted_n": 13178,
+        "tok_s": 57.83,
+        "wall_s": 229.796,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_2",
+        "predicted_n": 13043,
+        "tok_s": 58.87,
+        "wall_s": 223.146,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "arc194_b",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 250.514,
+      "batch_wall_s": 250.514,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_3",
+          "predicted_n": 12990,
+          "tok_s": 57.29,
+          "wall_s": 227.478,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13215,
+          "tok_s": 58.57,
+          "wall_s": 226.746,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13241,
+          "tok_s": 56.2,
+          "wall_s": 236.645,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 14945,
+          "tok_s": 59.91,
+          "wall_s": 250.513,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "wa_test_3",
+        "predicted_n": 12990,
+        "tok_s": 57.29,
+        "wall_s": 227.478,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13215,
+        "tok_s": 58.57,
+        "wall_s": 226.746,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 0,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "3696",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 231.696,
+      "batch_wall_s": 231.696,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13512,
+          "tok_s": 58.52,
+          "wall_s": 231.695,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13550,
+          "tok_s": 62.91,
+          "wall_s": 216.369,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13296,
+          "tok_s": 59.72,
+          "wall_s": 223.634,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "FAIL:wa_test_0",
+          "predicted_n": 13481,
+          "tok_s": 58.88,
+          "wall_s": 229.781,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "FAIL:wa_test_0",
+        "predicted_n": 13512,
+        "tok_s": 58.52,
+        "wall_s": 231.695,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 13550,
+        "tok_s": 62.91,
+        "wall_s": 216.369,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": true,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "3725",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 212.171,
+      "batch_wall_s": 212.171,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 4981,
+          "tok_s": 56.35,
+          "wall_s": 89.171,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 13386,
+          "tok_s": 63.32,
+          "wall_s": 212.171,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "OK:25",
+          "predicted_n": 7796,
+          "tok_s": 46.85,
+          "wall_s": 167.29,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "al_dj968kmk/run_func.py\", line 42, in sub_sum\n    val, c = dq[0]\n             ~~^^^\nIndexError: deque index out of range",
+          "predicted_n": 3866,
+          "tok_s": 63.72,
+          "wall_s": 61.564,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 4981,
+        "tok_s": 56.35,
+        "wall_s": 89.171,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": true,
+        "detail": "OK:25",
+        "predicted_n": 13386,
+        "tok_s": 63.32,
+        "wall_s": 212.171,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 3,
+      "chosen_bo2_idx": 0,
+      "single_pass": true,
+      "bo2_verified_pass": true,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": true,
+      "oracle_pass_at_k": true
+    },
+    {
+      "id": "arc195_b",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 241.759,
+      "batch_wall_s": 241.759,
+      "cands": [
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "tle_test_3",
+          "predicted_n": 13886,
+          "tok_s": 57.74,
+          "wall_s": 241.759,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "wa_test_0",
+          "predicted_n": 13590,
+          "tok_s": 57.25,
+          "wall_s": 238.364,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "wa_test_19",
+          "predicted_n": 13081,
+          "tok_s": 56.71,
+          "wall_s": 231.94,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_6f8rn54h/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13222,
+          "tok_s": 56.88,
+          "wall_s": 233.812,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "tle_test_3",
+        "predicted_n": 13886,
+        "tok_s": 57.74,
+        "wall_s": 241.759,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "wa_test_0",
+        "predicted_n": 13590,
+        "tok_s": 57.25,
+        "wall_s": 238.364,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 2,
+      "chosen_bo2_idx": 0,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": false
+    },
+    {
+      "id": "abc389_e",
+      "difficulty": "hard",
+      "k": 4,
+      "pair_wall_s": 235.669,
+      "batch_wall_s": 235.669,
+      "cands": [
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_2ca9vqzi/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13224,
+          "tok_s": 56.58,
+          "wall_s": 234.685,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": false,
+          "detail": "tle_test_2",
+          "predicted_n": 13333,
+          "tok_s": 56.77,
+          "wall_s": 235.668,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": false,
+          "full_pass": false,
+          "detail": "re_test_0:/tmp/lcb_eval_oyverhtu/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+          "predicted_n": 13014,
+          "tok_s": 57.69,
+          "wall_s": 226.406,
+          "finish_reason": "stop"
+        },
+        {
+          "pub_pass": true,
+          "full_pass": true,
+          "detail": "passed_25",
+          "predicted_n": 13459,
+          "tok_s": 58.38,
+          "wall_s": 231.499,
+          "finish_reason": "stop"
+        }
+      ],
+      "cand0": {
+        "pub_pass": false,
+        "full_pass": false,
+        "detail": "re_test_0:/tmp/lcb_eval_2ca9vqzi/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "predicted_n": 13224,
+        "tok_s": 56.58,
+        "wall_s": 234.685,
+        "finish_reason": "stop"
+      },
+      "cand1": {
+        "pub_pass": true,
+        "full_pass": false,
+        "detail": "tle_test_2",
+        "predicted_n": 13333,
+        "tok_s": 56.77,
+        "wall_s": 235.668,
+        "finish_reason": "stop"
+      },
+      "chosen_idx": 1,
+      "chosen_bo2_idx": 1,
+      "single_pass": false,
+      "bo2_verified_pass": false,
+      "bok_verified_pass": false,
+      "oracle_pass_at_2": false,
+      "oracle_pass_at_k": true
+    }
+  ]
+}

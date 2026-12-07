@@ -1,0 +1,1106 @@
+{
+  "t1_stock": {
+    "arm": "t1_stock",
+    "adapter": null,
+    "depth": 0,
+    "omega": -1.0,
+    "ctx_size": 131072,
+    "parallel": 2,
+    "max_tokens": 8192,
+    "scores": {
+      "coding": "8/10",
+      "math": "8/8",
+      "agentic": "6/6",
+      "total": "22/24",
+      "total_int": 22,
+      "truncated": 2
+    },
+    "mtp": {
+      "total_pred_n": 51192,
+      "agg_decode_tok_s": 177.95,
+      "draft_n": 43181,
+      "draft_accepted": 29769,
+      "accept_pct": 68.94,
+      "tokens_per_step": 2.39
+    },
+    "tasks": [
+      {
+        "id": "code_1_min_window_subseq",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'm",
+        "pred_n": 8192,
+        "tok_s": 169.21,
+        "draft_n": 7206,
+        "draft_acc": 4611
+      },
+      {
+        "id": "code_2_max_profit_k_tx",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 3632,
+        "tok_s": 178.52,
+        "draft_n": 3052,
+        "draft_acc": 2111
+      },
+      {
+        "id": "code_3_alien_order_lex_min",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1641,
+        "tok_s": 181.19,
+        "draft_n": 1376,
+        "draft_acc": 952
+      },
+      {
+        "id": "code_4_count_subarrays_k_distinct_bounded",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1134,
+        "tok_s": 179.77,
+        "draft_n": 976,
+        "draft_acc": 651
+      },
+      {
+        "id": "code_5_min_cost_connect_with_discounts",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1543,
+        "tok_s": 178.31,
+        "draft_n": 1332,
+        "draft_acc": 894
+      },
+      {
+        "id": "code_6_expression_eval_precedence",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 6280,
+        "tok_s": 176.94,
+        "draft_n": 5278,
+        "draft_acc": 3640
+      },
+      {
+        "id": "code_7_lazy_segtree_add_max",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 4488,
+        "tok_s": 177.74,
+        "draft_n": 3816,
+        "draft_acc": 2603
+      },
+      {
+        "id": "code_8_bitmask_tsp_precedence",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 2057,
+        "tok_s": 179.9,
+        "draft_n": 1732,
+        "draft_acc": 1196
+      },
+      {
+        "id": "code_9_optimal_string_alignment_damerau",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert true_damerau_levenshtein(\"ca\", \"abc\") == 2\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nNameError: name ",
+        "pred_n": 8192,
+        "tok_s": 174.41,
+        "draft_n": 6985,
+        "draft_acc": 4722
+      },
+      {
+        "id": "code_10_max_flow_min_cut",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 4609,
+        "tok_s": 183.26,
+        "draft_n": 3788,
+        "draft_acc": 2732
+      },
+      {
+        "id": "math_1_mod_recurrence",
+        "cat": "math",
+        "pass": true,
+        "got": "377",
+        "want": "377",
+        "pred_n": 1284,
+        "tok_s": 197.61,
+        "draft_n": 994,
+        "draft_acc": 792
+      },
+      {
+        "id": "math_2_grid_avoid",
+        "cat": "math",
+        "pass": true,
+        "got": "300",
+        "want": "300",
+        "pred_n": 492,
+        "tok_s": 196.73,
+        "draft_n": 386,
+        "draft_acc": 298
+      },
+      {
+        "id": "math_3_divisors_gcd",
+        "cat": "math",
+        "pass": true,
+        "got": "8",
+        "want": "8",
+        "pred_n": 640,
+        "tok_s": 185.25,
+        "draft_n": 506,
+        "draft_acc": 386
+      },
+      {
+        "id": "math_4_polynomial_roots",
+        "cat": "math",
+        "pass": true,
+        "got": "74",
+        "want": "74",
+        "pred_n": 479,
+        "tok_s": 192.35,
+        "draft_n": 398,
+        "draft_acc": 291
+      },
+      {
+        "id": "math_5_expected_dice",
+        "cat": "math",
+        "pass": true,
+        "got": "7",
+        "want": "7",
+        "pred_n": 542,
+        "tok_s": 177.29,
+        "draft_n": 472,
+        "draft_acc": 305
+      },
+      {
+        "id": "math_6_euler_tower_mod",
+        "cat": "math",
+        "pass": true,
+        "got": "343",
+        "want": "343",
+        "pred_n": 2109,
+        "tok_s": 184.0,
+        "draft_n": 1666,
+        "draft_acc": 1275
+      },
+      {
+        "id": "math_7_forbidden_rook_perm",
+        "cat": "math",
+        "pass": true,
+        "got": "168",
+        "want": "168",
+        "pred_n": 1049,
+        "tok_s": 175.52,
+        "draft_n": 866,
+        "draft_acc": 615
+      },
+      {
+        "id": "math_8_floor_sum_lattice",
+        "cat": "math",
+        "pass": true,
+        "got": "681",
+        "want": "681",
+        "pred_n": 1283,
+        "tok_s": 189.49,
+        "draft_n": 1034,
+        "draft_acc": 777
+      },
+      {
+        "id": "agent_1_topo_dag_schedule",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 198,
+        "tok_s": 182.43,
+        "draft_n": 160,
+        "draft_acc": 117
+      },
+      {
+        "id": "agent_2_state_machine_inventory",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 368,
+        "tok_s": 201.04,
+        "draft_n": 276,
+        "draft_acc": 229
+      },
+      {
+        "id": "agent_3_tool_call_routing",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 384,
+        "tok_s": 166.61,
+        "draft_n": 350,
+        "draft_acc": 214
+      },
+      {
+        "id": "agent_4_permission_matrix",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 224,
+        "tok_s": 174.38,
+        "draft_n": 208,
+        "draft_acc": 131
+      },
+      {
+        "id": "agent_5_semver_resolution",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 248,
+        "tok_s": 178.45,
+        "draft_n": 232,
+        "draft_acc": 150
+      },
+      {
+        "id": "agent_6_transactional_migration",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 124,
+        "tok_s": 197.87,
+        "draft_n": 92,
+        "draft_acc": 77
+      }
+    ],
+    "guard": {
+      "min_free_vram_mib": 5647.4,
+      "peak_gtt_mib": 103.1,
+      "active_swap_delta_mib": 0.0,
+      "min_ram_avail_mib": 34104.7,
+      "peak_hotspot_c": 87.0
+    }
+  },
+  "t2_cd020": {
+    "arm": "t2_cd020",
+    "adapter": "loop_qwen4_35b_t2.gguf",
+    "depth": 2,
+    "omega": 0.2,
+    "ctx_size": 131072,
+    "parallel": 2,
+    "max_tokens": 8192,
+    "scores": {
+      "coding": "8/10",
+      "math": "8/8",
+      "agentic": "6/6",
+      "total": "22/24",
+      "total_int": 22,
+      "truncated": 1
+    },
+    "mtp": {
+      "total_pred_n": 47144,
+      "agg_decode_tok_s": 136.84,
+      "draft_n": 39346,
+      "draft_accepted": 27653,
+      "accept_pct": 70.28,
+      "tokens_per_step": 2.419
+    },
+    "tasks": [
+      {
+        "id": "code_1_min_window_subseq",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 43, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "pred_n": 3707,
+        "tok_s": 130.16,
+        "draft_n": 3320,
+        "draft_acc": 2076
+      },
+      {
+        "id": "code_2_max_profit_k_tx",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 6290,
+        "tok_s": 134.9,
+        "draft_n": 5324,
+        "draft_acc": 3657
+      },
+      {
+        "id": "code_3_alien_order_lex_min",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 3080,
+        "tok_s": 133.97,
+        "draft_n": 2648,
+        "draft_acc": 1761
+      },
+      {
+        "id": "code_4_count_subarrays_k_distinct_bounded",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1719,
+        "tok_s": 138.91,
+        "draft_n": 1452,
+        "draft_acc": 1004
+      },
+      {
+        "id": "code_5_min_cost_connect_with_discounts",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1227,
+        "tok_s": 142.86,
+        "draft_n": 1006,
+        "draft_acc": 735
+      },
+      {
+        "id": "code_6_expression_eval_precedence",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 4286,
+        "tok_s": 137.34,
+        "draft_n": 3570,
+        "draft_acc": 2500
+      },
+      {
+        "id": "code_7_lazy_segtree_add_max",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1844,
+        "tok_s": 141.99,
+        "draft_n": 1512,
+        "draft_acc": 1105
+      },
+      {
+        "id": "code_8_bitmask_tsp_precedence",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 2519,
+        "tok_s": 135.68,
+        "draft_n": 2156,
+        "draft_acc": 1452
+      },
+      {
+        "id": "code_9_optimal_string_alignment_damerau",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert true_damerau_levenshtein(\"ca\", \"abc\") == 2\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nNameError: name ",
+        "pred_n": 8192,
+        "tok_s": 131.21,
+        "draft_n": 6812,
+        "draft_acc": 4790
+      },
+      {
+        "id": "code_10_max_flow_min_cut",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 4553,
+        "tok_s": 140.43,
+        "draft_n": 3722,
+        "draft_acc": 2709
+      },
+      {
+        "id": "math_1_mod_recurrence",
+        "cat": "math",
+        "pass": true,
+        "got": "377",
+        "want": "377",
+        "pred_n": 1511,
+        "tok_s": 148.31,
+        "draft_n": 1164,
+        "draft_acc": 934
+      },
+      {
+        "id": "math_2_grid_avoid",
+        "cat": "math",
+        "pass": true,
+        "got": "300",
+        "want": "300",
+        "pred_n": 589,
+        "tok_s": 149.47,
+        "draft_n": 456,
+        "draft_acc": 360
+      },
+      {
+        "id": "math_3_divisors_gcd",
+        "cat": "math",
+        "pass": true,
+        "got": "8",
+        "want": "8",
+        "pred_n": 650,
+        "tok_s": 139.45,
+        "draft_n": 522,
+        "draft_acc": 388
+      },
+      {
+        "id": "math_4_polynomial_roots",
+        "cat": "math",
+        "pass": true,
+        "got": "74",
+        "want": "74",
+        "pred_n": 488,
+        "tok_s": 147.22,
+        "draft_n": 402,
+        "draft_acc": 298
+      },
+      {
+        "id": "math_5_expected_dice",
+        "cat": "math",
+        "pass": true,
+        "got": "7",
+        "want": "7",
+        "pred_n": 621,
+        "tok_s": 133.2,
+        "draft_n": 548,
+        "draft_acc": 346
+      },
+      {
+        "id": "math_6_euler_tower_mod",
+        "cat": "math",
+        "pass": true,
+        "got": "343",
+        "want": "343",
+        "pred_n": 1334,
+        "tok_s": 144.46,
+        "draft_n": 1048,
+        "draft_acc": 809
+      },
+      {
+        "id": "math_7_forbidden_rook_perm",
+        "cat": "math",
+        "pass": true,
+        "got": "168",
+        "want": "168",
+        "pred_n": 1570,
+        "tok_s": 134.88,
+        "draft_n": 1300,
+        "draft_acc": 919
+      },
+      {
+        "id": "math_8_floor_sum_lattice",
+        "cat": "math",
+        "pass": true,
+        "got": "681",
+        "want": "681",
+        "pred_n": 1396,
+        "tok_s": 146.28,
+        "draft_n": 1130,
+        "draft_acc": 854
+      },
+      {
+        "id": "agent_1_topo_dag_schedule",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 157,
+        "tok_s": 142.48,
+        "draft_n": 122,
+        "draft_acc": 96
+      },
+      {
+        "id": "agent_2_state_machine_inventory",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 400,
+        "tok_s": 150.84,
+        "draft_n": 304,
+        "draft_acc": 247
+      },
+      {
+        "id": "agent_3_tool_call_routing",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 283,
+        "tok_s": 139.01,
+        "draft_n": 238,
+        "draft_acc": 170
+      },
+      {
+        "id": "agent_4_permission_matrix",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 210,
+        "tok_s": 138.72,
+        "draft_n": 178,
+        "draft_acc": 126
+      },
+      {
+        "id": "agent_5_semver_resolution",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 330,
+        "tok_s": 142.79,
+        "draft_n": 274,
+        "draft_acc": 199
+      },
+      {
+        "id": "agent_6_transactional_migration",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 188,
+        "tok_s": 153.53,
+        "draft_n": 138,
+        "draft_acc": 118
+      }
+    ],
+    "guard": {
+      "min_free_vram_mib": 4856.0,
+      "peak_gtt_mib": 138.1,
+      "active_swap_delta_mib": 0.0,
+      "min_ram_avail_mib": 33913.3,
+      "peak_hotspot_c": 87.0
+    }
+  },
+  "t3_base": {
+    "arm": "t3_base",
+    "adapter": "loop_qwen4_35b_t3.gguf",
+    "depth": 3,
+    "omega": 0.0,
+    "ctx_size": 98304,
+    "parallel": 2,
+    "max_tokens": 8192,
+    "scores": {
+      "coding": "7/10",
+      "math": "8/8",
+      "agentic": "6/6",
+      "total": "21/24",
+      "total_int": 21,
+      "truncated": 2
+    },
+    "mtp": {
+      "total_pred_n": 52896,
+      "agg_decode_tok_s": 108.97,
+      "draft_n": 44896,
+      "draft_accepted": 30616,
+      "accept_pct": 68.19,
+      "tokens_per_step": 2.374
+    },
+    "tasks": [
+      {
+        "id": "code_1_min_window_subseq",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'm",
+        "pred_n": 8192,
+        "tok_s": 105.84,
+        "draft_n": 7098,
+        "draft_acc": 4665
+      },
+      {
+        "id": "code_2_max_profit_k_tx",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 3501,
+        "tok_s": 108.46,
+        "draft_n": 2988,
+        "draft_acc": 2018
+      },
+      {
+        "id": "code_3_alien_order_lex_min",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 6244,
+        "tok_s": 104.35,
+        "draft_n": 5500,
+        "draft_acc": 3505
+      },
+      {
+        "id": "code_4_count_subarrays_k_distinct_bounded",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1924,
+        "tok_s": 112.89,
+        "draft_n": 1602,
+        "draft_acc": 1128
+      },
+      {
+        "id": "code_5_min_cost_connect_with_discounts",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1169,
+        "tok_s": 115.96,
+        "draft_n": 950,
+        "draft_acc": 705
+      },
+      {
+        "id": "code_6_expression_eval_precedence",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 3397,
+        "tok_s": 111.33,
+        "draft_n": 2820,
+        "draft_acc": 1986
+      },
+      {
+        "id": "code_7_lazy_segtree_add_max",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 3671,
+        "tok_s": 109.03,
+        "draft_n": 3160,
+        "draft_acc": 2126
+      },
+      {
+        "id": "code_8_bitmask_tsp_precedence",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 82, in <module>\n    assert min_tour_precedence(d1, [(1, 0)]) == -1\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAss",
+        "pred_n": 1814,
+        "tok_s": 109.55,
+        "draft_n": 1554,
+        "draft_acc": 1042
+      },
+      {
+        "id": "code_9_optimal_string_alignment_damerau",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert true_damerau_levenshtein(\"ca\", \"abc\") == 2\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nNameError: name ",
+        "pred_n": 8192,
+        "tok_s": 105.13,
+        "draft_n": 7110,
+        "draft_acc": 4641
+      },
+      {
+        "id": "code_10_max_flow_min_cut",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 5115,
+        "tok_s": 108.85,
+        "draft_n": 4338,
+        "draft_acc": 2963
+      },
+      {
+        "id": "math_1_mod_recurrence",
+        "cat": "math",
+        "pass": true,
+        "got": "377",
+        "want": "377",
+        "pred_n": 1486,
+        "tok_s": 120.56,
+        "draft_n": 1138,
+        "draft_acc": 922
+      },
+      {
+        "id": "math_2_grid_avoid",
+        "cat": "math",
+        "pass": true,
+        "got": "300",
+        "want": "300",
+        "pred_n": 535,
+        "tok_s": 118.67,
+        "draft_n": 422,
+        "draft_acc": 323
+      },
+      {
+        "id": "math_3_divisors_gcd",
+        "cat": "math",
+        "pass": true,
+        "got": "8",
+        "want": "8",
+        "pred_n": 725,
+        "tok_s": 115.65,
+        "draft_n": 572,
+        "draft_acc": 438
+      },
+      {
+        "id": "math_4_polynomial_roots",
+        "cat": "math",
+        "pass": true,
+        "got": "74",
+        "want": "74",
+        "pred_n": 488,
+        "tok_s": 119.32,
+        "draft_n": 400,
+        "draft_acc": 299
+      },
+      {
+        "id": "math_5_expected_dice",
+        "cat": "math",
+        "pass": true,
+        "got": "7",
+        "want": "7",
+        "pred_n": 622,
+        "tok_s": 106.57,
+        "draft_n": 552,
+        "draft_acc": 345
+      },
+      {
+        "id": "math_6_euler_tower_mod",
+        "cat": "math",
+        "pass": true,
+        "got": "343",
+        "want": "343",
+        "pred_n": 1715,
+        "tok_s": 118.1,
+        "draft_n": 1358,
+        "draft_acc": 1036
+      },
+      {
+        "id": "math_7_forbidden_rook_perm",
+        "cat": "math",
+        "pass": true,
+        "got": "168",
+        "want": "168",
+        "pred_n": 1082,
+        "tok_s": 113.05,
+        "draft_n": 868,
+        "draft_acc": 647
+      },
+      {
+        "id": "math_8_floor_sum_lattice",
+        "cat": "math",
+        "pass": true,
+        "got": "681",
+        "want": "681",
+        "pred_n": 1450,
+        "tok_s": 113.75,
+        "draft_n": 1190,
+        "draft_acc": 866
+      },
+      {
+        "id": "agent_1_topo_dag_schedule",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 139,
+        "tok_s": 114.17,
+        "draft_n": 110,
+        "draft_acc": 84
+      },
+      {
+        "id": "agent_2_state_machine_inventory",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 402,
+        "tok_s": 121.11,
+        "draft_n": 306,
+        "draft_acc": 248
+      },
+      {
+        "id": "agent_3_tool_call_routing",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 381,
+        "tok_s": 115.87,
+        "draft_n": 318,
+        "draft_acc": 233
+      },
+      {
+        "id": "agent_4_permission_matrix",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 223,
+        "tok_s": 106.84,
+        "draft_n": 198,
+        "draft_acc": 129
+      },
+      {
+        "id": "agent_5_semver_resolution",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 298,
+        "tok_s": 119.33,
+        "draft_n": 248,
+        "draft_acc": 185
+      },
+      {
+        "id": "agent_6_transactional_migration",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 131,
+        "tok_s": 123.32,
+        "draft_n": 96,
+        "draft_acc": 82
+      }
+    ],
+    "guard": {
+      "min_free_vram_mib": 5078.3,
+      "peak_gtt_mib": 173.1,
+      "active_swap_delta_mib": 0.0,
+      "min_ram_avail_mib": 33971.7,
+      "peak_hotspot_c": 87.0
+    }
+  },
+  "t3_cd015": {
+    "arm": "t3_cd015",
+    "adapter": "loop_qwen4_35b_t3.gguf",
+    "depth": 3,
+    "omega": 0.15,
+    "ctx_size": 98304,
+    "parallel": 2,
+    "max_tokens": 8192,
+    "scores": {
+      "coding": "5/10",
+      "math": "8/8",
+      "agentic": "6/6",
+      "total": "19/24",
+      "total_int": 19,
+      "truncated": 3
+    },
+    "mtp": {
+      "total_pred_n": 53223,
+      "agg_decode_tok_s": 110.61,
+      "draft_n": 44388,
+      "draft_accepted": 31210,
+      "accept_pct": 70.31,
+      "tokens_per_step": 2.418
+    },
+    "tasks": [
+      {
+        "id": "code_1_min_window_subseq",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert min_window_subseq(\"abcdebdde\", \"bde\") == \"bcde\"\n           ^^^^^^^^^^^^^^^^^\nNameError: name 'm",
+        "pred_n": 8192,
+        "tok_s": 102.39,
+        "draft_n": 7272,
+        "draft_acc": 4561
+      },
+      {
+        "id": "code_2_max_profit_k_tx",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert max_profit_cooldown_k([1, 2, 3, 0, 2], 2) == 3\n           ^^^^^^^^^^^^^^^^^^^^^\nNameError: name",
+        "pred_n": 8192,
+        "tok_s": 109.91,
+        "draft_n": 6755,
+        "draft_acc": 4825
+      },
+      {
+        "id": "code_3_alien_order_lex_min",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 2972,
+        "tok_s": 108.12,
+        "draft_n": 2566,
+        "draft_acc": 1700
+      },
+      {
+        "id": "code_4_count_subarrays_k_distinct_bounded",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 61, in <module>\n    assert count_subarrays([1, 2, 3, 4], 2, 2, 3) == 2         # [2,3], [3,4]\n           ^^^^^^^^^^^^^^^^",
+        "pred_n": 2558,
+        "tok_s": 114.71,
+        "draft_n": 2090,
+        "draft_acc": 1524
+      },
+      {
+        "id": "code_5_min_cost_connect_with_discounts",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 1320,
+        "tok_s": 113.39,
+        "draft_n": 1100,
+        "draft_acc": 781
+      },
+      {
+        "id": "code_6_expression_eval_precedence",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 3557,
+        "tok_s": 111.59,
+        "draft_n": 2950,
+        "draft_acc": 2081
+      },
+      {
+        "id": "code_7_lazy_segtree_add_max",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 2920,
+        "tok_s": 109.5,
+        "draft_n": 2502,
+        "draft_acc": 1692
+      },
+      {
+        "id": "code_8_bitmask_tsp_precedence",
+        "cat": "coding",
+        "pass": false,
+        "err": "Traceback (most recent call last):\n  File \"<string>\", line 77, in <module>\n    assert min_tour_precedence(d1, [(1, 0)]) == -1\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAss",
+        "pred_n": 1519,
+        "tok_s": 110.7,
+        "draft_n": 1292,
+        "draft_acc": 878
+      },
+      {
+        "id": "code_9_optimal_string_alignment_damerau",
+        "cat": "coding",
+        "pass": false,
+        "err": "File \"<string>\", line 3\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 17)",
+        "pred_n": 8192,
+        "tok_s": 111.6,
+        "draft_n": 6687,
+        "draft_acc": 4877
+      },
+      {
+        "id": "code_10_max_flow_min_cut",
+        "cat": "coding",
+        "pass": true,
+        "err": "",
+        "pred_n": 4060,
+        "tok_s": 113.15,
+        "draft_n": 3344,
+        "draft_acc": 2405
+      },
+      {
+        "id": "math_1_mod_recurrence",
+        "cat": "math",
+        "pass": true,
+        "got": "377",
+        "want": "377",
+        "pred_n": 1252,
+        "tok_s": 119.83,
+        "draft_n": 972,
+        "draft_acc": 771
+      },
+      {
+        "id": "math_2_grid_avoid",
+        "cat": "math",
+        "pass": true,
+        "got": "300",
+        "want": "300",
+        "pred_n": 661,
+        "tok_s": 118.97,
+        "draft_n": 520,
+        "draft_acc": 400
+      },
+      {
+        "id": "math_3_divisors_gcd",
+        "cat": "math",
+        "pass": true,
+        "got": "8",
+        "want": "8",
+        "pred_n": 689,
+        "tok_s": 116.44,
+        "draft_n": 540,
+        "draft_acc": 418
+      },
+      {
+        "id": "math_4_polynomial_roots",
+        "cat": "math",
+        "pass": true,
+        "got": "74",
+        "want": "74",
+        "pred_n": 488,
+        "tok_s": 119.89,
+        "draft_n": 400,
+        "draft_acc": 299
+      },
+      {
+        "id": "math_5_expected_dice",
+        "cat": "math",
+        "pass": true,
+        "got": "7",
+        "want": "7",
+        "pred_n": 579,
+        "tok_s": 110.85,
+        "draft_n": 494,
+        "draft_acc": 331
+      },
+      {
+        "id": "math_6_euler_tower_mod",
+        "cat": "math",
+        "pass": true,
+        "got": "343",
+        "want": "343",
+        "pred_n": 1944,
+        "tok_s": 117.03,
+        "draft_n": 1518,
+        "draft_acc": 1185
+      },
+      {
+        "id": "math_7_forbidden_rook_perm",
+        "cat": "math",
+        "pass": true,
+        "got": "168",
+        "want": "168",
+        "pred_n": 1054,
+        "tok_s": 111.61,
+        "draft_n": 858,
+        "draft_acc": 624
+      },
+      {
+        "id": "math_8_floor_sum_lattice",
+        "cat": "math",
+        "pass": true,
+        "got": "681",
+        "want": "681",
+        "pred_n": 1515,
+        "tok_s": 116.69,
+        "draft_n": 1248,
+        "draft_acc": 920
+      },
+      {
+        "id": "agent_1_topo_dag_schedule",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 139,
+        "tok_s": 112.26,
+        "draft_n": 112,
+        "draft_acc": 83
+      },
+      {
+        "id": "agent_2_state_machine_inventory",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 359,
+        "tok_s": 120.4,
+        "draft_n": 276,
+        "draft_acc": 220
+      },
+      {
+        "id": "agent_3_tool_call_routing",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 405,
+        "tok_s": 109.55,
+        "draft_n": 344,
+        "draft_acc": 238
+      },
+      {
+        "id": "agent_4_permission_matrix",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 223,
+        "tok_s": 107.05,
+        "draft_n": 198,
+        "draft_acc": 129
+      },
+      {
+        "id": "agent_5_semver_resolution",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 298,
+        "tok_s": 118.26,
+        "draft_n": 250,
+        "draft_acc": 184
+      },
+      {
+        "id": "agent_6_transactional_migration",
+        "cat": "agentic",
+        "pass": true,
+        "pred_n": 135,
+        "tok_s": 122.4,
+        "draft_n": 100,
+        "draft_acc": 84
+      }
+    ],
+    "guard": {
+      "min_free_vram_mib": 5077.1,
+      "peak_gtt_mib": 173.1,
+      "active_swap_delta_mib": 0.0,
+      "min_ram_avail_mib": 33845.5,
+      "peak_hotspot_c": 87.0
+    }
+  }
+}

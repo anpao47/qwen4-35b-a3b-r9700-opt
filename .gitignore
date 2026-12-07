@@ -33,6 +33,9 @@ builds/qwen4-opt13-rc1/*
 !builds/qwen4-opt14-rc1/
 builds/qwen4-opt14-rc1/*
 !builds/qwen4-opt14-rc1/SHA256SUMS
+!builds/qwen4-opt15-rc1/
+builds/qwen4-opt15-rc1/*
+!builds/qwen4-opt15-rc1/SHA256SUMS
 
 # Model weights
 *.gguf

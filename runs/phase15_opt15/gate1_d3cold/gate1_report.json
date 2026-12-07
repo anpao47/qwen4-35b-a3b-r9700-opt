@@ -1,0 +1,128 @@
+{
+  "qwen4_opt15_dynamic_t2cd": {
+    "profile": "qwen4_opt15_dynamic_t2cd",
+    "parallel": 2,
+    "ctx_size": 131072,
+    "gpu_vision": false,
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.173,
+      "rss_before_mib": 21532.9,
+      "rss_after_mib": 21538.6,
+      "text_bypassed_mmproj": true
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 0.58,
+      "rss_peak_vision_mib": 22623.1
+    },
+    "active_free_vram_mib": 5037.8,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 1.7,
+    "d3cold": {
+      "idle_sleep_s": 65,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 7564.3,
+      "cold_swap_delta_mib": 26.6,
+      "rss_after_idle_mib": 21701.5,
+      "mmproj_unloaded": true
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "red",
+      "wall_s": 1.95,
+      "free_vram_mib": 5045.7
+    }
+  },
+  "qwen4_opt15_iq3s_4x64k": {
+    "profile": "qwen4_opt15_iq3s_4x64k",
+    "parallel": 4,
+    "ctx_size": 262144,
+    "gpu_vision": false,
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.19,
+      "rss_before_mib": 21331.1,
+      "rss_after_mib": 21464.4,
+      "text_bypassed_mmproj": false
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "Red",
+      "wall_s": 0.388,
+      "rss_peak_vision_mib": 22548.8
+    },
+    "active_free_vram_mib": 10053.7,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 0.0,
+    "d3cold": {
+      "idle_sleep_s": 65,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 11722.3,
+      "cold_swap_delta_mib": 4.6,
+      "rss_after_idle_mib": 21673.8,
+      "mmproj_unloaded": true
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "Red",
+      "wall_s": 1.466,
+      "free_vram_mib": 10061.8
+    }
+  },
+  "qwen4_opt15_iq3s_2x128k": {
+    "profile": "qwen4_opt15_iq3s_2x128k",
+    "parallel": 2,
+    "ctx_size": 262144,
+    "gpu_vision": true,
+    "modalities": {
+      "vision": true,
+      "video": true,
+      "audio": false
+    },
+    "text_smoke": {
+      "pass": true,
+      "reply": "399",
+      "wall_s": 0.192,
+      "rss_before_mib": 21355.9,
+      "rss_after_mib": 21489.3,
+      "text_bypassed_mmproj": false
+    },
+    "vision_smoke": {
+      "pass": true,
+      "reply": "Red",
+      "wall_s": 0.234,
+      "rss_peak_vision_mib": 21669.6
+    },
+    "active_free_vram_mib": 8772.5,
+    "active_added_gtt_mib": 123.4,
+    "active_swap_delta_mib": 0.0,
+    "d3cold": {
+      "idle_sleep_s": 25,
+      "runtime_status": "suspended",
+      "cold_ram_avail_mib": 10450.3,
+      "cold_swap_delta_mib": 4.1,
+      "rss_after_idle_mib": 21669.6,
+      "mmproj_unloaded": false
+    },
+    "post_d3cold_vision_wakeup": {
+      "pass": true,
+      "reply": "Red",
+      "wall_s": 1.369,
+      "free_vram_mib": 8781.9
+    }
+  }
+}

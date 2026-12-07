@@ -262,39 +262,147 @@ def select_datasets(dataset_dir: Path, n_aime: int, n_lcb: int, seed: int = 2026
     return aime, lcb
 
 
-def query_model(port: int, prompt: str, arm: str, seed: int, max_tokens: int, default_omega: float = 0.20) -> Dict[str, Any]:
+def _post_json(port: int, path: str, body: Dict[str, Any], timeout: int = 900) -> Dict[str, Any]:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def query_model(
+    port: int,
+    prompt: str,
+    arm: str,
+    seed: int,
+    max_tokens: int,
+    default_omega: float = 0.20,
+    reasoning_budget: int = -1,
+    reasoning_budget_message: str = "",
+    think_temp: Optional[float] = None,
+    answer_temp: Optional[float] = None,
+) -> Dict[str, Any]:
     depth, omega = parse_arm_spec(arm, default_omega=default_omega)
-    body: Dict[str, Any] = {
+    t_think = 0.6 if think_temp is None else think_temp
+    t_ans = 0.6 if answer_temp is None else answer_temp
+    use_split = (think_temp is not None or answer_temp is not None) and (abs(t_think - t_ans) > 1e-6)
+
+    if not use_split:
+        body: Dict[str, Any] = {
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "temperature": t_think,
+            "top_p": 0.95,
+            "top_k": 20,
+            "seed": seed,
+            "chat_template_kwargs": {"enable_thinking": True},
+            "loop_depth": depth,
+            "loop_cd_omega": omega,
+        }
+        if reasoning_budget >= 0:
+            body["reasoning_budget_tokens"] = reasoning_budget
+            if reasoning_budget_message:
+                body["reasoning_budget_message"] = reasoning_budget_message
+
+        t0 = time.monotonic()
+        d = _post_json(port, "/v1/chat/completions", body)
+        wall_s = time.monotonic() - t0
+        msg = d["choices"][0]["message"]
+        tim = d.get("timings", {})
+        return {
+            "content": msg.get("content") or "",
+            "reasoning": msg.get("reasoning_content") or "",
+            "finish_reason": d["choices"][0].get("finish_reason"),
+            "wall_s": round(wall_s, 3),
+            "predicted_n": tim.get("predicted_n", 0),
+            "tok_s": round(tim.get("predicted_per_second", 0.0), 2),
+            "prompt_n": tim.get("prompt_n", 0),
+        }
+
+    # Two-phase split temperature: think at t_think until </think> (with same reasoning_budget),
+    # then immediately continue answer generation after </think> at t_ans with KV cache reuse.
+    t0 = time.monotonic()
+    tpl = _post_json(port, "/apply-template", {
+        "messages": [{"role": "user", "content": prompt}],
+        "chat_template_kwargs": {"enable_thinking": True},
+    })
+    p1_body: Dict[str, Any] = {
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
-        "temperature": 0.6,
+        "temperature": t_think,
         "top_p": 0.95,
         "top_k": 20,
         "seed": seed,
+        "stop": ["</think>"],
         "chat_template_kwargs": {"enable_thinking": True},
         "loop_depth": depth,
         "loop_cd_omega": omega,
     }
+    if reasoning_budget >= 0:
+        p1_body["reasoning_budget_tokens"] = reasoning_budget
+        if reasoning_budget_message:
+            p1_body["reasoning_budget_message"] = reasoning_budget_message
+    d1 = _post_json(port, "/v1/chat/completions", p1_body)
+    msg1 = d1["choices"][0]["message"]
+    rc1 = msg1.get("reasoning_content") or ""
+    ct1 = msg1.get("content") or ""
+    fin1 = d1["choices"][0].get("finish_reason")
+    tim1 = d1.get("timings", {})
+    pred1 = int(tim1.get("predicted_n", 0))
+    ms1 = float(tim1.get("predicted_ms", 0.0))
 
-    t0 = time.monotonic()
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/v1/chat/completions",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=900) as r:
-        d = json.loads(r.read())
+    # If model finished directly with content or hit max_tokens without room left, skip Phase 2
+    rem_tokens = max_tokens - pred1
+    if ct1.strip() or rem_tokens <= 0 or fin1 == "length":
+        wall_s = time.monotonic() - t0
+        return {
+            "content": ct1,
+            "reasoning": rc1,
+            "finish_reason": fin1,
+            "wall_s": round(wall_s, 3),
+            "predicted_n": pred1,
+            "tok_s": round(tim1.get("predicted_per_second", 0.0), 2),
+            "prompt_n": tim1.get("prompt_n", 0),
+            "think_n": pred1,
+            "answer_n": 0,
+        }
+
+    p2_prompt = tpl["prompt"] + rc1 + "</think>"
+    p2_body: Dict[str, Any] = {
+        "prompt": p2_prompt,
+        "n_predict": rem_tokens,
+        "temperature": t_ans,
+        "top_p": 0.95,
+        "top_k": 20,
+        "seed": seed,
+        "loop_depth": depth,
+        "loop_cd_omega": omega,
+        "loop_enable_thinking": 1,
+    }
+    d2 = _post_json(port, "/completion", p2_body)
     wall_s = time.monotonic() - t0
-    msg = d["choices"][0]["message"]
-    tim = d.get("timings", {})
+    tim2 = d2.get("timings", {})
+    pred2 = int(tim2.get("predicted_n", 0))
+    ms2 = float(tim2.get("predicted_ms", 0.0))
+    tot_pred = pred1 + pred2
+    tot_ms = ms1 + ms2
+    tok_s = (1000.0 * tot_pred / tot_ms) if tot_ms > 0 else 0.0
+    stop_type = d2.get("stop_type", "")
+    fin2 = "length" if stop_type == "limit" else "stop"
     return {
-        "content": msg.get("content") or "",
-        "reasoning": msg.get("reasoning_content") or "",
-        "finish_reason": d["choices"][0].get("finish_reason"),
+        "content": d2.get("content") or "",
+        "reasoning": rc1,
+        "finish_reason": fin2,
         "wall_s": round(wall_s, 3),
-        "predicted_n": tim.get("predicted_n", 0),
-        "tok_s": round(tim.get("predicted_per_second", 0.0), 2),
-        "prompt_n": tim.get("prompt_n", 0),
+        "predicted_n": tot_pred,
+        "tok_s": round(tok_s, 2),
+        "prompt_n": tim1.get("prompt_n", 0),
+        "think_n": pred1,
+        "answer_n": pred2,
+        "p2_cache_n": tim2.get("cache_n", 0),
+        "p2_prompt_n": tim2.get("prompt_n", 0),
     }
 
 
@@ -323,6 +431,17 @@ def main() -> int:
     ap.add_argument("--n-lcb", type=int, default=60)
     ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--arms", default="t1,t2,t2cd")
+    ap.add_argument("--reasoning-budget", type=int, default=-1, help="Per-request reasoning_budget_tokens (-1 = unlimited)")
+    ap.add_argument(
+        "--reasoning-budget-message",
+        default="\nI need to wrap up my reasoning now and output the final complete solution.\n",
+        help="Message injected before </think> when reasoning budget is exhausted",
+    )
+    ap.add_argument("--think-temp", type=float, default=None, help="Optional thinking temperature (enables 2-phase split if != answer-temp)")
+    ap.add_argument("--answer-temp", type=float, default=None, help="Optional answer temperature after </think>")
+    ap.add_argument("--only-ids-json", default="", help="Optional path to prior paired JSON to filter only truncated IDs")
+    ap.add_argument("--only-ids-arm", default="t2_w0.20", help="Arm name inside --only-ids-json")
+    ap.add_argument("--only-truncated-suite", default="lcb_v6", help="Suite filter when using --only-ids-json (e.g. lcb_v6 or all)")
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--port", type=int, default=18138)
     ap.add_argument("--out-json", required=True)
@@ -370,6 +489,17 @@ def main() -> int:
             "lcb_item": it,
             "seed": 20000 + idx,
         })
+
+    if args.only_ids_json:
+        ref = json.loads(Path(args.only_ids_json).read_text())
+        ref_recs = ref["records"][args.only_ids_arm]
+        keep_ids = {
+            r["id"] for r in ref_recs
+            if r.get("finish_reason") == "length"
+            and (args.only_truncated_suite == "all" or r.get("suite") == args.only_truncated_suite)
+        }
+        tasks = [t for t in tasks if t["id"] in keep_ids]
+        print(f"Filtered to {len(tasks)} truncated tasks from {args.only_ids_json} ({args.only_ids_arm}, suite={args.only_truncated_suite})", flush=True)
 
     device_dir = guard.find_drm_device()
     sensors = guard.discover_hwmon(device_dir)
@@ -458,7 +588,18 @@ def main() -> int:
             def eval_one(arm: str, task: Dict[str, Any]) -> Dict[str, Any]:
                 if (arm, task["id"]) in done_keys:
                     return done_keys[(arm, task["id"])]
-                resp = query_model(args.port, task["prompt"], arm, task["seed"], args.max_tokens, default_omega=args.omega)
+                resp = query_model(
+                    args.port,
+                    task["prompt"],
+                    arm,
+                    task["seed"],
+                    args.max_tokens,
+                    default_omega=args.omega,
+                    reasoning_budget=args.reasoning_budget,
+                    reasoning_budget_message=args.reasoning_budget_message if args.reasoning_budget >= 0 else "",
+                    think_temp=args.think_temp,
+                    answer_temp=args.answer_temp,
+                )
                 if task["suite"] == "aime2025":
                     ans = extract_aime_answer(resp["content"])
                     if ans is None:
@@ -517,7 +658,13 @@ def main() -> int:
         "n_aime": len(aime),
         "n_lcb": len(lcb),
         "max_tokens": args.max_tokens,
-        "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+        "sampling": {
+            "temperature": 0.6 if args.think_temp is None else args.think_temp,
+            "answer_temperature": 0.6 if args.answer_temp is None else args.answer_temp,
+            "reasoning_budget": args.reasoning_budget,
+            "top_p": 0.95,
+            "top_k": 20,
+        },
         "total_wall_s": round(time.monotonic() - t_all, 1),
         "arms": {},
         "paired_comparisons": {},

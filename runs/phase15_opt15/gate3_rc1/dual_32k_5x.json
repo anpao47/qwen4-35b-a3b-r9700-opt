@@ -1,0 +1,77 @@
+{
+  "label": "opt15_rc1_dynamic_t2cd_dual32k_5x",
+  "passed": 5,
+  "total": 5,
+  "runs": [
+    {
+      "run": 1,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 19.727,
+      "slot_tg": [
+        71.1,
+        141.38
+      ],
+      "min_free_vram_mib": 4514.9,
+      "peak_added_gtt_mib": 123.4,
+      "max_swap_delta_mib": 0.0,
+      "idle_recovered": true
+    },
+    {
+      "run": 2,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 19.67,
+      "slot_tg": [
+        71.07,
+        142.56
+      ],
+      "min_free_vram_mib": 4514.9,
+      "peak_added_gtt_mib": 123.4,
+      "max_swap_delta_mib": 0.0,
+      "idle_recovered": true
+    },
+    {
+      "run": 3,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 19.662,
+      "slot_tg": [
+        71.18,
+        142.84
+      ],
+      "min_free_vram_mib": 4514.9,
+      "peak_added_gtt_mib": 123.4,
+      "max_swap_delta_mib": 0.0,
+      "idle_recovered": true
+    },
+    {
+      "run": 4,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 19.584,
+      "slot_tg": [
+        137.41,
+        66.34
+      ],
+      "min_free_vram_mib": 4526.2,
+      "peak_added_gtt_mib": 123.4,
+      "max_swap_delta_mib": 0.0,
+      "idle_recovered": true
+    },
+    {
+      "run": 5,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 19.536,
+      "slot_tg": [
+        70.37,
+        144.86
+      ],
+      "min_free_vram_mib": 4500.5,
+      "peak_added_gtt_mib": 123.4,
+      "max_swap_delta_mib": 0.0,
+      "idle_recovered": true
+    }
+  ]
+}

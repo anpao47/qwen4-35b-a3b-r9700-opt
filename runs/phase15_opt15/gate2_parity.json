@@ -1,0 +1,42 @@
+{
+  "build": "qwen4-opt15-rc1",
+  "commit": "e9143e01e",
+  "backend": "Vulkan1",
+  "test_backend_ops_passed": 25721,
+  "test_backend_ops_total": 25721,
+  "test_backend_ops_rc": 0,
+  "verify_loop_math_t2": "PASS_BIT_EXACT",
+  "verify_loop_math_t3": "PASS_BIT_EXACT",
+  "concurrent_4slot_temp06_stress": {
+    "passed": 4,
+    "total": 4,
+    "reasoning_budget_alias_and_neg1_override": true,
+    "slots": [
+      {
+        "pred_n": 256,
+        "tok_s": 54.73,
+        "rlen": 232,
+        "clen": 480
+      },
+      {
+        "pred_n": 256,
+        "tok_s": 54.82,
+        "rlen": 395,
+        "clen": 314
+      },
+      {
+        "pred_n": 256,
+        "tok_s": 55.76,
+        "rlen": 871,
+        "clen": 0
+      },
+      {
+        "pred_n": 256,
+        "tok_s": 57.77,
+        "rlen": 327,
+        "clen": 374
+      }
+    ]
+  },
+  "passed": true
+}

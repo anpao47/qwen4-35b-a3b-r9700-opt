@@ -1,0 +1,294 @@
+{
+  "summary": {
+    "n_aime": 30,
+    "n_lcb": 60,
+    "max_tokens": 16384,
+    "sampling": {
+      "temperature": 0.6,
+      "answer_temperature": 0.6,
+      "reasoning_budget": 12288,
+      "top_p": 0.95,
+      "top_k": 20
+    },
+    "total_wall_s": 1327.3,
+    "arms": {
+      "t2_w0.20": {
+        "overall": {
+          "passed": 2,
+          "total": 18,
+          "pct": 11.11,
+          "mean_tok_s": 85.52,
+          "mean_tokens": 11826.6,
+          "mean_wall_s": 139.99,
+          "truncated": 0
+        },
+        "aime2025": {
+          "passed": 0,
+          "total": 0,
+          "pct": 0.0,
+          "mean_tok_s": 0.0,
+          "mean_tokens": 0.0,
+          "mean_wall_s": 0.0,
+          "truncated": 0
+        },
+        "lcb_v6": {
+          "passed": 2,
+          "total": 18,
+          "pct": 11.11,
+          "mean_tok_s": 85.52,
+          "mean_tokens": 11826.6,
+          "mean_wall_s": 139.99,
+          "truncated": 0
+        },
+        "lcb_easy": {
+          "passed": 0,
+          "total": 0,
+          "pct": 0.0,
+          "mean_tok_s": 0.0,
+          "mean_tokens": 0.0,
+          "mean_wall_s": 0.0,
+          "truncated": 0
+        },
+        "lcb_medium": {
+          "passed": 2,
+          "total": 5,
+          "pct": 40.0,
+          "mean_tok_s": 86.2,
+          "mean_tokens": 9302.4,
+          "mean_wall_s": 110.25,
+          "truncated": 0
+        },
+        "lcb_hard": {
+          "passed": 0,
+          "total": 13,
+          "pct": 0.0,
+          "mean_tok_s": 85.25,
+          "mean_tokens": 12797.5,
+          "mean_wall_s": 151.43,
+          "truncated": 0
+        }
+      }
+    },
+    "paired_comparisons": {}
+  },
+  "records": {
+    "t2_w0.20": [
+      {
+        "id": "3754",
+        "suite": "lcb_v6",
+        "difficulty": "medium",
+        "arm": "t2_w0.20",
+        "passed": true,
+        "detail": "OK:25",
+        "finish_reason": "stop",
+        "predicted_n": 5178,
+        "tok_s": 86.92,
+        "wall_s": 60.411
+      },
+      {
+        "id": "3779",
+        "suite": "lcb_v6",
+        "difficulty": "medium",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "FAIL:wa_test_2",
+        "finish_reason": "stop",
+        "predicted_n": 13490,
+        "tok_s": 86.83,
+        "wall_s": 156.297
+      },
+      {
+        "id": "abc400_d",
+        "suite": "lcb_v6",
+        "difficulty": "medium",
+        "arm": "t2_w0.20",
+        "passed": true,
+        "detail": "passed_25",
+        "finish_reason": "stop",
+        "predicted_n": 13380,
+        "tok_s": 82.95,
+        "wall_s": 162.299
+      },
+      {
+        "id": "3743",
+        "suite": "lcb_v6",
+        "difficulty": "medium",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "FAIL:wa_test_3",
+        "finish_reason": "stop",
+        "predicted_n": 1326,
+        "tok_s": 90.53,
+        "wall_s": 15.006
+      },
+      {
+        "id": "3794",
+        "suite": "lcb_v6",
+        "difficulty": "medium",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "/lcb_eval_6pef3xvs/run_func.py\", line 8, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "finish_reason": "stop",
+        "predicted_n": 13138,
+        "tok_s": 83.75,
+        "wall_s": 157.247
+      },
+      {
+        "id": "3781",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "m and abs(x2[nxt] - px) + abs(y2[nxt] - py) < D:\n                            ~~^^^^^\nIndexError: list index out of range",
+        "finish_reason": "stop",
+        "predicted_n": 13523,
+        "tok_s": 83.71,
+        "wall_s": 161.888
+      },
+      {
+        "id": "arc192_d",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "re_test_0:/tmp/lcb_eval_7f3cph4m/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "finish_reason": "stop",
+        "predicted_n": 13610,
+        "tok_s": 80.94,
+        "wall_s": 168.522
+      },
+      {
+        "id": "abc388_f",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "wa_test_2",
+        "finish_reason": "stop",
+        "predicted_n": 13481,
+        "tok_s": 81.48,
+        "wall_s": 165.808
+      },
+      {
+        "id": "abc394_g",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "re_test_0:se]] = x\n           ^^^^\nUnboundLocalError: cannot access local variable 'fill' where it is not associated with a value",
+        "finish_reason": "stop",
+        "predicted_n": 14690,
+        "tok_s": 79.09,
+        "wall_s": 186.8
+      },
+      {
+        "id": "arc193_b",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "re_test_0:50, in main\n    ans = (M[0][2 * k] + M[1][2 * k + 1]) % MOD\n           ~~~~^^^^^^^\nIndexError: list index out of range",
+        "finish_reason": "stop",
+        "predicted_n": 13685,
+        "tok_s": 85.92,
+        "wall_s": 159.706
+      },
+      {
+        "id": "3701",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "FAIL:wa_test_0",
+        "finish_reason": "stop",
+        "predicted_n": 13752,
+        "tok_s": 84.45,
+        "wall_s": 163.22
+      },
+      {
+        "id": "arc196_b",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "re_test_0:^^^^^^^^\nAttributeError: 'bytes' object has no attribute 'encode'. Did you mean: 'decode'?",
+        "finish_reason": "stop",
+        "predicted_n": 13550,
+        "tok_s": 86.81,
+        "wall_s": 156.527
+      },
+      {
+        "id": "abc396_g",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "wa_test_0",
+        "finish_reason": "stop",
+        "predicted_n": 3608,
+        "tok_s": 83.31,
+        "wall_s": 43.715
+      },
+      {
+        "id": "3733",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "FAIL:wa_test_0",
+        "finish_reason": "stop",
+        "predicted_n": 13428,
+        "tok_s": 83.23,
+        "wall_s": 161.71
+      },
+      {
+        "id": "arc194_c",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "wa_test_0",
+        "finish_reason": "stop",
+        "predicted_n": 13302,
+        "tok_s": 81.54,
+        "wall_s": 163.585
+      },
+      {
+        "id": "arc194_b",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "wa_test_1",
+        "finish_reason": "stop",
+        "predicted_n": 13249,
+        "tok_s": 83.69,
+        "wall_s": 158.643
+      },
+      {
+        "id": "3696",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "FAIL:wa_test_0",
+        "finish_reason": "stop",
+        "predicted_n": 13457,
+        "tok_s": 84.87,
+        "wall_s": 158.9
+      },
+      {
+        "id": "abc389_e",
+        "suite": "lcb_v6",
+        "difficulty": "hard",
+        "arm": "t2_w0.20",
+        "passed": false,
+        "detail": "re_test_0:/tmp/lcb_eval_z7duttrj/sol.py\", line 2, in <module>\n    import numpy as np\nModuleNotFoundError: No module named 'numpy'",
+        "finish_reason": "stop",
+        "predicted_n": 13032,
+        "tok_s": 109.26,
+        "wall_s": 119.607
+      }
+    ]
+  }
+}

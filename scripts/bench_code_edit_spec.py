@@ -308,9 +308,9 @@ CASES: List[Dict[str, Any]] = [
 ]
 
 
-def query_once(port: int, prompt: str, max_tokens: int) -> Dict[str, Any]:
+def query_once(port: int, prompt: str, max_tokens: int, messages: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
     body = {
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages if messages is not None else [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
         "temperature": 0.0,
         "top_k": 1,
@@ -338,6 +338,37 @@ def query_once(port: int, prompt: str, max_tokens: int) -> Dict[str, Any]:
     }
 
 
+MULTITURN_TOOL_OUTPUT = """=== pytest -q tests/test_telemetry.py ===
+FAILED tests/test_telemetry.py::test_edge_limit - AssertionError: expected 'edge_temp_exceeded:91.2C', got None
+FAILED tests/test_telemetry.py::test_summary_edge - KeyError: 'peak_edge_c'
+FAILED tests/test_telemetry.py::test_energy_reset - AttributeError: 'TelemetryWindow' object has no attribute 'reset_energy'
+1 passed, 3 failed in 0.14s"""
+
+
+def run_multiturn_case(port: int) -> Dict[str, Any]:
+    """2-turn iterative refactor: Turn 1 edits PYTHON_FILE; Turn 2 receives tool output and refactors Turn 1's assistant code."""
+    turn1_prompt = CASES[0]["prompt"]
+    r1 = query_once(port, turn1_prompt, 900)
+    turn2_messages = [
+        {"role": "user", "content": turn1_prompt},
+        {"role": "assistant", "content": r1["content"]},
+        {
+            "role": "user",
+            "content": (
+                "I ran pytest on your updated `telemetry_window.py` and got this tool output:\n\n"
+                f"```text\n{MULTITURN_TOOL_OUTPUT}\n```\n\n"
+                "Update your previous `telemetry_window.py` to also add a `reset_energy(self) -> float` method "
+                "that returns the accumulated `self._energy_joules` and resets it to `0.0`. "
+                "Output the complete updated Python file verbatim preserving everything else from your previous version."
+            ),
+        },
+    ]
+    r2 = query_once(port, "", 950, messages=turn2_messages)
+    r2["turn1_tok_s"] = r1["tok_s"]
+    r2["turn1_sha256"] = r1["sha256"]
+    return r2
+
+
 def run_arm(
     arm_name: str,
     server_bin: str,
@@ -346,6 +377,7 @@ def run_arm(
     engram: str,
     port: int,
     extra_args: List[str],
+    include_multiturn: bool = False,
 ) -> Dict[str, Any]:
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = ld_library_path
@@ -400,6 +432,21 @@ def run_arm(
                 "preview": res["content"][:160],
             }
             print(f"[{arm_name}] {c['id']:20s} | n={res['predicted_n']:4d} | {res['tok_s']:6.2f} tok/s | sha={res['sha256'][:12]}", flush=True)
+
+        if include_multiturn:
+            mt = run_multiturn_case(port)
+            out["cases"]["multiturn_refactor"] = {
+                "kind": "multiturn_edit",
+                "sha256": mt["sha256"],
+                "predicted_n": mt["predicted_n"],
+                "tok_s": mt["tok_s"],
+                "prompt_n": mt["prompt_n"],
+                "wall_s": mt["wall_s"],
+                "turn1_tok_s": mt["turn1_tok_s"],
+                "turn1_sha256": mt["turn1_sha256"],
+                "preview": mt["content"][:160],
+            }
+            print(f"[{arm_name}] {'multiturn_refactor':20s} | n={mt['predicted_n']:4d} | {mt['tok_s']:6.2f} tok/s | sha={mt['sha256'][:12]}", flush=True)
     finally:
         p.terminate()
         try:
@@ -417,6 +464,8 @@ def main() -> int:
     ap.add_argument("--model", default=q4e.DEFAULT_MODEL)
     ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
     ap.add_argument("--lookup-min", type=int, default=12)
+    ap.add_argument("--lookup-max", type=int, default=None, help="Optional --spec-mtp-lookup-max N (requires Phase 15B binary)")
+    ap.add_argument("--multiturn", action="store_true", help="Also run 2-turn iterative refactor scenario (15B-2)")
     ap.add_argument("--port", type=int, default=18146)
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
@@ -426,29 +475,34 @@ def main() -> int:
     idle_before = guard.sample_gpu(device_dir, sensors)
     assert idle_before["vram_used"] / (1024 * 1024) <= 512.0, "R9700 not idle!"
 
-    off_res = run_arm("lookup_off", args.server_bin, args.ld_library_path, args.model, args.engram, args.port, ["--spec-mtp-lookup-min", "0"])
-    on_res = run_arm(f"lookup_min{args.lookup_min}", args.server_bin, args.ld_library_path, args.model, args.engram, args.port, ["--spec-mtp-lookup-min", str(args.lookup_min)])
+    off_res = run_arm("lookup_off", args.server_bin, args.ld_library_path, args.model, args.engram, args.port, ["--spec-mtp-lookup-min", "0"], include_multiturn=args.multiturn)
+    on_extra = ["--spec-mtp-lookup-min", str(args.lookup_min)]
+    arm_label = f"lookup_min{args.lookup_min}"
+    if args.lookup_max is not None:
+        on_extra.extend(["--spec-mtp-lookup-max", str(args.lookup_max)])
+        arm_label += f"_max{args.lookup_max}"
+    on_res = run_arm(arm_label, args.server_bin, args.ld_library_path, args.model, args.engram, args.port, on_extra, include_multiturn=args.multiturn)
 
     parity_all = True
     edit_off_toks: List[float] = []
     edit_on_toks: List[float] = []
     comparisons: Dict[str, Any] = {}
-    for c in CASES:
-        cid = c["id"]
+    all_cids = [c["id"] for c in CASES] + (["multiturn_refactor"] if args.multiturn else [])
+    for cid in all_cids:
         a = off_res["cases"][cid]
         b = on_res["cases"][cid]
         exact = (a["sha256"] == b["sha256"]) and (a["predicted_n"] == b["predicted_n"])
         parity_all = parity_all and exact
         gain_pct = round(100.0 * (b["tok_s"] - a["tok_s"]) / max(a["tok_s"], 1e-6), 2)
         comparisons[cid] = {
-            "kind": c["kind"],
+            "kind": a["kind"],
             "bit_exact": exact,
             "off_tok_s": a["tok_s"],
             "on_tok_s": b["tok_s"],
             "gain_pct": gain_pct,
             "predicted_n": a["predicted_n"],
         }
-        if c["kind"] == "edit":
+        if a["kind"] == "edit":
             edit_off_toks.append(a["tok_s"])
             edit_on_toks.append(b["tok_s"])
 
@@ -456,6 +510,7 @@ def main() -> int:
     edit_mean_on = sum(edit_on_toks) / len(edit_on_toks)
     summary = {
         "lookup_min": args.lookup_min,
+        "lookup_max": args.lookup_max,
         "bit_exact_all": parity_all,
         "edit_mean_off_tok_s": round(edit_mean_off, 2),
         "edit_mean_on_tok_s": round(edit_mean_on, 2),
