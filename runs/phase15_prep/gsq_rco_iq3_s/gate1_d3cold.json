@@ -1,0 +1,35 @@
+{
+  "load_s": 20.53,
+  "baseline_mem": {
+    "ram_avail_mib": 56101.6875,
+    "swap_used_mib": 598.51953125
+  },
+  "baseline_gpu": {
+    "vram_used_mib": 57.1,
+    "vram_free_mib": 32566.9,
+    "gtt_used_mib": 14.8,
+    "runtime_status": "suspended"
+  },
+  "active_gpu": {
+    "vram_used_mib": 19163.1,
+    "vram_free_mib": 13460.9,
+    "gtt_used_mib": 119.5,
+    "runtime_status": "active"
+  },
+  "active_mem": {
+    "ram_avail_mib": 34480.80859375,
+    "swap_used_mib": 598.515625
+  },
+  "cold_runtime_status": "suspended",
+  "cold_ram_avail_mib": 15391.8,
+  "cold_swap_delta_mib": -0.0,
+  "wake_s": 1.189,
+  "wake_text": "OK",
+  "wake_gpu": {
+    "vram_used_mib": 19158.3,
+    "vram_free_mib": 13465.7,
+    "gtt_used_mib": 124.2,
+    "runtime_status": "active"
+  },
+  "wake_swap_delta_mib": -0.0
+}

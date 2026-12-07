@@ -1,0 +1,127 @@
+[qwen4-opt14 f79b2ba13] qwen4-opt14: fix concurrent backend-sampling graph reuse and inp_uniforms binding
+ 3 files changed, 40 insertions(+), 5 deletions(-)
+From f79b2ba13d2d95c53f811a9ea9a909f8dde46b7e Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Sun, 6 Dec 2026 21:47:42 -0500
+Subject: [PATCH] qwen4-opt14: fix concurrent backend-sampling graph reuse and
+ inp_uniforms binding
+
+---
+ src/llama-context.cpp | 13 +++++++++++++
+ src/llama-graph.cpp   | 24 +++++++++++++++++++++---
+ src/llama-graph.h     |  8 ++++++--
+ 3 files changed, 40 insertions(+), 5 deletions(-)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index b6befd1d9..9ffa94cf4 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1957,6 +1957,15 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+                 return nullptr;
+             }
+ 
++            if (!gparams.samplers.empty() && gparams.n_outputs > 0) {
++                gf_res_prev_active = nullptr;
++                for (size_t si = 0; si < small_cache_cap; ++si) {
++                    if (si != pick) {
++                        small_graph_cache[si].valid = false;
++                    }
++                }
++            }
++
+             slot.valid = true;
+             slot.last_used = ++small_graph_lru_clock;
+             res = slot.res.get();
+@@ -1999,6 +2008,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+                 return nullptr;
+             }
+ 
++            if (!gparams.samplers.empty() && gparams.n_outputs > 0) {
++                invalidate_small_graph_cache(/*free_sched=*/false);
++            }
++
+             gf_res_prev_active = res;
+         }
+     }
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 8c865a36d..fc8e3793d 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1596,6 +1596,19 @@ bool llm_graph_input_sampling::can_reuse(const llm_graph_params & params) {
+         }
+     }
+ 
++    if (params.ubatch.data != nullptr) {
++        std::map<llama_seq_id, std::vector<uint32_t>> cur_rows;
++        uint32_t n_rows = 0;
++        for (uint32_t i = 0; i < params.ubatch.n_tokens; ++i) {
++            if (params.ubatch.output[i]) {
++                cur_rows[params.ubatch.seq_id[i][0]].push_back(n_rows++);
++            }
++        }
++        if (cur_rows != sampling_rows) {
++            return false;
++        }
++    }
++
+     return true;
+ }
+ 
+@@ -4764,9 +4777,6 @@ void llm_graph_context::build_sampling() const {
+     std::array<ggml_tensor *, 2> outs;
+     outs[0] = res->t_logits;
+ 
+-    auto inp_sampling = std::make_unique<llm_graph_input_sampling>(samplers);
+-    res->add_input(std::move(inp_sampling));
+-
+     std::map<llama_seq_id, std::vector<uint32_t>> sampling_rows;
+     uint32_t n_rows = 0;
+     for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
+@@ -4775,11 +4785,19 @@ void llm_graph_context::build_sampling() const {
+         }
+     }
+ 
++    auto inp_sampling = std::make_unique<llm_graph_input_sampling>(samplers, sampling_rows);
++    res->add_input(std::move(inp_sampling));
++
+     res->t_sampled.resize(n_rows, nullptr);
+     res->t_sampled_probs.resize(n_rows, nullptr);
+     res->t_sampled_logits.resize(n_rows, nullptr);
+     res->t_candidates.resize(n_rows, nullptr);
+ 
++    // Runtime ubatch with zero outputs (e.g., intermediate prefill chunk): skip backend_reset/chains so active samplers stay bound.
++    if (ubatch.data != nullptr && n_rows == 0) {
++        return;
++    }
++
+     // res->t_logits will contain logits for all tokens that want the logits calculated (logits=1 or output=1)
+     GGML_ASSERT(res->t_logits != nullptr && "missing t_logits tensor");
+ 
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 9d0e8db16..508ddc0b6 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -849,14 +849,18 @@ public:
+ 
+ class llm_graph_input_sampling : public llm_graph_input_i {
+ public:
+-    llm_graph_input_sampling(std::map<llama_seq_id, llama_sampler *> samplers) :
+-        samplers(std::move(samplers)) { }
++    llm_graph_input_sampling(
++            std::map<llama_seq_id, llama_sampler *> samplers,
++            std::map<llama_seq_id, std::vector<uint32_t>> sampling_rows = {}) :
++        samplers(std::move(samplers)),
++        sampling_rows(std::move(sampling_rows)) { }
+     virtual ~llm_graph_input_sampling() = default;
+ 
+     void set_input(const llama_ubatch * ubatch) override;
+     bool can_reuse(const llm_graph_params & params) override;
+ 
+     std::map<llama_seq_id, llama_sampler *> samplers;
++    std::map<llama_seq_id, std::vector<uint32_t>> sampling_rows;
+ };
+ 
+ //
+-- 
+2.43.0
+

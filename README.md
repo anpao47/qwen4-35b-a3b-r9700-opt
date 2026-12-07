@@ -120,7 +120,7 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── QWEN4_R9700_OPTIMIZATION_REPORT.md  # Full Phases 1–14 engineering report, profiles, and results
 ├── GOAL_STARTING_PROMPT.md             # Campaign specification and invariants
 ├── model_manifest.json                 # Exact HF commit & SHA-256 checksums for weights
-├── patches/                            # Unified git patch series (0001..0051) on llama.cpp 78ab1ed22
+├── patches/                            # Unified git patch series (0001..0052) on llama.cpp 78ab1ed22
 ├── profiles/                           # Qwen4 DVM2 (64K/128K) and DVM3 (32K/64K/128K) draft vocab maps
 ├── harness/                            # Standalone Linux amdgpu hardware guard + qualification/soak harness
 ├── scripts/                            # ABBA llama-bench runner, Phase 6–14 suites, paired 16K LCB/AIME & Slot-2 TTS evals, code-edit spec bench, loop converter, DVM3 builder
@@ -144,14 +144,15 @@ Patches `0041`–`0044` (commit `ab271cc81`) eliminate the Phase 11 `T=3 @ 2×64
 ├── handoff/phase12-opt12-handoff/      # Phase 12 (qwen4-opt12, KV split + WMMA HC + dynamic depth + Q5_K_M/Vision) handoff package
 ├── handoff/phase13-opt13-handoff/      # Phase 13 (qwen4-opt13, Prefill sparse FA/GDN/MoE + HC decode + lazy Vision + paired eval) handoff package
 ├── handoff/phase14-opt14-handoff/      # Phase 14 (qwen4-opt14, Native Q8_0 FA audit + 16K sweep/TTS + selective precision + 12-tok lookup) handoff package
-└── runs/                               # Structured JSON/JSONL evidence across Phases 1–14
+├── handoff/phase15-opt15-handoff/      # Phase 15 (qwen4-opt15, Thinking budget/split-temp + max_draft 8..12 + IQ3_S RDNA4 MoE + Bo4 TTS) handoff package
+└── runs/                               # Structured JSON/JSONL evidence across Phases 1–14 + Phase 15 prep
 ```
 
 ---
 
 ## Reproducing the Certified Release Build (`qwen4-opt14-rc1`)
 
-Apply the unified patch series (`patches/0001..0051`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
+Apply the unified patch series (`patches/0001..0052`) onto upstream `llama.cpp` commit `78ab1ed22` using **Vulkan SDK 1.4.363+** (`glslc` with `GL_EXT_integer_dot_product`, `GL_KHR_cooperative_matrix`, and `GL_EXT_bfloat16` support):
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
@@ -214,6 +215,7 @@ cmake --build build-opt14-rc1 --target llama-server llama-bench llama-cli test-b
 - `0048`: **Phase 13B-1** — 64-WG 512-thread 2-lane/block warp-reduced `Q8_0_HC_DOWN_SILU` decode shader (`q8_0_hc_down_silu.comp`, `393 GB/s`, `5.75 us/call`, `20/20` CPU-vs-Vulkan1 `NMSE = 3.5e-8`, `-141 us/step` on `T=2+CD`, `-102 us/step` on `T=1`).
 - `0049`: **Phase 13C-1 (`qwen4-opt13-rc1`)** — Lazy on-demand CPU Vision (`--no-mmproj-offload --mmproj-idle-unload <sec>`) with text-only bypass and zero-leak `mtmd_free` + `malloc_trim(0)` unload (`0 MiB` R9700 VRAM, `3/3` vision smokes `1.09–1.12 s`, `0%` text regression, `-220.2 MiB` net `VmRSS` post-unload vs startup).
 - `0051`: **Phase 14D (`qwen4-opt14-rc1`)** — Strict long-span (`--spec-mtp-lookup-min 12`, `0 = off`) prompt-only rolling-hash prompt-lookup fast path before `ctx_dft` emitting `min(avail, 6)` draft tokens on exact verified `>= 12`-token prompt matches (with `need_n_rs_seq >= 6` under Qwen4 `rs_replay` at `< 5 MiB` VRAM), plus runtime skipping of inactive dummy backend sampler chains in `src/llama-graph.cpp:build_sampling()` (`+86.14%` mean decode on code-edit/log-quote tasks `191.88 → 357.15 tok/s`, peak `371.53 tok/s`, `5/5` SHA-256 bit-exact at `temp=0`, zero regression and `+0.3%..+0.5%` faster `sustained_json`).
+- `0052`: **Phase 14 Hotfix (`f79b2ba13`)** — Fixes concurrent probabilistic (`temp > 0`) backend-sampling graph reuse under `SMALL_GRAPH_CACHE_MAX = 8` by checking per-sequence `sampling_rows` in `llm_graph_input_sampling::can_reuse()`, skipping `backend_reset` on zero-output prefill ubatches, and invalidating sibling cached slots (`free_sched=false`) when active backend sampling rebinds `llama_sampler_dist::inp_uniforms`.
 
 ---
 
