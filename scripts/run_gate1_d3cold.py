@@ -87,6 +87,8 @@ def main() -> int:
     ap.add_argument("--model", default=q4e.DEFAULT_MODEL)
     ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
     ap.add_argument("--loop-adapter", default=DEFAULT_LOOP_T2)
+    ap.add_argument("--loop-cd-omega", type=float, default=0.20)
+    ap.add_argument("--spec-draft-n-max", type=int, default=2)
     ap.add_argument("--mmproj", default=DEFAULT_MMPROJ)
     ap.add_argument("--gpu-vision", action="store_true")
     ap.add_argument("--mmproj-idle-unload", type=int, default=60)
@@ -115,9 +117,6 @@ def main() -> int:
         args.server_bin,
         "-m", args.model,
         "--ple", args.engram,
-        "--loop-adapter", args.loop_adapter,
-        "--loop-cd-omega", "0.20",
-        "--loop-auto-thinking",
         "--device", "Vulkan1", "--split-mode", "none", "-ngl", "999", "--fit", "off",
         "-ot", "per_layer_token_embd=CPU",
         "--load-mode", "none", "--lazy-mode", "off",
@@ -127,13 +126,15 @@ def main() -> int:
         "--batch-size", "1024", "--ubatch-size", "1024",
         "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
         "--slot-prompt-similarity", "0.50",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", str(args.spec_draft_n_max),
         "--spec-mtp-lookup-min", "12", "--spec-mtp-lookup-max", "14",
         "--backend-sampling",
         "--jinja", "--reasoning-budget", "896", "--reasoning-format", "deepseek", "--metrics",
         "--mmproj", args.mmproj,
         "--host", "127.0.0.1", "--port", str(args.port),
     ]
+    if args.loop_adapter:
+        cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", str(args.loop_cd_omega), "--loop-auto-thinking"])
     if not args.gpu_vision:
         cmd.extend(["--no-mmproj-offload", "--mmproj-idle-unload", str(args.mmproj_idle_unload)])
 

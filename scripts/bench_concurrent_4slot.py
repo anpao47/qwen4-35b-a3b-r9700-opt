@@ -172,6 +172,9 @@ def main() -> int:
     ap.add_argument("--model", default=q4e.DEFAULT_MODEL)
     ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
     ap.add_argument("--loop-adapter", default=DEFAULT_LOOP_T2)
+    ap.add_argument("--loop-cd-omega", type=float, default=0.20)
+    ap.add_argument("--loop-depth-think", type=int, default=2)
+    ap.add_argument("--spec-draft-n-max", type=int, default=2)
     ap.add_argument("--mmproj", default="")
     ap.add_argument("--parallel", type=int, default=4)
     ap.add_argument("--ctx-size", type=int, default=131072)
@@ -197,9 +200,6 @@ def main() -> int:
         args.server_bin,
         "-m", args.model,
         "--ple", args.engram,
-        "--loop-adapter", args.loop_adapter,
-        "--loop-cd-omega", "0.20",
-        "--loop-auto-thinking",
         "--device", "Vulkan1", "--split-mode", "none", "-ngl", "999", "--fit", "off",
         "-ot", "per_layer_token_embd=CPU",
         "--load-mode", "none", "--lazy-mode", "off",
@@ -209,12 +209,14 @@ def main() -> int:
         "--batch-size", "1024", "--ubatch-size", "1024",
         "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
         "--slot-prompt-similarity", "0.50",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", str(args.spec_draft_n_max),
         "--spec-mtp-lookup-min", "12", "--spec-mtp-lookup-max", "14",
         "--backend-sampling",
         "--jinja", "--reasoning-budget", "896", "--reasoning-format", "deepseek", "--metrics",
         "--host", "127.0.0.1", "--port", str(args.port),
     ]
+    if args.loop_adapter:
+        cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", str(args.loop_cd_omega), "--loop-auto-thinking"])
     if args.mmproj:
         cmd.extend(["--mmproj", args.mmproj, "--no-mmproj-offload", "--mmproj-idle-unload", "60"])
 
@@ -252,22 +254,23 @@ def main() -> int:
             )
             waves.append(w_t1)
 
-            w_t2 = run_wave(
-                args.port, args.parallel,
-                label=f"r{r_idx+1}_t2cd_think",
-                max_tokens=args.max_tokens,
-                enable_thinking=True,
-                loop_depth=2,
-                loop_cd_omega=0.20,
-                reasoning_budget=256,
-                seed_base=5000 + r_idx * 1000,
-            )
-            print(
-                f"[{w_t2['label']}] err={w_t2['errors']} agg_wall={w_t2['agg_wall_tok_s']} tok/s "
-                f"sum_slot={w_t2['sum_slot_tok_s']} tok/s mean_slot={w_t2['mean_slot_tok_s']} tok/s wall={w_t2['wall_s']}s",
-                flush=True,
-            )
-            waves.append(w_t2)
+            if args.loop_adapter:
+                w_t2 = run_wave(
+                    args.port, args.parallel,
+                    label=f"r{r_idx+1}_t2cd_think",
+                    max_tokens=args.max_tokens,
+                    enable_thinking=True,
+                    loop_depth=args.loop_depth_think,
+                    loop_cd_omega=args.loop_cd_omega,
+                    reasoning_budget=256,
+                    seed_base=5000 + r_idx * 1000,
+                )
+                print(
+                    f"[{w_t2['label']}] err={w_t2['errors']} agg_wall={w_t2['agg_wall_tok_s']} tok/s "
+                    f"sum_slot={w_t2['sum_slot_tok_s']} tok/s mean_slot={w_t2['mean_slot_tok_s']} tok/s wall={w_t2['wall_s']}s",
+                    flush=True,
+                )
+                waves.append(w_t2)
 
         sample_active = guard.sample_gpu(device_dir, sensors)
     finally:
@@ -284,6 +287,7 @@ def main() -> int:
         "model": Path(args.model).name,
         "server_bin": args.server_bin,
         "parallel": args.parallel,
+        "spec_draft_n_max": args.spec_draft_n_max,
         "ctx_size": args.ctx_size,
         "max_tokens": args.max_tokens,
         "total_errors": sum(w["errors"] for w in waves),

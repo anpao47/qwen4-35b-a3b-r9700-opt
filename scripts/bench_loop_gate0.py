@@ -657,7 +657,7 @@ def launch_server(
         "--cache-ram", "0",
         "--slot-prompt-similarity", "0.50",
         "--spec-type", "draft-mtp",
-        "--spec-draft-n-max", "2",
+        "--spec-draft-n-max", os.environ.get("QWEN4_SPEC_DRAFT_N_MAX", "2"),
         "--backend-sampling",
         "--jinja",
         "--metrics",

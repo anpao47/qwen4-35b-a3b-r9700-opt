@@ -378,6 +378,7 @@ def run_arm(
     port: int,
     extra_args: List[str],
     include_multiturn: bool = False,
+    draft_n_max: int = 2,
 ) -> Dict[str, Any]:
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = ld_library_path
@@ -399,7 +400,7 @@ def run_arm(
         "--batch-size", "1024", "--ubatch-size", "1024",
         "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
         "--slot-prompt-similarity", "0.50",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--backend-sampling",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", str(draft_n_max), "--backend-sampling",
         "--jinja", "--reasoning-budget", "896", "--reasoning-format", "deepseek", "--metrics",
         "--host", "127.0.0.1", "--port", str(port),
     ] + extra_args
@@ -465,6 +466,7 @@ def main() -> int:
     ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
     ap.add_argument("--lookup-min", type=int, default=12)
     ap.add_argument("--lookup-max", type=int, default=None, help="Optional --spec-mtp-lookup-max N (requires Phase 15B binary)")
+    ap.add_argument("--spec-draft-n-max", type=int, default=2, help="Linear MTP draft length D")
     ap.add_argument("--multiturn", action="store_true", help="Also run 2-turn iterative refactor scenario (15B-2)")
     ap.add_argument("--port", type=int, default=18146)
     ap.add_argument("--out-json", required=True)
@@ -475,13 +477,13 @@ def main() -> int:
     idle_before = guard.sample_gpu(device_dir, sensors)
     assert idle_before["vram_used"] / (1024 * 1024) <= 512.0, "R9700 not idle!"
 
-    off_res = run_arm("lookup_off", args.server_bin, args.ld_library_path, args.model, args.engram, args.port, ["--spec-mtp-lookup-min", "0"], include_multiturn=args.multiturn)
+    off_res = run_arm("lookup_off", args.server_bin, args.ld_library_path, args.model, args.engram, args.port, ["--spec-mtp-lookup-min", "0"], include_multiturn=args.multiturn, draft_n_max=args.spec_draft_n_max)
     on_extra = ["--spec-mtp-lookup-min", str(args.lookup_min)]
     arm_label = f"lookup_min{args.lookup_min}"
     if args.lookup_max is not None:
         on_extra.extend(["--spec-mtp-lookup-max", str(args.lookup_max)])
         arm_label += f"_max{args.lookup_max}"
-    on_res = run_arm(arm_label, args.server_bin, args.ld_library_path, args.model, args.engram, args.port, on_extra, include_multiturn=args.multiturn)
+    on_res = run_arm(arm_label, args.server_bin, args.ld_library_path, args.model, args.engram, args.port, on_extra, include_multiturn=args.multiturn, draft_n_max=args.spec_draft_n_max)
 
     parity_all = True
     edit_off_toks: List[float] = []

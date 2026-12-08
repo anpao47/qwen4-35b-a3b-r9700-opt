@@ -572,6 +572,7 @@ def main() -> int:
     ap.add_argument("--repair-max-tokens", type=int, default=12288)
     ap.add_argument("--no-repair", action="store_true")
     ap.add_argument("--no-codet", action="store_true")
+    ap.add_argument("--spec-draft-n-max", type=int, default=2)
     ap.add_argument("--port", type=int, default=18145)
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
@@ -627,8 +628,6 @@ def main() -> int:
         args.server_bin,
         "-m", args.model,
         "--ple", args.engram,
-        "--loop-adapter", args.loop_adapter,
-        "--loop-cd-omega", f"{omega:.2f}",
         "--device", "Vulkan1", "--split-mode", "none", "-ngl", "999", "--fit", "off",
         "-ot", "per_layer_token_embd=CPU",
         "--load-mode", "none", "--lazy-mode", "off",
@@ -638,12 +637,14 @@ def main() -> int:
         "--batch-size", "1024", "--ubatch-size", "1024",
         "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
         "--slot-prompt-similarity", "0.50",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", str(args.spec_draft_n_max),
         "--spec-mtp-lookup-min", "12", "--spec-mtp-lookup-max", "14",
         "--backend-sampling",
         "--jinja", "--reasoning-budget", "-1", "--metrics",
         "--host", "127.0.0.1", "--port", str(args.port),
     ]
+    if args.loop_adapter and depth > 1:
+        cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", f"{omega:.2f}"])
 
     out_path = Path(args.out_json)
     out_path.parent.mkdir(parents=True, exist_ok=True)

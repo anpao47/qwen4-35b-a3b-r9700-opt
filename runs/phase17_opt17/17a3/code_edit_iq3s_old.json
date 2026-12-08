@@ -1,0 +1,183 @@
+{
+  "summary": {
+    "lookup_min": 12,
+    "lookup_max": 14,
+    "bit_exact_all": false,
+    "edit_mean_off_tok_s": 215.35,
+    "edit_mean_on_tok_s": 510.81,
+    "edit_mean_gain_pct": 137.2,
+    "control_gain_pct": 0.18,
+    "comparisons": {
+      "py_file_edit": {
+        "kind": "edit",
+        "bit_exact": true,
+        "off_tok_s": 212.73,
+        "on_tok_s": 516.65,
+        "gain_pct": 142.87,
+        "predicted_n": 900
+      },
+      "cpp_file_edit": {
+        "kind": "edit",
+        "bit_exact": true,
+        "off_tok_s": 222.6,
+        "on_tok_s": 498.51,
+        "gain_pct": 123.95,
+        "predicted_n": 700
+      },
+      "json_manifest_patch": {
+        "kind": "edit",
+        "bit_exact": true,
+        "off_tok_s": 224.63,
+        "on_tok_s": 461.6,
+        "gain_pct": 105.49,
+        "predicted_n": 429
+      },
+      "log_quote_report": {
+        "kind": "edit",
+        "bit_exact": true,
+        "off_tok_s": 201.45,
+        "on_tok_s": 566.5,
+        "gain_pct": 181.21,
+        "predicted_n": 500
+      },
+      "freeform_control": {
+        "kind": "control",
+        "bit_exact": true,
+        "off_tok_s": 167.49,
+        "on_tok_s": 167.79,
+        "gain_pct": 0.18,
+        "predicted_n": 384
+      },
+      "multiturn_refactor": {
+        "kind": "multiturn_edit",
+        "bit_exact": false,
+        "off_tok_s": 219.27,
+        "on_tok_s": 611.88,
+        "gain_pct": 179.05,
+        "predicted_n": 950
+      }
+    }
+  },
+  "off": {
+    "arm": "lookup_off",
+    "cases": {
+      "py_file_edit": {
+        "kind": "edit",
+        "sha256": "e6bef258804c77aa69cd2a8cf31bbd359d5ed860d9e2babff03596e2607262e5",
+        "predicted_n": 900,
+        "tok_s": 212.73,
+        "prompt_n": 1211,
+        "wall_s": 4.752,
+        "preview": "```python\n\"\"\"Telemetry ring buffer and sliding-window aggregator for GPU health monitoring.\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport statistics"
+      },
+      "cpp_file_edit": {
+        "kind": "edit",
+        "sha256": "3ce2976627953304042be8b62b864e67123ba9ef66234e880c01bd69889a9bc8",
+        "predicted_n": 700,
+        "tok_s": 222.6,
+        "prompt_n": 783,
+        "wall_s": 3.365,
+        "preview": "```cpp\n#include <algorithm>\n#include <cstdint>\n#include <vector>\n\nstruct DispatchPlan {\n    uint32_t wg_x;\n    uint32_t wg_y;\n    uint32_t wg_z;\n    uint32_t sh"
+      },
+      "json_manifest_patch": {
+        "kind": "edit",
+        "sha256": "f69207110eb6676ee50851200554e2ee5947c8ebe738d957c58318c444d4e9f7",
+        "predicted_n": 429,
+        "tok_s": 224.63,
+        "prompt_n": 510,
+        "wall_s": 2.084,
+        "preview": "```json\n{\n  \"service\": \"disiri-llama-server\",\n  \"profile\": \"qwen4_opt14_dynamic_t2cd\",\n  \"hardware\": {\n    \"gpu\": \"AMD Radeon AI PRO R9700\",\n    \"arch\": \"gfx120"
+      },
+      "log_quote_report": {
+        "kind": "edit",
+        "sha256": "cdd66f59680e1e2288be605d37f68d94f44cc621c9c796775924bcb94348b949",
+        "predicted_n": 500,
+        "tok_s": 201.45,
+        "prompt_n": 626,
+        "wall_s": 2.676,
+        "preview": "```text\n2026-12-06T08:12:22Z [INFO] disiri-llama-server: loaded Qwen4-35B-A3B-UD-Q4_K_XL (23.02 GiB VRAM, 20.27 GiB CPU Engram Q8_0)\n2026-12-06T08:12:24Z [INFO]"
+      },
+      "freeform_control": {
+        "kind": "control",
+        "sha256": "053fbc0fbc7973f33172bfeb2de3d790881b1f33db0414e8325d015212c27c44",
+        "predicted_n": 384,
+        "tok_s": 167.49,
+        "prompt_n": 76,
+        "wall_s": 2.403,
+        "preview": "# Cooperative Matrix (KHR_coopmat) on AMD RDNA4 Wave32: Implementation Analysis\n\n> **Important caveat:** As of my knowledge cutoff, RDNA4 hardware details and t"
+      },
+      "multiturn_refactor": {
+        "kind": "multiturn_edit",
+        "sha256": "64387da954990a606e650f0aba32a090a37b7e14dfbb04701736a0e2a071ca9d",
+        "predicted_n": 950,
+        "tok_s": 219.27,
+        "prompt_n": 200,
+        "wall_s": 4.46,
+        "turn1_tok_s": 220.99,
+        "turn1_sha256": "e6bef258804c77aa69cd2a8cf31bbd359d5ed860d9e2babff03596e2607262e5",
+        "preview": "```python\n\"\"\"Telemetry ring buffer and sliding-window aggregator for GPU health monitoring.\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport statistics"
+      }
+    }
+  },
+  "on": {
+    "arm": "lookup_min12_max14",
+    "cases": {
+      "py_file_edit": {
+        "kind": "edit",
+        "sha256": "e6bef258804c77aa69cd2a8cf31bbd359d5ed860d9e2babff03596e2607262e5",
+        "predicted_n": 900,
+        "tok_s": 516.65,
+        "prompt_n": 1211,
+        "wall_s": 2.248,
+        "preview": "```python\n\"\"\"Telemetry ring buffer and sliding-window aggregator for GPU health monitoring.\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport statistics"
+      },
+      "cpp_file_edit": {
+        "kind": "edit",
+        "sha256": "3ce2976627953304042be8b62b864e67123ba9ef66234e880c01bd69889a9bc8",
+        "predicted_n": 700,
+        "tok_s": 498.51,
+        "prompt_n": 783,
+        "wall_s": 1.63,
+        "preview": "```cpp\n#include <algorithm>\n#include <cstdint>\n#include <vector>\n\nstruct DispatchPlan {\n    uint32_t wg_x;\n    uint32_t wg_y;\n    uint32_t wg_z;\n    uint32_t sh"
+      },
+      "json_manifest_patch": {
+        "kind": "edit",
+        "sha256": "f69207110eb6676ee50851200554e2ee5947c8ebe738d957c58318c444d4e9f7",
+        "predicted_n": 429,
+        "tok_s": 461.6,
+        "prompt_n": 510,
+        "wall_s": 1.108,
+        "preview": "```json\n{\n  \"service\": \"disiri-llama-server\",\n  \"profile\": \"qwen4_opt14_dynamic_t2cd\",\n  \"hardware\": {\n    \"gpu\": \"AMD Radeon AI PRO R9700\",\n    \"arch\": \"gfx120"
+      },
+      "log_quote_report": {
+        "kind": "edit",
+        "sha256": "cdd66f59680e1e2288be605d37f68d94f44cc621c9c796775924bcb94348b949",
+        "predicted_n": 500,
+        "tok_s": 566.5,
+        "prompt_n": 626,
+        "wall_s": 1.08,
+        "preview": "```text\n2026-12-06T08:12:22Z [INFO] disiri-llama-server: loaded Qwen4-35B-A3B-UD-Q4_K_XL (23.02 GiB VRAM, 20.27 GiB CPU Engram Q8_0)\n2026-12-06T08:12:24Z [INFO]"
+      },
+      "freeform_control": {
+        "kind": "control",
+        "sha256": "053fbc0fbc7973f33172bfeb2de3d790881b1f33db0414e8325d015212c27c44",
+        "predicted_n": 384,
+        "tok_s": 167.79,
+        "prompt_n": 76,
+        "wall_s": 2.4,
+        "preview": "# Cooperative Matrix (KHR_coopmat) on AMD RDNA4 Wave32: Implementation Analysis\n\n> **Important caveat:** As of my knowledge cutoff, RDNA4 hardware details and t"
+      },
+      "multiturn_refactor": {
+        "kind": "multiturn_edit",
+        "sha256": "26e6528cd339d24820ad22594cdfc6e2fabfb81d9895352666fc09bef166f037",
+        "predicted_n": 950,
+        "tok_s": 611.88,
+        "prompt_n": 200,
+        "wall_s": 1.688,
+        "turn1_tok_s": 554.7,
+        "turn1_sha256": "e6bef258804c77aa69cd2a8cf31bbd359d5ed860d9e2babff03596e2607262e5",
+        "preview": "```python\n\"\"\"Telemetry ring buffer and sliding-window aggregator for GPU health monitoring.\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport statistics"
+      }
+    }
+  }
+}

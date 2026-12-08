@@ -1,0 +1,43 @@
+{
+  "profile": "qwen4_opt17_iq3s_2x128k",
+  "pass": true,
+  "parallel": 2,
+  "ctx_size": 262144,
+  "gpu_vision": true,
+  "modalities": {
+    "vision": true,
+    "video": true,
+    "audio": false
+  },
+  "text_smoke": {
+    "pass": true,
+    "reply": "399",
+    "wall_s": 0.18,
+    "rss_before_mib": 21318.0,
+    "rss_after_mib": 21410.8,
+    "text_bypassed_mmproj": true
+  },
+  "vision_smoke": {
+    "pass": true,
+    "reply": "red",
+    "wall_s": 0.208,
+    "rss_peak_vision_mib": 21540.2
+  },
+  "active_free_vram_mib": 10226.6,
+  "active_added_gtt_mib": 88.4,
+  "active_swap_delta_mib": 0.0,
+  "d3cold": {
+    "idle_sleep_s": 25,
+    "runtime_status": "suspended",
+    "cold_ram_avail_mib": 12340.0,
+    "cold_swap_delta_mib": 0.0,
+    "rss_after_idle_mib": 21540.2,
+    "mmproj_unloaded": false
+  },
+  "post_d3cold_vision_wakeup": {
+    "pass": true,
+    "reply": "red",
+    "wall_s": 1.297,
+    "free_vram_mib": 10240.5
+  }
+}

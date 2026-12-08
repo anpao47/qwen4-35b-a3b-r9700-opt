@@ -443,6 +443,7 @@ def main() -> int:
     ap.add_argument("--only-ids-arm", default="t2_w0.20", help="Arm name inside --only-ids-json")
     ap.add_argument("--only-truncated-suite", default="lcb_v6", help="Suite filter when using --only-ids-json (e.g. lcb_v6 or all)")
     ap.add_argument("--concurrency", type=int, default=2)
+    ap.add_argument("--spec-draft-n-max", type=int, default=2)
     ap.add_argument("--port", type=int, default=18138)
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
@@ -527,7 +528,7 @@ def main() -> int:
             "--batch-size", "1024", "--ubatch-size", "1024",
             "--ctx-checkpoints", "2", "--no-context-shift", "--cache-reuse", "0", "--cache-ram", "0",
             "--slot-prompt-similarity", "0.50",
-            "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--backend-sampling",
+            "--spec-type", "draft-mtp", "--spec-draft-n-max", str(args.spec_draft_n_max), "--backend-sampling",
             "--jinja", "--reasoning-budget", "-1", "--metrics",
             "--host", "127.0.0.1", "--port", str(args.port),
         ]
@@ -535,7 +536,7 @@ def main() -> int:
             cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-adapter-t3", args.loop_adapter_t3, "--loop-cd-omega", f"{args.omega:.2f}"])
         elif adapter_mode == "t3":
             cmd.extend(["--loop-adapter", args.loop_adapter_t3, "--loop-cd-omega", f"{args.omega:.2f}"])
-        else:
+        elif args.loop_adapter:
             cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", f"{args.omega:.2f}"])
         return cmd
 

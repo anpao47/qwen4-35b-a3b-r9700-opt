@@ -1,0 +1,61 @@
+{
+  "profile": "qwen4_opt17_t1_mtp1207",
+  "health": {
+    "status": "ok"
+  },
+  "props_summary": {
+    "model_alias": "Qwen4-35B-A3B-UD-Q4_K_XL-MTP1207",
+    "total_slots": 2,
+    "n_ctx": 65536,
+    "modalities": {
+      "vision": true,
+      "video": false,
+      "audio": false
+    }
+  },
+  "t1_smoke": {
+    "pass": true,
+    "reply": "399",
+    "wall_s": 0.152,
+    "tok_s": 78.59
+  },
+  "reasoning_budget_smoke": {
+    "pass": true,
+    "reply": "17\u00b2 = 289 and 13\u00b2 = 169, so 289 + 169 = 458.\n\n\\boxed{458}",
+    "wall_s": 0.461,
+    "tok_s": 202.99
+  },
+  "concurrent_temp06_2slot": [
+    {
+      "ok": true,
+      "pred_n": 97,
+      "tok_s": 114.82,
+      "wall_s": 1.022
+    },
+    {
+      "ok": true,
+      "pred_n": 191,
+      "tok_s": 141.35,
+      "wall_s": 1.53
+    }
+  ],
+  "vision_smoke": {
+    "pass": true,
+    "reply": "red",
+    "wall_s": 0.339
+  },
+  "hermes_tts_math": {
+    "pass": true,
+    "answer": "16",
+    "votes": {
+      "16": 2
+    },
+    "wall_s": 3.007
+  },
+  "hermes_tts_code_repair": {
+    "pass": true,
+    "verified_pass": true,
+    "chosen_stage": "bo2_t1",
+    "wall_s": 1.62
+  }
+}

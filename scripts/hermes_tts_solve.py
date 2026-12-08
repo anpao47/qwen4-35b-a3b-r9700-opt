@@ -97,8 +97,8 @@ def query_candidate(
     seed: int = 42,
     max_tokens: int = 16384,
     enable_thinking: bool = True,
-    loop_depth: int = 2,
-    loop_cd_omega: float = 0.20,
+    loop_depth: int = 1,
+    loop_cd_omega: float = 0.0,
     reasoning_budget: int = -1,
     reasoning_budget_message: str = DEFAULT_BUDGET_MSG,
     timeout_s: int = 900,
@@ -112,10 +112,11 @@ def query_candidate(
         "top_k": top_k,
         "seed": seed,
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
-        "loop_depth": loop_depth,
-        "loop_cd_omega": loop_cd_omega,
         "reasoning_budget": reasoning_budget,
     }
+    if loop_depth > 1:
+        body["loop_depth"] = loop_depth
+        body["loop_cd_omega"] = loop_cd_omega
     if reasoning_budget >= 0 and reasoning_budget_message:
         body["reasoning_budget_message"] = reasoning_budget_message
 
@@ -582,8 +583,8 @@ def main() -> int:
     ap.add_argument("--base-url", default=DEFAULT_BASE_URL)
     ap.add_argument("--api-key", default="")
     ap.add_argument("--k", type=int, default=2)
-    ap.add_argument("--loop-depth", type=int, default=2)
-    ap.add_argument("--loop-cd-omega", type=float, default=0.20)
+    ap.add_argument("--loop-depth", type=int, default=1)
+    ap.add_argument("--loop-cd-omega", type=float, default=0.0)
     ap.add_argument("--reasoning-budget", type=int, default=12288)
     ap.add_argument("--repair-budget", type=int, default=8192)
     ap.add_argument("--codet-budget", type=int, default=768)
@@ -607,7 +608,7 @@ def main() -> int:
     api_key = resolve_api_key(args.api_key or None)
     if args.mode in ("code", "code-repair", "code-codet"):
         use_repair = args.repair or (args.mode == "code-repair")
-        use_codet = args.codet or (args.mode in ("code-repair", "code-codet"))
+        use_codet = args.codet or (args.mode == "code-codet")
         res = solve_code_tts(
             prompt,
             k=args.k,

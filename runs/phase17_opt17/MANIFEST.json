@@ -1,0 +1,84 @@
+{
+  "release": "qwen4-opt17-rc1",
+  "llama_cpp_commit": "f7d35daee",
+  "llama_cpp_patch_series": "0001..0061 (unchanged from certified qwen4-opt16-rc1; Track 17C-1 & 17C-2 ablated and reverted)",
+  "binaries_sha256": {
+    "llama-server": "5730e9428b430cc3c6f461aaa6d0266a547277561c9ca104226d37d633e4733b",
+    "llama-bench": "c855d188c4b6ee7460cd26f7cfd72f912589b6176dd99b01aca05952f879b541",
+    "test-backend-ops": "391b8d786793e63c849f28bed9133f6ce30479273f5746ea7a6df2e41a1d2c37",
+    "libggml-base.so": "b794974b08d11dab17d6312e7882c0720c3f3c52ffadb4b6955667d611353a57",
+    "libggml-base.so.1": "b794974b08d11dab17d6312e7882c0720c3f3c52ffadb4b6955667d611353a57",
+    "libggml-base.so.1.2.0": "b794974b08d11dab17d6312e7882c0720c3f3c52ffadb4b6955667d611353a57",
+    "libggml-cpu.so": "6c61112730a8a019a40c1ea7ab1374c5d449d68bf32a524277527ba2f8fe84e6",
+    "libggml-cpu.so.1": "6c61112730a8a019a40c1ea7ab1374c5d449d68bf32a524277527ba2f8fe84e6",
+    "libggml-cpu.so.1.2.0": "6c61112730a8a019a40c1ea7ab1374c5d449d68bf32a524277527ba2f8fe84e6",
+    "libggml.so": "ee77c78c27e76b2dfb7250f7adb3a9aef7723746c2ef3cecd689abf43a376bcf",
+    "libggml.so.1": "ee77c78c27e76b2dfb7250f7adb3a9aef7723746c2ef3cecd689abf43a376bcf",
+    "libggml.so.1.2.0": "ee77c78c27e76b2dfb7250f7adb3a9aef7723746c2ef3cecd689abf43a376bcf",
+    "libggml-vulkan.so": "d0e15e192eaa1c08dfc46e18f9d9bd371f7bd3b39af9bda475317ddf15672445",
+    "libggml-vulkan.so.1": "d0e15e192eaa1c08dfc46e18f9d9bd371f7bd3b39af9bda475317ddf15672445",
+    "libggml-vulkan.so.1.2.0": "d0e15e192eaa1c08dfc46e18f9d9bd371f7bd3b39af9bda475317ddf15672445",
+    "libllama-bench-impl.so": "e03452213545cba0b67c2430c40c6f517675ad41ef7722e6e75a95f046a9a335",
+    "libllama-common.so": "d9560088369753624258ca7d4afa0eea076e228a0f227e9eb0c9cc0556be72b2",
+    "libllama-common.so.1": "d9560088369753624258ca7d4afa0eea076e228a0f227e9eb0c9cc0556be72b2",
+    "libllama-common.so.1.1.1": "d9560088369753624258ca7d4afa0eea076e228a0f227e9eb0c9cc0556be72b2",
+    "libllama-server-impl.so": "7da5d459a3a6783250937e50519ff2977ccc99e99236f550c095dd5fdbb688c3",
+    "libllama.so": "b213aeed3ff6cd4013c1d94d06313cfb1bffc7e21419e29aa5f613d1c075bd9b",
+    "libllama.so.1": "b213aeed3ff6cd4013c1d94d06313cfb1bffc7e21419e29aa5f613d1c075bd9b",
+    "libllama.so.1.1.1": "b213aeed3ff6cd4013c1d94d06313cfb1bffc7e21419e29aa5f613d1c075bd9b",
+    "libmtmd.so": "9dd4fc1dde89f643560bc288694eed75b4c7e8e5e989d36fb9c75bac5327d70b",
+    "libmtmd.so.1": "9dd4fc1dde89f643560bc288694eed75b4c7e8e5e989d36fb9c75bac5327d70b",
+    "libmtmd.so.1.1.1": "9dd4fc1dde89f643560bc288694eed75b4c7e8e5e989d36fb9c75bac5327d70b"
+  },
+  "weights_sha256": {
+    "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf (mtp1207)": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
+    "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf (mtp1207)": "4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6",
+    "Qwen4-35B-A3B-engram-Q8_0.gguf_file": "0d6fdae2bf06db3dc0275cc307f147b2b4f74d0c1406f22713a6ee45ce4e31ec",
+    "loop_qwen4_35b_v22_t3.gguf": "a767122668e2d405ebfcc7c59776e90bcc51f8cf60775c1481171cb3b01a370f",
+    "loop_qwen4_35b_v22_t2.gguf": "0bf6bdb2ee9a52d81b10e462ecd7218f89bf97a3a597bb8df8baeaac59eb9d05",
+    "mmproj-BF16.gguf": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+    "draft_vocab_qwen4_dvm3_32k_64k_128k.bin": "f613dd3291540113e179798602c00559c96a5fa748eb9f01fccc229b44ba6f8a"
+  },
+  "profiles": {
+    "qwen4_opt17_t1_mtp1207": {
+      "role": "primary_live_default",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "2x64K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 4,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt17_v22_t3_2x64k": {
+      "role": "opt_in_structured_planning_bugfix",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "2x64K",
+      "loop": "v2.2 T=3 + CD 0.20 (auto-thinking)",
+      "spec_draft_n_max": 4,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt17_udq4_4x32k": {
+      "role": "high_concurrency_udq4",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "4x32K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt17_iq3s_4x64k": {
+      "role": "high_capacity_4slot",
+      "model": "GSQ-RCO IQ3_S mtp1207",
+      "slots": "4x64K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt17_iq3s_2x128k": {
+      "role": "long_context_gpu_vision",
+      "model": "GSQ-RCO IQ3_S mtp1207",
+      "slots": "2x128K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 4,
+      "vision": "GPU-resident"
+    }
+  }
+}

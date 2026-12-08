@@ -16,8 +16,9 @@
 **Phase 13 Certified Anchor**: `qwen4-opt13-rc1` (commit `bc8344bfb`, patches `0001..0050`)  
 **Phase 14 Certified Anchor**: `qwen4-opt14-rc1` + Hotfix `0052` (commit `f79b2ba13`, patches `0001..0052`)  
 **Phase 15 Certified Anchor**: `qwen4-opt15-rc1` (commit `e9143e01e`, patches `0001..0055`)  
-**Phase 16 Release Candidate**: **`qwen4-opt16-rc1`** (commit `f7d35daee`, 61-patch series `0001..0061`)  
-**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity + bit-exact `t2`/`t3` + 4-slot concurrent `UD-Q4` `4×32K` `298.33 tok/s` agg wall / `345.13` sum-slot `+20.7%` `T=1` & `227.55` / `259.07` `+21.8%` `T=2+CD`, `6/6` bit-exact `501.70` edit / `604.87 tok/s` multi-turn prompt-lookup, `22/22` holdout, `quality24` `23/24` `t1_stock` & `22/24` `t2_cd020`, `5/5` `dual_32k` `18.40–18.79 s`, `5/5` Hermes mixed-depth, `4/4` Gate 1 D3cold profiles, `1,196/1,196` 60-min soak on `qwen4_opt16_dynamic_t2cd` at `125.00 → 124.68 tok/s`, `-0.26%` drift, `4,792.7 MiB` free VRAM, `126.2 MiB` locked GTT, `0.0 MiB` swap)**
+**Phase 16 Certified Anchor**: `qwen4-opt16-rc1` (commit `f7d35daee`, 61-patch series `0001..0061`)  
+**Phase 17 Release Candidate**: **`qwen4-opt17-rc1`** (`qwen4-opt16-rc1` `f7d35daee` binary + non-destructive official Dec 7 `1207` MTP weights on `UD-Q4_K_XL` & `GSQ-RCO IQ3_S` + `Looped-Qwen4 v2.2` `T=3` opt-in + controlled `T=1` primary default re-architecture)  
+**Certification Status**: **ALL 4 PROMOTION GATES PASSED (100% — `25,721 / 25,721` full Vulkan1 parity + bit-exact `v2.2` `t2`/`t3` + `6/6` bit-exact `mtp1207` backbone parity, `22/22` holdout at `213.60 tok/s` mean / `23.73 s` `q12`, `513.91` edit / `620.50 tok/s` multi-turn lookup, live `2×64K` `T=1` `Bo2+Repair` `28/40 = 70.0%` Med `19/20 = 95%` at `96.5 s` `-31.7%` wall, opt-in `v2.2 T=3+CD` `39/40 = 97.5%` structured planning/bugfix `-33.6%` median HEFix think `p=0.0139`, 4-slot concurrent `UD-Q4 4×32K` `316.0 / 368.9` `temp=0.6` & `339.9 / 382.7` `temp=0` + `IQ3_S 4×64K` `301.9 / 351.0` `temp=0.6` & `340.1 / 388.9` `temp=0`, `5/5` Gate 1 D3cold profiles, record `1,924/1,924` 60-min soak on `qwen4_opt17_t1_mtp1207` at `197.92 → 198.27 tok/s`, `+0.18%` drift, `5,644.2 MiB` free VRAM, `93.1 MiB` locked GTT, `0.0 MiB` swap)**
 
 ---
 
@@ -1107,4 +1108,80 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 
 # Phase 16 Long-Context 2x128K + GPU-Resident Vision Tier (GSQ-RCO IQ3_S, 2x128K, 8.8 GiB free VRAM):
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt16_iq3s_2x128k
+```
+
+---
+
+## 17. Phase 17 (`qwen4-opt17-rc1`): Official `1207` MTP Non-Destructive Upgrade (`D=4` 2-Slot / `D=2` 4-Slot), Controlled `T=1` Primary Default Re-Architecture (`28/40 = 70%` `Bo2+Repair`), Opt-In `Looped-Qwen4 v2.2` `T=3` (`39/40` Structured Planning/Bugfix), & Record `1,924/1,924` Soak
+
+### Track 1 (`17A`) — Official `1207` MTP Non-Destructive Upgrade & `D ∈ {2, 3, 4, 5}` Sweep
+- **17A-1 (`UD-Q4_K_XL` `mtp1207` Non-Destructive Graft)**: Copied shard 1 to `$MODELS_DIR/qwen4-35b-a3b/unsloth-ud-q4-k-xl-mtp1207/` (leaving `unsloth-ud-q4-k-xl-85a5118/` 100% untouched), grafted the official Dec 7 `593.89 MB` `blk.40.*` MTP slice from `unsloth/Qwen4-35B-A3B-GGUF` (`400b9113d4`) with exact pre-write (`c70ce391...`), post-write (`df7f699d...`), and read-back SHA-256 verification. Confirmed **`6/6` 100% SHA-256 bit-exact greedy parity** vs `85a5118` (`runs/phase17_opt17/17a1/code_edit_spec_d2.json`; lookup-off edit mean `199.03 → 218.08 tok/s`, `+9.6%` at `D=2`).
+- **17A-2 (`DVM3` Check & `D ∈ {2, 3, 4, 5}` Sweep, `runs/phase17_opt17/17a2/`)**:
+  - `DVM3` ON vs OFF at `D=3` (`T=1`): **`210.39` vs `197.29 tok/s`** (`+6.6%` speed, `73.50%` vs `73.69%` acceptance = `-0.19 pp`) — kept ON with zero recalibration.
+  - `UD-Q4_K_XL` `qualify10` sweep (`10/10` PASS across all arms, `~4 MiB`/step VRAM overhead):
+    - `T=1`: `D=2` `195.03` (`78.8%`, `2.65` len) → `D=3` `210.39` (`73.5%`, `3.29`) → **`D=4` `212.31` (`67.1%`, `3.74`, `agg 208.88`)** → `D=5` `217.36` (`60.7%`, `4.16`, `agg 209.11`).
+    - `T=2+CD`: `D=2` `147.33` → `D=3` `160.22` → **`D=4` `166.69` (`agg 163.05`, `+20.9%` vs Phase 16 `137.93`)** → `D=5` `167.37` (`agg 162.53`).
+  - `qualify12` (`T=1`): `D=3` `24.94 s`, **`D=4` `24.24 s`** (peak `284.5 tok/s`), `D=5` `23.73 s` (peak `308.0 tok/s`).
+  - `phase6_suite` (`T=1`): `D=4` beats `D=3` on thinking (`197.7 / 207.8` vs `186.5 / 195.7 tok/s`, `+6.1%`) and sustained JSON (`233.3` vs `212.5 tok/s`, `+9.8%`), ties `dual_32k` (`18.58 s` vs `18.59 s`), while `D=3` leads `32K/49K` haystack recall (`122.8 / 123.7` vs `109.3 / 119.0 tok/s`). Selected **`D=4`** for 2-slot tiers and **`D=2`** (`n=12`) for 4-slot tiers (`UD-Q4` `339.86 agg / 382.71 sum` at `temp=0`, beating `D=3` `298.41 / 360.72` by `+13.9%`).
+- **17A-3 (`GSQ-RCO IQ3_S` `mtp1207` Zero-Extra-VRAM Graft, `runs/phase17_opt17/17a3/`)**: Verified all 30 `blk.40.*` tensors in `GSQ-RCO-IQ3_S` match `MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf` 100% in name, dimensions, GGML type (`Q4_K`/`F32`/`BF16`), and relative byte offset (`486,792,192 B`). Non-destructively grafted a copy (`gsq-rco-iq3-s-mtp1207/`, SHA-256 `4177fa74...`, unchanged backbone SHA-256 `78abcefd...`), verified `6/6` SHA-256 bit-exact `code_edit_spec --multiturn` (`238.26` off / `517.39` on / `611.63 tok/s` MT), `qualify10` **`208.67` (`D=2`) / `226.02` (`D=3`) / `230.22 tok/s` (`D=4`, peak `276.5`, `11,427 MiB` free VRAM)**, and 4-slot `4×64K` **`300.96 agg / 358.13 sum` (`temp=0.6`)** and **`340.11 / 388.91` (`temp=0`)**.
+
+### Track 2 (`17B`) — Controlled Default Re-Architecture: `T=1` Stock vs `Looped-Qwen4 v2.2` (`T=3`)
+- **17B-1 (`Looped-Qwen4 v2.2` Conversion & Parity, `runs/phase17_opt17/17b1/`)**: Downloaded `sliderforthewin/Looped-Qwen4-35B-A3B` `v2.2` (`max |gs_tanh| = 24.77%` vs `< 0.4%` on `v1`) into `$MODELS_DIR/qwen4-35b-a3b/looped-qwen4-35b-a3b-v22/`, converted `loop_qwen4_35b_v22_t3.gguf` (`a7671226...`) & `t2.gguf` (`0bf6bdb2...`), and passed `scripts/verify_loop_math.py` bit-exact verification. `v2.2 T=3` reached **`138.28 tok/s`** (`D=4, ω=0.20`, `+23.6%` vs Phase 16 `v1 T=3` `111.9 tok/s`) on `qualify10` (`10/10`) and trimmed `quality24` (`max_tokens=8192`) token output `-14.9%` (`54,787 → 46,641`, `20/24` vs `19/24`).
+- **17B-2 (`n=90` Fair Budget-Forced Paired Eval + Live `2×64K` `T=1` TTS, `runs/phase17_opt17/17b2/`)**:
+
+| Open-Ended Math & Competition Coding (`UD-Q4_K_XL`, `2×64K`, `reasoning_budget=12288`, `D=4`) | Overall | AIME 2025 / Med | LCB v6 / Hard | Mean Wall / Prob | Per-Slot `tok/s` | Min Free VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| **`n=90` Arm 1: `T=1` Stock + `mtp1207 D=4`** | **`62/90` (`68.89%`)** | `24/30` (`80.0%`) | **`38/60` (`63.3%`)** | **`43.66 s`** (`2,028 s`) | **`137.25 tok/s`** | **`5,625 MiB`** |
+| **`n=90` Arm 2: `v2.2 T=3` (`ω=0.0`) + `mtp1207 D=4`** | `61/90` (`67.78%`, `p=1.00`) | `25/30` (`83.3%`) | `36/60` (`60.0%`) | `68.82 s` (`1.58×` slower) | `90.65 tok/s` | `4,006 MiB` |
+| **`n=40` `LCB v6` Med+Hard TTS (`T=1`, `Bo2+Repair`, `rep_short`)** | **`28/40` (`70.0%`, `100%` Oracle)** | **Med `19/20` (`95.0%`)** | **Hard `9/20` (`45.0%`)** | **`96.53 s` (`-31.7%` vs opt16)** | — | **`5,322 MiB`** |
+| *`n=40` `LCB v6` Med+Hard TTS (`T=1`, `Bo2+Repair+CodeT`)* | *`26/40` (`65.0%`)* | *Med `18/20` (`90.0%`)* | *Hard `8/20` (`40.0%`)* | *`96.53 s`* | — | *`5,322 MiB`* |
+| *Phase 16A Reference (`v1 T=2+CD`, `85a5118 D=2`, `Bo2+Repair+CodeT`)* | *`24/40` (`60.0%`)* | *Med `18/20` (`90.0%`)* | *Hard `6/20` (`30.0%`)* | *`141.29 s`* | — | *`~4,600 MiB`* |
+
+- **17B-3 (Structured Agentic Planning & HumanEvalFix Bug-Repair, `n=40`, `runs/phase17_opt17/17b3/structured_planning_bugfix_40.json`)**:
+  - Built reproducible 40-problem benchmark (`scripts/bench_structured_planning_bugfix.py`: `20` transactional agentic state-machine planners + `20` real HumanEvalFix Python tasks, self-tested `20/20` canonical pass / `0/20` buggy pass).
+  - **`T=1`**: `37/40` (`92.5%` — planner `17/20`, HumanEvalFix `20/20`, `97.2 s` total).
+  - **`v2.2 T=3` (`ω=0.0`)**: `38/40` (`95.0%` — planner **`19/20 = +10.0 pp`**, `26/39` shorter `p=0.053`, planner `15/20` shorter `p=0.041`).
+  - **`v2.2 T=3 + CD` (`ω=0.20`)**: **`39/40` (`97.5%`, `2` wins / `0` losses — planner `19/20`, HumanEvalFix `20/20`)**, **`27/38` shorter thinking (`p = 0.0139`)**, HumanEvalFix median `<think>` **`-33.63%`** (`111.5 → 74.0` tokens).
+- **17B-4 (Architectural Decision)**: Promoted **`qwen4_opt17_t1_mtp1207`** (`T=1`, `2×64K`, `D=4`) as the primary live default (matching `T=1` single-shot parity `p=1.00`, delivering `+10.0 pp` & `-31.7%` wall on live `2×64K` `Bo2+Repair`, `+767 MiB` more free VRAM, and `+58.6%` faster 60-min soak), while registering **`qwen4_opt17_v22_t3_2x64k`** (`v2.2 T=3 + CD ω=0.20`, `--loop-auto-thinking`) for opt-in structured planning/bug-repair and updating `scripts/hermes_tts_solve.py` + the Hermes `disiri-tts-solve` skill (`v2.0.0`).
+
+### Track 3 (`17C`) — Strictly Gated Optional Ablations (Both Reverted)
+- **17C-1 (`--spec-mtp-lookup-self`, `runs/phase17_opt17/17c1/`)**: Non-overlapping `min >= 12` same-turn self-copy lifted boilerplate (`py_dataclasses +44.7%`, `code_edit_ref +50.8%`), preserved `ctx_32k` (`+0.10%`) / `ctx_49k` (`+0.38%`), but failed bit-exact parity on `2/4` repetitive cases (`json_schema_list -5.5%`, `cpp_unit_tests`) and regressed `sustained_json` **`-8.86%`** (`233.30 → 212.64 tok/s`) and `qualify10` (`212.10 → 210.88`) → **cleanly reverted**.
+- **17C-2 (`matvec_midbatch_q8_1` `n <= 20` + `use_small_cache <= 20`, `runs/phase17_opt17/17c2/`)**: Passed `2,897/2,897` `MUL_MAT` Vulkan1 parity and cut `UD-Q4 pp16` `-11.1%` (`29.78 → 26.82 ms`), lifting `IQ3_S D=3` (`290.3 → 323.4 agg`), but regressed the winning 4-slot `D=2` tier (`UD-Q4` `339.9 → 310.0`, `IQ3_S` `340.1 → 322.9`) → **cleanly reverted**; Phase 17 certifies directly atop the verified `qwen4-opt16-rc1` (`f7d35daee`) binary (`runs/phase17_opt17/MANIFEST.json`).
+
+### Track 4 (`17D`) — Full 4-Gate Certification of `qwen4-opt17-rc1`
+- **Gate 1 — Uninterrupted Idle D3cold & Vision Wakeup (`runs/phase17_opt17/gate1_d3cold/`) — `5/5` PASS**:
+  - `qwen4_opt17_t1_mtp1207` (`2×64K`, `T=1`, `D=4`, lazy `60s` CPU Vision): **`5,808.7 MiB` free VRAM**, `88.4 MiB` GTT, `0.0 MiB` active swap, `suspended`, `mmproj_unloaded=true`, `1.887 s` Vision wake (`5,824.2 MiB` free).
+  - `qwen4_opt17_v22_t3_2x64k` (`2×64K`, `v2.2 T=3+CD 0.20`, `D=4`, lazy `60s` CPU Vision): `4,254.9 MiB` free VRAM, `158.4 MiB` GTT, `suspended`, `mmproj_unloaded=true`, `1.927 s` Vision wake.
+  - `qwen4_opt17_udq4_4x32k` (`4×32K`, `T=1`, `D=2`, lazy `60s` CPU Vision): **`5,858.2 MiB` free VRAM**, `88.4 MiB` GTT, **`0.0 MiB` active & cold swap**, `suspended`, `mmproj_unloaded=true`, `1.743 s` wake.
+  - `qwen4_opt17_iq3s_4x64k` (`4×64K`, `T=1`, `D=2`, lazy `60s` CPU Vision): **`11,614.0 MiB` free VRAM**, `88.4 MiB` GTT, `0.0 MiB` active swap, `suspended`, `mmproj_unloaded=true`, `1.402 s` wake.
+  - `qwen4_opt17_iq3s_2x128k` (`2×128K`, `T=1`, `D=4`, GPU Vision): **`10,226.6 MiB` free VRAM**, `88.4 MiB` GTT, **`0.0 MiB` active & cold swap**, `suspended`, `1.297 s` GPU Vision wake (`0.208 s` hot).
+- **Gate 2 — Full Parity & 4-Slot Concurrent `temp=0.6` Stress (`runs/phase17_opt17/gate2_parity/`)**:
+  - Certified `qwen4-opt16-rc1` (`f7d35daee`) binary (`25,721 / 25,721` Vulkan1 `rc=0`) + bit-exact `verify_loop_math.py` (`v2.2 T=3` & `T=2`).
+  - `UD-Q4 4×32K` (`qwen4_opt17_udq4_4x32k`, `D=2`, `temp=0.6`, `0` errors): **`315.98 tok/s` agg wall (peak `325.4`) / `368.94 tok/s` sum-slot (peak `371.5`)**, `5,817.9 MiB` free VRAM (`339.86 / 382.71` at `temp=0`).
+  - `IQ3_S 4×64K` (`qwen4_opt17_iq3s_4x64k`, `D=2`, `temp=0.6`, `0` errors): **`301.85 tok/s` agg wall (peak `319.3`) / `351.03 tok/s` sum-slot**, `11,566.9 MiB` free VRAM (`340.11 / 388.91` at `temp=0`).
+- **Gate 3 — Full Qualification, Long-Context, Hermes Cache, & Code-Edit (`runs/phase17_opt17/gate3_rc1/`)**:
+  - `22/22` holdout + `3/3` smokes: `qualify10` **`10/10` (`213.60` mean / `210.26` agg / `259.88 tok/s` peak, `json_grammar 225.5 tok/s`, `5,670 MiB` free VRAM)**; `qualify12` **`12/12` in `23.725 s` (`-39.1%` vs opt16, peak `282.5 tok/s`, `0.0 MiB` swap)**.
+  - `5/5` consecutive `dual_32k`: **`5/5` (`10/10` slots) PASS in `18.56–18.87 s`** (`5,639.5 MiB` free VRAM, `0.0 MiB` swap); `phase6_suite` `ctx_32k 4,076.3 pp / 109.25 tg`, `ctx_49k 4,060.9 pp / 118.84 tg`, `sustained_json 233.3 tok/s`.
+  - Hermes Cache: `T=1` `A 55.3 ms (99.47%)`, `B 72.2 ms (99.25%)`, `D 59.6 ms (99.84%)`; `v2.2 T=3` mixed-depth `A..E` **`5/5` PASS (`98.94%` 11K retention, `0` cross-depth leaks, `t1_json 288.0 tok/s`)**.
+  - Code-Edit & Multi-Turn (`D=4`, `N=14`): **`6/6` SHA-256 bit-exact** (`lookup_off` vs `lookup_on`), **`279.70` off (`+40.5%`) / `513.91` on / `620.50 tok/s` multi-turn**.
+- **Gate 4 — 60-Minute Guarded Soak on `qwen4_opt17_t1_mtp1207` (`runs/phase17_opt17/gate4_soak_60m/gate4_opt17_rc1_t1_mtp1207_soak_60m.summary.json`)**:
+  - **`1,924 / 1,924` tasks passed (`100.0%`, `481` cycles, `3,604.96 s`, `+60.9%` more tasks than Phase 16)**, `0` failures, `0` HTTP errors, `0` guard trips.
+  - **Q1 `197.92 tok/s` → Q4 `198.27 tok/s` (`+0.18%` drift)**, **`5,644.2 MiB` min free VRAM** (`+2.34 MiB` drift), **`93.1 MiB` flat locked GTT**, **`34,598.6 MiB` (`33.79 GiB`) min free RAM**, **`0.0 MiB` swap delta**, **`0.0% → 0.0%` engram page-cache**, peak hotspot `88.0°C`, peak VRAM `79.0°C`, **`261.88 Wh` (`-40.2%` Wh/task vs Phase 16)**, `idle_recovered: true`.
+
+### Phase 17 Profile Switching (`disiri_model_ctl.py`)
+```bash
+# Live Default — Phase 17 Pure T=1 + Official 1207 MTP (D=4) + N=14 Multi-Turn Lookup + 60s Lazy CPU Vision (UD-Q4_K_XL, 2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt17_t1_mtp1207
+
+# Phase 17 Opt-In Structured Planning / Bug-Repair — Looped-Qwen4 v2.2 T=3 + CD (ω=0.20, auto-thinking) + 1207 MTP (D=4) (UD-Q4_K_XL, 2x64K):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt17_v22_t3_2x64k
+
+# Phase 17 4-Slot UD-Q4 Swarm / Bo4 TTS Tier (UD-Q4_K_XL mtp1207, 4x32K, D=2, 5.86 GiB free VRAM, 316.0 agg / 368.9 sum temp=0.6):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt17_udq4_4x32k
+
+# Phase 17 High-Capacity 4x64K Swarm / Bo4 TTS Tier (GSQ-RCO IQ3_S mtp1207, 4x64K, D=2, 11.6 GiB free VRAM, 301.9 agg / 351.0 sum temp=0.6):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt17_iq3s_4x64k
+
+# Phase 17 Long-Context 2x128K + GPU-Resident Vision Tier (GSQ-RCO IQ3_S mtp1207, 2x128K, D=4, 10.2 GiB free VRAM):
+python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt17_iq3s_2x128k
 ```

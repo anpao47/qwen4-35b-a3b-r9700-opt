@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–16 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–17 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -47,6 +47,41 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 | **Hermes Multi-Turn Cache (Warm Non-Think / Think / Sys-Mut / Aux-Iso)** | `63.5` / `70.3 ms` / `93.8%` / `99.8%` | **`51.8` / `72.0 ms` / `93.75%` (`240 ms`) / `99.83%` (`56 ms`)** | — |
 | **Gate 1 Idle D3cold (`18 s`, Free VRAM / GTT / RAM / Wake)** | `7,140 MiB` / `68 MiB` / `34.5 GiB` / `0.126 s` | **`4,663 MiB` / `95.3 MiB` / `34.3 GiB` / `0.178 s` (`0 MiB` swap)** | **`5,370 MiB` / `122.4 MiB` / `34.2 GiB` / `0.233 s`** |
 | **Gate 4 60-Minute Guarded Soak** | `1,662/1,662` (`163.22→163.26`, `+0.02%`) | **`1,217/1,217` (`123.02→123.14 tok/s`, `+0.10%`, `0.0 MiB` swap, `98.2 MiB` locked GTT)** | — |
+
+---
+
+## Phase 17 (`qwen4-opt17-rc1`): Official `1207` MTP Upgrade (`D=4` 2-Slot / `D=2` 4-Slot), Controlled `T=1` Default Re-Architecture (`28/40 = 70%` `Bo2+Repair` at `-31.7%` Wall), Opt-In `Looped-Qwen4 v2.2` `T=3` (`39/40` Structured Planning/Bugfix), & Record `1,924/1,924` Soak (`198.3 tok/s`)
+
+Certified directly atop the verified `qwen4-opt16-rc1` (`f7d35daee`, 61-patch series `0001..0061`) binary (`runs/phase17_opt17/MANIFEST.json`) after non-destructively grafting the official Dec 7 `1207` MTP weights onto both `UD-Q4_K_XL` and `GSQ-RCO IQ3_S` (`0 MiB` extra VRAM, `100%` SHA-256 bit-exact backbone parity) and strictly ablating/reverting both optional Track `17C` C++/shader candidates:
+
+- **Track 1 (`17A` — Non-Destructive Official `1207` MTP Upgrade & `D ∈ {2, 3, 4, 5}` Sweep)**:
+  - Non-destructively copied shard 1 of both `UD-Q4_K_XL` (`unsloth-ud-q4-k-xl-mtp1207/`, `593.89 MB` MTP slice, SHA-256 `df7f699d...`) and `GSQ-RCO IQ3_S` (`gsq-rco-iq3-s-mtp1207/`, `486.79 MB` exact-layout `Q4_K` MTP slice from `MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf`, SHA-256 `4177fa74...`), leaving `85a5118` and original `gsq-rco-iq3-s` 100% untouched. Verified **`6/6` 100% SHA-256 bit-exact greedy parity** (`code_edit_spec --multiturn`) on both tiers.
+  - Verified **`DVM3` ON vs OFF** at `D=3` (`T=1`): `210.39` vs `197.29 tok/s` (**`+6.6%`**, acceptance `-0.19 pp`) — retained ON with zero recalibration.
+  - Swept `D ∈ {2, 3, 4, 5}` (`~4 MiB`/step VRAM): selected **`D=4`** for 2-slot profiles (`UD-Q4` `qualify10` **`213.60 tok/s`** mean / `259.9` peak, `qualify12` **`23.73 s`** peak `282.5 tok/s`, sustained JSON **`233.3 tok/s`**, thinking **`198–208 tok/s`**, lookup-off code-edit **`279.7 tok/s`** `+40.5%`, lookup-on **`513.9`** / multi-turn **`620.5 tok/s`**; `IQ3_S` `qualify10` **`230.22 tok/s`** mean / `276.5` peak) and **`D=2`** (`n=12`) for 4-slot concurrent profiles (`UD-Q4 4×32K` **`315.98 agg / 368.94 sum`** `temp=0.6`, **`339.86 / 382.71`** `temp=0`; `IQ3_S 4×64K` **`301.85 / 351.03`** `temp=0.6`, **`340.11 / 388.91`** `temp=0`).
+- **Track 2 (`17B` — Controlled Default Re-Architecture: `T=1` Stock vs `Looped-Qwen4 v2.2` `T=3`)**:
+  - Converted `sliderforthewin/Looped-Qwen4-35B-A3B` `v2.2` (`max |gs_tanh| = 24.77%` vs `< 0.4%` on `v1`) to `loop_qwen4_35b_v22_t3.gguf` & `t2.gguf` (`PASS` bit-exact `verify_loop_math.py`, `v2.2 T=3` `qualify10` **`138.28 tok/s`** `+23.6%` vs Phase 16 `v1 T=3`).
+  - **Open-ended math & coding (`n=90` AIME25+LCB v6, fair `reasoning_budget=12288`, `D=4`)**: `T=1` **`62/90` (`68.89%`, `43.66 s` mean wall, `137.3 tok/s` per-slot, `5,625 MiB` free VRAM)** vs `v2.2 T=3` **`61/90` (`67.78%`, `68.82 s`, `1.58×` slower, `4,006 MiB` free VRAM)** — exact statistical tie (**McNemar `p = 1.0000`**), replicating the Dec 7 controlled reanalysis on R9700.
+  - **Live `2×64K` Verifier-Guided TTS (`LCB v6` Med+Hard `n=40`, `T=1 + mtp1207 D=4`)**: **`28/40` (`70.0%` `repair_shortest`, `100%` of Oracle; `26/40 = 65.0%` `repair_codet`)** — Medium **`19/20` (`95.0%`)**, Hard **`9/20` (`45.0%`, `+15 pp`)** — at **`96.53 s` mean wall (`-31.7%` faster than Phase 16 `141.29 s`)**!
+  - **Structured Agentic Planning & HumanEvalFix Bug-Repair (`n=40`, `scripts/bench_structured_planning_bugfix.py`)**: `v2.2 T=3 + CD` (`ω=0.20`) won **`39/40` (`97.5%`, `+5.0 pp` over `T=1`'s `37/40`, `agentic_planner 19/20 = +10.0 pp`)** with statistically significant shorter thinking (**`27/38` shorter, `p = 0.0139`**, HumanEvalFix median `<think>` **`-33.6%`**).
+  - **Decision**: Promoted **`qwen4_opt17_t1_mtp1207`** (`T=1`, `2×64K`, `D=4`) as the new primary live default, registered **`qwen4_opt17_v22_t3_2x64k`** (`v2.2 T=3 + CD ω=0.20`, `--loop-auto-thinking`) as the opt-in structured planning/bug-repair tier, and updated `scripts/hermes_tts_solve.py` + the Hermes `disiri-tts-solve` skill routing policy.
+- **Track 3 (`17C` — Ablated & Cleanly Reverted)**:
+  - `17C-1` (`--spec-mtp-lookup-self`, strict `min >= 12` non-overlapping same-turn self-copy) accelerated boilerplate (`+44.7%..+50.8%`) but failed bit-exact parity on `2/4` repetitive cases and regressed `sustained_json` `-8.86%` (`233.3 → 212.6 tok/s`) → **reverted**.
+  - `17C-2` (extending `matvec_midbatch_q8_1` to `n <= 20` + `use_small_cache <= 20`) lifted `UD-Q4 pp16` `+11.1%` (`29.78 → 26.82 ms`) and `IQ3_S D=3` `+11.4%`, but regressed winning 4-slot `D=2` (`UD-Q4` `339.9 → 310.0`, `IQ3_S` `340.1 → 322.9`) → **reverted**.
+- **Track 4 (`17D` — Full 4-Gate Certification)**: **`5/5` Gate 1 D3cold profiles PASS** (`5,809` / `4,255` / `5,858` / `11,614` / `10,227 MiB` free VRAM, `0.0 MiB` active swap), **Gate 2 `100%` PASS** (`25,721/25,721` Vulkan1 + `v2.2` bit-exact + 4-slot `0` err), **Gate 3 `100%` PASS**, and **Gate 4 record `1,924/1,924` 60-minute soak (`197.92 → 198.27 tok/s`, `+0.18%` drift, `5,644.2 MiB` free VRAM, `93.1 MiB` GTT, `0.0 MiB` swap, `261.88 Wh`, `-40.2%` Wh/task)**.
+
+| Metric (`qwen4-opt17-rc1`, `f7d35daee` + `mtp1207` + `v2.2`) | Phase 16 `qwen4-opt16-rc1` (`dynamic_t2cd`, `85a5118` `D=2`) | **Phase 17 `qwen4-opt17-rc1` (`t1_mtp1207`, `mtp1207` `D=4` / `4-slot D=2`)** | Delta vs Phase 16 |
+|---|---:|---:|---:|
+| **`qualify10` Mean / Peak (`2×64K` Primary Default)** | `137.93` / `152.26 tok/s` (`T=1`: `183.5`) | **`213.60` / `259.88 tok/s` (`+3/3` smokes, `json 225.5`)** | **`+54.9%` vs live (`+16.4%` vs `T=1`)** |
+| **`qualify12` Extended Suite (`12/12` PASS)** | `38.93 s` (`4,829 MiB` free VRAM) | **`23.725 s` (peak `282.5 tok/s`, `5,647 MiB` free VRAM)** | **`-39.1%` wall** |
+| **Live `2×64K` Verifier-Guided TTS (`LCB v6` Med+Hard `n=40`)** | `24/40` (`60.0%`, Med `18/20`, Hard `6/20`, `141.3 s`) | **`28/40` (`70.0%` `rep_short`, Med `19/20`, Hard `9/20`, `96.5 s`)** | **`+10.0 pp` (`-31.7%` wall)** |
+| **Structured Planning & Bug-Repair (`n=40`, Opt-In `v2.2 T=3+CD`)** | — | **`39/40` (`97.5%`, planner `+10 pp`, `-33.6%` med HEFix think, `p=0.0139`)** | **New opt-in tier** |
+| **Code-Edit & Multi-Turn Speculative Decode (`N=14`, `temp=0`)** | `199.0` off / `501.7` on / `604.9` MT | **`279.7` off (`+40.5%`) / `513.9` on / `620.5 tok/s` MT (`6/6` bit-exact)** | **`+40.5%` off / `+2.4%` on / `+2.6%` MT** |
+| **4-Slot Concurrent `UD-Q4` `4×32K` (`T=1`, `D=2`)** | `298.33` agg / `345.13` sum (`temp=0.6`) | **`315.98` / `368.94` (`temp=0.6`); `339.86` / `382.71` (`temp=0`)** | **`+5.9%` / `+6.9%` (`+13.9%` `temp=0`)** |
+| **4-Slot Concurrent `IQ3_S` `4×64K` (`T=1`, `D=2`)** | `274.65` agg / `322.78` sum (`temp=0.6`) | **`301.85` / `351.03` (`temp=0.6`); `340.11` / `388.91` (`temp=0`)** | **`+9.9%` / `+8.8%` (`+23.8%` `temp=0`)** |
+| **Sustained JSON & `5/5` Consecutive `dual_32k`** | `185.3 tok/s` / `18.40–18.79 s` | **`233.3 tok/s` (`+25.9%`) / `18.56–18.87 s` (`5/5` PASS, `0` swap)** | **`+25.9%` JSON** |
+| **Hermes Cache (`T=1` + `v2.2 T=3` Mixed-Depth `A..E`)** | `5/5` (`98.92%`, `0` leaks, `t1_json 201.7`) | **`5/5` PASS (`98.94%`, `0` leaks, `t1_json 288.0 tok/s` `+42.8%`)** | **`+42.8%` `t1_json`, `0` leaks** |
+| **Gate 1 Uninterrupted D3cold (`5` Profiles)** | `4/4` (`5,042 MiB` default, `123.4 MiB` GTT) | **`5/5` PASS (`5,809` / `4,255` / `5,858` / `11,614` / `10,227 MiB`, `88.4 MiB` GTT)** | **`+767 MiB` VRAM, `-35 MiB` GTT** |
+| **Gate 4 60-Minute Guarded Soak (Primary Live Default)** | `1,196/1,196` (`125.0→124.7`, `4,793 MiB`, `272 Wh`) | **`1,924/1,924` (`197.92→198.27 tok/s`, `+0.18%`, `5,644 MiB`, `93.1 MiB` GTT, `262 Wh`)** | **`+60.9%` tasks, `+58.6%` tok/s, `-40.2%` Wh/task** |
 
 ---
 
