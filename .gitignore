@@ -43,10 +43,11 @@ builds/qwen4-opt16-rc1/*
 builds/qwen4-opt18-rc1/*
 !builds/qwen4-opt18-rc1/SHA256SUMS
 
-# Model weights
+# Model weights & local benchmark datasets
 *.gguf
 *.gguf_file
 *.bin.part
+runs/phase13_opt13/13c2/datasets/
 
 # Verbose server, perf, and backend-ops logs & intermediate checkpoints (structured JSON/JSONL evidence stays tracked)
 runs/**/*.log
