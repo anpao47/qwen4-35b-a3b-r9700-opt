@@ -2,7 +2,7 @@
 
 Performance optimization, Vulkan RDNA 4 kernel fusion, and 4-gate certification repository for running **Qwen4-35B-A3B** (`UD-Q4_K_XL` backbone + embedded `Q5_K` MTP in VRAM + `engram-Q8_0` in CPU RAM) on an **AMD Radeon AI PRO R9700** (`Navi 48 / RDNA 4 gfx1201`, `32 GiB` GDDR6, Mesa RADV `Vulkan1`) with `llama.cpp`.
 
-See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–17 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
+See [`QWEN4_R9700_OPTIMIZATION_REPORT.md`](QWEN4_R9700_OPTIMIZATION_REPORT.md) for the complete Phases 1–18 engineering report and [`CAMPAIGN_PLAN.md`](CAMPAIGN_PLAN.md) for the campaign methodology and promotion gates.
 
 ---
 
@@ -47,6 +47,36 @@ Patch `0040` adds zero-overhead opt-in recurrent-depth inference (`--loop-adapte
 | **Hermes Multi-Turn Cache (Warm Non-Think / Think / Sys-Mut / Aux-Iso)** | `63.5` / `70.3 ms` / `93.8%` / `99.8%` | **`51.8` / `72.0 ms` / `93.75%` (`240 ms`) / `99.83%` (`56 ms`)** | — |
 | **Gate 1 Idle D3cold (`18 s`, Free VRAM / GTT / RAM / Wake)** | `7,140 MiB` / `68 MiB` / `34.5 GiB` / `0.126 s` | **`4,663 MiB` / `95.3 MiB` / `34.3 GiB` / `0.178 s` (`0 MiB` swap)** | **`5,370 MiB` / `122.4 MiB` / `34.2 GiB` / `0.233 s`** |
 | **Gate 4 60-Minute Guarded Soak** | `1,662/1,662` (`163.22→163.26`, `+0.02%`) | **`1,217/1,217` (`123.02→123.14 tok/s`, `+0.10%`, `0.0 MiB` swap, `98.2 MiB` locked GTT)** | — |
+
+---
+
+## Phase 18 (`qwen4-opt18-rc1`): Context-Adaptive Long-Context MTP Draft Cap (`+17.5%..+24.0%` at `32K–108K`), Zero-Restart Hybrid `T=1`/`v2.2 T=3`, Agentic Repo TTS + `Bo4+Repair+CodeT` (`29/40 = 72.5%` / `55%` Hard), & 6-PR Upstream Pack (`aa16847d7`)
+
+Patches `0062`–`0063` (commit `ed7210eb5`, 63-patch series `0001..0063` on `78ab1ed22`, manifest `runs/phase18_opt18/MANIFEST.json`) close the final long-context throughput tradeoff, add zero-restart hybrid `T=1`/`v2.2 T=3` serving, ship workspace-aware multi-file repo TTS + 4-slot `Bo4+Repair+CodeT` scaling, and deliver a 6-PR upstream submission pack verified on latest `ggml-org/llama.cpp` `master`:
+
+- **Track 1 (`18A` — Surgical Engine Polish: Patches `0062` & `0063`)**:
+  - **Patch `0062` (`--spec-draft-longctx-pos 24576 --spec-draft-longctx-n 2`)**: Caps linear MTP drafting per slot from `D=4` to `D=2` once `max(prompt.size(), dp.pos0) >= 24576` while leaving the strict `min >= 12` prompt-lookup fast-path untouched (`0 MiB` VRAM change). Recovers and exceeds Phase 16 long-context speed: `UD-Q4` `32K` **`109.48 → 134.07 tok/s` (`+22.46%`)**, `49K` **`119.72 → 140.68 tok/s` (`+17.51%`)**, `dual_32k` **`18.65 → 18.33 s`**, and `GSQ-RCO IQ3_S 2×128K` `108K` haystack **`112.53 → 139.48 tok/s` (`+23.95%`, `10,948 MiB` free VRAM)** — with **`0.0%` short-context regression** (`qualify10 212.6 tok/s`, `sustained_json 234.9 tok/s`, `6/6` SHA-256 bit-exact `code_edit_spec` at `520.0` / `617.1 tok/s` MT) and **`25,721/25,721` Vulkan1 parity (`rc=0`)**.
+  - **Patch `0063` (`--loop-default-depth 1`, `qwen4_opt18_hybrid_t1_v22`)**: Keeps `loop_qwen4_35b_v22_t3.gguf` loaded while defaulting both thinking and non-thinking requests to `T=1` (`212.32 tok/s` `q10`, `-0.11%` vs pure `T=1`; `32K 133.08`, `49K 142.19`, `JSON 234.60 tok/s`) and escalating seamlessly to `v2.2 T=3+CD (ω=0.20)` on explicit per-request `"loop_depth": 3` (`133.9 tok/s`) with **`5/5` Hermes mixed-depth (`98.94%` 11K retention, `0` cross-depth leaks)** and **Gate 1 D3cold PASS (`4,254.9 MiB` free VRAM, `0.8 MiB` swap)**.
+- **Track 2 (`18B` — Agentic Verifier-Guided TTS, Multi-File Repo Sandbox & `Bo4+Repair+CodeT` Ceiling)**:
+  - Upgraded `scripts/hermes_tts_solve.py` with adaptive `1× Fast → K× Parallel` escalation (`--escalate`, `--escalate-mix hybrid|repair`, `--escalate-t3`) and isolated multi-file **`--repo-dir`** `git worktree` sandboxing (`--patch-mode auto|file-blocks|unified-diff`, `--out-patch`, guaranteed zero-dirtying rollback on failure).
+  - **Paired `LCB v6` Med+Hard (`n=40`, `2×64K`, `T=1`, `budget=12288`) ablation**: Adaptive `1× → (1× Fresh + 1× Repair)` (`hybrid`) scored **`28/40` (`70.0%`, `+7.5 pp` over `2× repair`'s `25/40 = 62.5%`)** — Med `18/20 (90.0%)` at `50.1 s`, Hard **`10/20 (50.0%`, new `2×64K` record)** — matching always-`Bo2+Repair`'s `70.0%` at `89.3 s` mean wall (`-7.5%`, `7.01 Wh/prob`, vs `81.3 s` / `6.39 Wh/prob` for `2× repair`).
+  - **4-Slot `Bo4 + Repair + CodeT` (`UD-Q4 4×32K`, `k=4`, `D=2`, `n=40`)**: New all-time local R9700 record **`29/40` (`72.5%` `repair_codet` & `repair_median`, `+10.0 pp` over `repair_shortest`'s `25/40`)** — **Hard `11/20 (55.0%`, 100% of Hard oracle)**, Med `18/20 (90.0%)`, **`oracle_all = 30/40 (75.0%)`** (`132.3 s` mean wall, `5,612.7 MiB` min free VRAM, `87.0°C` peak hotspot).
+  - Upgraded native Hermes skill (`disiri-tts-solve` `v3.0.0`) and verified live end-to-end multi-file repo bug fixing + clean failure rollback against `http://127.0.0.1:8080/v1` (`6.31 s` initial / `2.12 s` post-cutover, `unittest rc=0`, `0` leaked worktrees).
+- **Track 3 (`18C` — Upstream `llama.cpp` 6-PR Submission Pack)**: Read-only verified all 6 standalone zero-coupling patchsets (`01..06` in `patches/upstream_candidates/`) against `ggml-org/llama.cpp` `master` (`aa16847d7`) — `6/6` clean `git apply --check`, clean combined Release build, **`2,928/2,928` `test-backend-ops -b Vulkan1 -o MUL_MAT` PASS (`rc=0`)**, and ready-to-open PR pack in [`patches/upstream_candidates/PR_DESCRIPTIONS.md`](patches/upstream_candidates/PR_DESCRIPTIONS.md).
+- **Track 4 (`18D` — Full 4-Gate Certification & Live Cutover)**: **`6/6` Gate 1 D3cold PASS**, **Gate 2 `100%` PASS** (`25,721/25,721` Vulkan1 + `v2.2` math + 4-slot `UD-Q4 302.9/358.9` & `IQ3_S 305.6/354.7` `temp=0.6`, `0` err), **Gate 3 `100%` PASS** (`22/22` + `32K 133.5` / `49K 140.8` / `JSON 234.9` + `5/5 dual_32k` `18.33–18.55 s` + `6/6` bit-exact `code_edit_spec` `520.0`/`617.1 tok/s` MT), and **Gate 4 60-minute guarded soak `1,922/1,922` (`197.45 → 197.52 tok/s`, `+0.04%` drift, `5,638.5 MiB` free VRAM, `93.1 MiB` GTT, `0.0 MiB` swap, `261.33 Wh`)**. Live cutover verified on `qwen4_opt18_t1_mtp1207`.
+
+| Metric (`qwen4-opt18-rc1`, `ed7210eb5`, 63-patch series `0001..0063`) | Phase 17 `qwen4-opt17-rc1` (`D=4` fixed) | **Phase 18 `qwen4-opt18-rc1` (4-Gate Certified & Live)** | Delta vs Phase 17 |
+|---|---:|---:|---:|
+| **Server `32K` / `49K` Decode (`UD-Q4 2×64K`)** | `109.25` / `118.84 tok/s` | **`133.45` (`134.07` abl.) / `140.79 tok/s`** | **`+22.1%` / `+18.5%`** |
+| **Server `108K` Haystack Decode (`IQ3_S 2×128K`)** | `112.53 tok/s` (`longctx=off`) | **`139.48 tok/s` (`10,948 MiB` free VRAM)** | **`+23.95%`** |
+| **5/5 Consecutive `dual_32k` & Sustained JSON** | `18.56–18.87 s` / `233.3 tok/s` | **`18.33–18.55 s` (`5/5` PASS) / `234.88 tok/s`** | **`-0.3 s` / `+0.7%`** |
+| **Code-Edit & Multi-Turn Lookup (`N=14`, `temp=0`)** | `279.7` / `513.9` / `620.5 tok/s` | **`281.0` / `520.0` (`+85.1%`) / `617.1 tok/s` (`6/6` bit-exact)** | **Parity (`+1.2%` on)** |
+| **Zero-Restart Hybrid `T=1`/`v2.2 T=3` (`qwen4_opt18_hybrid_t1_v22`)** | Restart required | **`212.3 tok/s` `T=1` (`-0.11%`) + `133.9 tok/s` per-req `T=3`, `0` leaks, Gate 1 PASS** | **New opt-in tier** |
+| **Adaptive `1× → (1× Fresh + 1× Repair)` (`LCB v6` `n=40`, `2×64K`)** | Always-`Bo2+Repair`: `28/40` (`96.5 s`) | **`28/40` (`70.0%`, Hard `10/20 = 50%`) at `89.3 s` (`2× repair`: `25/40`, `81.3 s`)** | **`-7.5%` wall / `+5 pp` Hard** |
+| **4-Slot `Bo4 + Repair + CodeT` (`LCB v6` `n=40`, `UD-Q4 4×32K`)** | — | **`29/40` (`72.5%`, Hard `11/20 = 55%` [100% oracle], `30/40 = 75%` oracle)** | **New R9700 record** |
+| **Upstream `llama.cpp` PR Patchsets (`patches/upstream_candidates/`)** | 4 patches (`a9d9b7e28`) | **6 standalone patches (`01..06`, `aa16847d7`, `2,928/2,928` `MUL_MAT` PASS)** | **+2 major PRs + PR pack** |
+| **Gate 1 Uninterrupted D3cold & Gate 2 Parity** | `5/5` Gate 1, `25,721/25,721` | **`6/6` Gate 1 PASS (`0.0 MiB` default swap), `25,721/25,721` (`rc=0`)** | **`6/6` profiles certified** |
+| **Gate 4 60-Minute Guarded Soak (`qwen4_opt18_t1_mtp1207`)** | `1,924/1,924` (`+0.18%`, `261.9 Wh`) | **`1,922/1,922` (`197.45→197.52 tok/s`, `+0.04%`, `5,639 MiB`, `93.1 MiB` GTT, `0.0 MiB` swap)** | **`+0.04%` ultra-flat drift** |
 
 ---
 

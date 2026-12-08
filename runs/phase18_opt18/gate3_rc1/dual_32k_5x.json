@@ -1,0 +1,49 @@
+{
+  "passed_runs": 5,
+  "total_runs": 5,
+  "all_pass": true,
+  "min_wall_s": 18.329,
+  "max_wall_s": 18.55,
+  "runs": [
+    {
+      "run": 1,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 18.329,
+      "min_free_vram_mib": 5639.7,
+      "max_swap_delta_mib": 0.0
+    },
+    {
+      "run": 2,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 18.543,
+      "min_free_vram_mib": 5652.5,
+      "max_swap_delta_mib": 0.0
+    },
+    {
+      "run": 3,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 18.544,
+      "min_free_vram_mib": 5652.5,
+      "max_swap_delta_mib": 0.0
+    },
+    {
+      "run": 4,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 18.55,
+      "min_free_vram_mib": 5652.5,
+      "max_swap_delta_mib": 0.0
+    },
+    {
+      "run": 5,
+      "passed": 2,
+      "total": 2,
+      "wall_s": 18.376,
+      "min_free_vram_mib": 5641.8,
+      "max_swap_delta_mib": 0.0
+    }
+  ]
+}

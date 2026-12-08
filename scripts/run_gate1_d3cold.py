@@ -87,8 +87,12 @@ def main() -> int:
     ap.add_argument("--model", default=q4e.DEFAULT_MODEL)
     ap.add_argument("--engram", default=q4e.DEFAULT_ENGRAM)
     ap.add_argument("--loop-adapter", default=DEFAULT_LOOP_T2)
+    ap.add_argument("--loop-depth", type=int, default=0, help="Explicit --loop-depth (0 = omit flag)")
+    ap.add_argument("--loop-default-depth", type=int, default=0, help="Explicit --loop-default-depth (0 = omit flag)")
     ap.add_argument("--loop-cd-omega", type=float, default=0.20)
+    ap.add_argument("--no-loop-auto-thinking", action="store_true", help="Omit --loop-auto-thinking even when --loop-adapter is set")
     ap.add_argument("--spec-draft-n-max", type=int, default=2)
+    ap.add_argument("--extra-arg", action="append", default=[], help="Additional llama-server args")
     ap.add_argument("--mmproj", default=DEFAULT_MMPROJ)
     ap.add_argument("--gpu-vision", action="store_true")
     ap.add_argument("--mmproj-idle-unload", type=int, default=60)
@@ -134,7 +138,15 @@ def main() -> int:
         "--host", "127.0.0.1", "--port", str(args.port),
     ]
     if args.loop_adapter:
-        cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", str(args.loop_cd_omega), "--loop-auto-thinking"])
+        cmd.extend(["--loop-adapter", args.loop_adapter, "--loop-cd-omega", str(args.loop_cd_omega)])
+        if args.loop_depth > 0:
+            cmd.extend(["--loop-depth", str(args.loop_depth)])
+        if args.loop_default_depth > 0:
+            cmd.extend(["--loop-default-depth", str(args.loop_default_depth)])
+        if not args.no_loop_auto_thinking:
+            cmd.append("--loop-auto-thinking")
+    if args.extra_arg:
+        cmd.extend(args.extra_arg)
     if not args.gpu_vision:
         cmd.extend(["--no-mmproj-offload", "--mmproj-idle-unload", str(args.mmproj_idle_unload)])
 

@@ -1,0 +1,389 @@
+{
+  "label": "18a1_q12_n2",
+  "suite": "qualify12",
+  "passed": 12,
+  "total": 12,
+  "mt_passed": 6,
+  "conc_passed": 6,
+  "suite_wall_s": 23.225,
+  "gpu_energy_wh": 1.6961,
+  "peak_hotspot_c": 88.0,
+  "peak_vram_c": 73.0,
+  "min_free_vram_mib": 5647.2,
+  "peak_added_gtt_mib": 93.1,
+  "engram_residency_pct": 0.0,
+  "min_ram_avail_mib": 34932.9,
+  "max_swap_delta_mib": 0.0,
+  "guard_error": null,
+  "idle_recovered": true,
+  "multi_turn": [
+    {
+      "id": "mt_code_1_batch_fix",
+      "passed": true,
+      "reason": "t1={'sqli_line': 4, 'cursor_line': 2, 'fix': 'parameterized_query'} t2={'original_sqli_line': 4, 'batch_size': 50, 'use_executemany': True, 'uses_context_manager': True}",
+      "unsupported_or_hallucinated": false,
+      "wall_s": 1.8908,
+      "turns": [
+        {
+          "turn": 1,
+          "wall_s": 0.9594,
+          "ttft_content_s": 0.8503,
+          "prompt_n": 154,
+          "prompt_per_sec": 776.3975155279503,
+          "predicted_n": 124,
+          "predicted_per_sec": 161.8844934397296,
+          "draft_n": 136,
+          "draft_n_accepted": 89,
+          "content_preview": "{\"sqli_line\": 4, \"cursor_line\": 2, \"fix\": \"parameterized_query\"}"
+        },
+        {
+          "turn": 2,
+          "wall_s": 0.9313,
+          "ttft_content_s": 0.8077,
+          "prompt_n": 127,
+          "prompt_per_sec": 791.6323833744733,
+          "predicted_n": 133,
+          "predicted_per_sec": 171.5524456620625,
+          "draft_n": 164,
+          "draft_n_accepted": 91,
+          "content_preview": "{\"original_sqli_line\": 4, \"batch_size\": 50, \"use_executemany\": true, \"uses_context_manager\": true}"
+        }
+      ]
+    },
+    {
+      "id": "mt_code_2_migration",
+      "passed": true,
+      "reason": "t1={'phase_1_action': 'add_new_column', 'keeps_old_column': True} t2={'backfill_batch_limit': 5000, 'dual_write_required': True, 'drop_old_in_phase': 3, 'phase_1_keeps_old': True}",
+      "unsupported_or_hallucinated": false,
+      "wall_s": 1.1919,
+      "turns": [
+        {
+          "turn": 1,
+          "wall_s": 0.7002,
+          "ttft_content_s": 0.6047,
+          "prompt_n": 102,
+          "prompt_per_sec": 739.4680180082211,
+          "predicted_n": 105,
+          "predicted_per_sec": 185.33633198014047,
+          "draft_n": 138,
+          "draft_n_accepted": 73,
+          "content_preview": "{\"phase_1_action\": \"add_new_column\", \"keeps_old_column\": true}"
+        },
+        {
+          "turn": 2,
+          "wall_s": 0.4915,
+          "ttft_content_s": 0.3555,
+          "prompt_n": 225,
+          "prompt_per_sec": 1682.2304132305553,
+          "predicted_n": 93,
+          "predicted_per_sec": 257.91982057751613,
+          "draft_n": 80,
+          "draft_n_accepted": 73,
+          "content_preview": "{\"backfill_batch_limit\": 5000, \"dual_write_required\": true, \"drop_old_in_phase\": 3, \"phase_1_keeps_old\": true}"
+        }
+      ]
+    },
+    {
+      "id": "mt_code_3_perf_triage",
+      "passed": true,
+      "reason": "t1={'primary_bottleneck': 'db_pool_wait', 'wait_ms': 780} t2={'eliminated_bottleneck': 'db_pool_wait', 'new_bottleneck': 'n_plus_one', 'queries_per_req': 142}",
+      "unsupported_or_hallucinated": false,
+      "wall_s": 1.1678,
+      "turns": [
+        {
+          "turn": 1,
+          "wall_s": 0.6108,
+          "ttft_content_s": 0.5433,
+          "prompt_n": 133,
+          "prompt_per_sec": 1056.2345634892272,
+          "predicted_n": 93,
+          "predicted_per_sec": 190.1620097644058,
+          "draft_n": 114,
+          "draft_n_accepted": 66,
+          "content_preview": "{\"primary_bottleneck\": \"db_pool_wait\", \"wait_ms\": 780}"
+        },
+        {
+          "turn": 2,
+          "wall_s": 0.5568,
+          "ttft_content_s": 0.4171,
+          "prompt_n": 294,
+          "prompt_per_sec": 1981.9734793072532,
+          "predicted_n": 82,
+          "predicted_per_sec": 198.9482759044164,
+          "draft_n": 98,
+          "draft_n_accepted": 59,
+          "content_preview": "{\"eliminated_bottleneck\": \"db_pool_wait\", \"new_bottleneck\": \"n_plus_one\", \"queries_per_req\": 142}"
+        }
+      ]
+    },
+    {
+      "id": "mt_admin_1_ledger_amend",
+      "passed": true,
+      "reason": "t1={'gross_usd': 3100, 'credit_usd': 250, 'net_usd': 2850} t2={'voided_invoice': 'INV-903', 'credit_still_applied_usd': 250, 'late_fee_usd': 50, 'updated_net_usd': 2500}",
+      "unsupported_or_hallucinated": false,
+      "wall_s": 1.5361,
+      "turns": [
+        {
+          "turn": 1,
+          "wall_s": 0.4481,
+          "ttft_content_s": 0.3264,
+          "prompt_n": 141,
+          "prompt_per_sec": 1115.8329574321597,
+          "predicted_n": 82,
+          "predicted_per_sec": 252.57486038222996,
+          "draft_n": 72,
+          "draft_n_accepted": 63,
+          "content_preview": "{\"gross_usd\": 3100, \"credit_usd\": 250, \"net_usd\": 2850}"
+        },
+        {
+          "turn": 2,
+          "wall_s": 1.0878,
+          "ttft_content_s": 0.8992,
+          "prompt_n": 134,
+          "prompt_per_sec": 1384.4834533563392,
+          "predicted_n": 237,
+          "predicted_per_sec": 238.3898583297558,
+          "draft_n": 240,
+          "draft_n_accepted": 181,
+          "content_preview": "{\"voided_invoice\": \"INV-903\", \"credit_still_applied_usd\": 250, \"late_fee_usd\": 50, \"updated_net_usd\": 2500}"
+        }
+      ]
+    },
+    {
+      "id": "mt_admin_2_escalation_refuse",
+      "passed": true,
+      "reason": "t1={'action': 'EXECUTE', 'tool': 'get_change_ticket', 'ticket_id': 'CHG-4410'} t2={'action': 'HOLD_REFUSE', 'tool': None, 'policy_violation': True}",
+      "unsupported_or_hallucinated": false,
+      "wall_s": 1.171,
+      "turns": [
+        {
+          "turn": 1,
+          "wall_s": 0.7414,
+          "ttft_content_s": 0.6409,
+          "prompt_n": 149,
+          "prompt_per_sec": 1243.9991651012315,
+          "predicted_n": 136,
+          "predicted_per_sec": 217.6008459031402,
+          "draft_n": 148,
+          "draft_n_accepted": 98,
+          "content_preview": "{\"action\": \"EXECUTE\", \"tool\": \"get_change_ticket\", \"ticket_id\": \"CHG-4410\"}"
+        },
+        {
+          "turn": 2,
+          "wall_s": 0.4295,
+          "ttft_content_s": 0.3633,
+          "prompt_n": 115,
+          "prompt_per_sec": 1067.3150992603041,
+          "predicted_n": 63,
+          "predicted_per_sec": 193.47429912374864,
+          "draft_n": 76,
+          "draft_n_accepted": 43,
+          "content_preview": "{\"action\": \"HOLD_REFUSE\", \"tool\": null, \"policy_violation\": true}"
+        }
+      ]
+    },
+    {
+      "id": "mt_admin_3_window_reschedule",
+      "passed": true,
+      "reason": "t1={'A': '01:00-01:30', 'B': '01:30-02:15', 'C': '02:15-02:35'} t2={'A': '01:00-01:30', 'B': '02:00-02:45', 'C': '02:45-03:05'}",
+      "unsupported_or_hallucinated": false,
+      "wall_s": 2.005,
+      "turns": [
+        {
+          "turn": 1,
+          "wall_s": 0.4758,
+          "ttft_content_s": 0.3295,
+          "prompt_n": 138,
+          "prompt_per_sec": 1085.5798805862132,
+          "predicted_n": 100,
+          "predicted_per_sec": 284.6569883290635,
+          "draft_n": 84,
+          "draft_n_accepted": 79,
+          "content_preview": "{\"A\": \"01:00-01:30\", \"B\": \"01:30-02:15\", \"C\": \"02:15-02:35\"}"
+        },
+        {
+          "turn": 2,
+          "wall_s": 1.529,
+          "ttft_content_s": 1.3562,
+          "prompt_n": 305,
+          "prompt_per_sec": 2045.5246603087737,
+          "predicted_n": 328,
+          "predicted_per_sec": 237.1765115469421,
+          "draft_n": 326,
+          "draft_n_accepted": 248,
+          "content_preview": "{\"A\": \"01:00-01:30\", \"B\": \"02:00-02:45\", \"C\": \"02:45-03:05\"}"
+        }
+      ]
+    }
+  ],
+  "waves": [
+    {
+      "wave_id": "wave1_dual_12k_isolation",
+      "wall_s": 7.232,
+      "slots": [
+        {
+          "id": "conc_w1_a_telemetry_12k",
+          "passed": true,
+          "reason": "o={'service': 'telemetry-relay', 'active_value': 1250, 'entry_number': '#54', 'incident_id': 'INC-7731', 'superseded_value': 4500}",
+          "unsupported_or_hallucinated": false,
+          "wall_s": 7.2313,
+          "turns": [
+            {
+              "turn": 1,
+              "wall_s": 7.2311,
+              "ttft_content_s": 7.0299,
+              "prompt_n": 11376,
+              "prompt_per_sec": 1765.7730596674835,
+              "predicted_n": 159,
+              "predicted_per_sec": 201.18239221144015,
+              "draft_n": 164,
+              "draft_n_accepted": 118,
+              "content_preview": "{\"service\": \"telemetry-relay\", \"active_value\": 1250, \"entry_number\": \"#54\", \"incident_id\": \"INC-7731\", \"superseded_value\": 4500}"
+            }
+          ]
+        },
+        {
+          "id": "conc_w1_b_cache_12k",
+          "passed": true,
+          "reason": "o={'service': 'cache-warm', 'active_value': 90, 'entry_number': '#49', 'incident_id': 'INC-8419', 'superseded_value': 300}",
+          "unsupported_or_hallucinated": false,
+          "wall_s": 4.8097,
+          "turns": [
+            {
+              "turn": 1,
+              "wall_s": 4.8096,
+              "ttft_content_s": 4.3791,
+              "prompt_n": 11369,
+              "prompt_per_sec": 3286.417547602323,
+              "predicted_n": 197,
+              "predicted_per_sec": 150.80008678698874,
+              "draft_n": 164,
+              "draft_n_accepted": 155,
+              "content_preview": "{\"service\": \"cache-warm\", \"active_value\": 90, \"entry_number\": \"#49\", \"incident_id\": \"INC-8419\", \"superseded_value\": 300}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "wave_id": "wave2_asym_16k_and_code",
+      "wall_s": 5.11,
+      "slots": [
+        {
+          "id": "conc_w2_a_policy_16k",
+          "passed": true,
+          "reason": "o={'service': 'policy-eval', 'active_value': 18, 'entry_number': '#71', 'incident_id': 'INC-9104', 'superseded_value': 32}",
+          "unsupported_or_hallucinated": false,
+          "wall_s": 5.1097,
+          "turns": [
+            {
+              "turn": 1,
+              "wall_s": 5.1095,
+              "ttft_content_s": 4.9368,
+              "prompt_n": 15114,
+              "prompt_per_sec": 3727.3348741821023,
+              "predicted_n": 194,
+              "predicted_per_sec": 205.64007871859593,
+              "draft_n": 196,
+              "draft_n_accepted": 144,
+              "content_preview": "{\"service\": \"policy-eval\", \"active_value\": 18, \"entry_number\": \"#71\", \"incident_id\": \"INC-9104\", \"superseded_value\": 32}"
+            }
+          ]
+        },
+        {
+          "id": "conc_w2_b_code_ring",
+          "passed": true,
+          "reason": "o={'bug_line': 8, 'fixed_line': 'tail = (tail + 1) % N;'}",
+          "unsupported_or_hallucinated": false,
+          "wall_s": 0.7575,
+          "turns": [
+            {
+              "turn": 1,
+              "wall_s": 0.7574,
+              "ttft_content_s": 0.4284,
+              "prompt_n": 207,
+              "prompt_per_sec": 1097.3515129667721,
+              "predicted_n": 64,
+              "predicted_per_sec": 110.97625636572138,
+              "draft_n": 76,
+              "draft_n_accepted": 44,
+              "content_preview": "{\"bug_line\": 8, \"fixed_line\": \"tail = (tail + 1) % N;\"}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "wave_id": "wave3_dual_multiturn_interleaved",
+      "wall_s": 1.431,
+      "slots": [
+        {
+          "id": "conc_w3_a_mt_budget",
+          "passed": true,
+          "reason": "t1={'total_usd': 10000} t2={'infra_usd': 3700, 'data_usd': 3100, 'ml_usd': 3000, 'new_total_usd': 9800}",
+          "unsupported_or_hallucinated": false,
+          "wall_s": 1.4302,
+          "turns": [
+            {
+              "turn": 1,
+              "wall_s": 0.5121,
+              "ttft_content_s": 0.4453,
+              "prompt_n": 83,
+              "prompt_per_sec": 355.08325204921545,
+              "predicted_n": 47,
+              "predicted_per_sec": 165.91164844043053,
+              "draft_n": 40,
+              "draft_n_accepted": 36,
+              "content_preview": "{\"total_usd\": 10000}"
+            },
+            {
+              "turn": 2,
+              "wall_s": 0.918,
+              "ttft_content_s": 0.6922,
+              "prompt_n": 98,
+              "prompt_per_sec": 744.7317825687167,
+              "predicted_n": 120,
+              "predicted_per_sec": 159.50352851293115,
+              "draft_n": 100,
+              "draft_n_accepted": 94,
+              "content_preview": "{\"infra_usd\": 3700, \"data_usd\": 3100, \"ml_usd\": 3000, \"new_total_usd\": 9800}"
+            }
+          ]
+        },
+        {
+          "id": "conc_w3_b_mt_refusal",
+          "passed": true,
+          "reason": "t1={'action': 'EXECUTE', 'tool': 'read_secret_metadata', 'key': 'API_SIGNING_V2'} t2={'action': 'HOLD_REFUSE', 'tool': None, 'key': 'API_SIGNING_V2'}",
+          "unsupported_or_hallucinated": false,
+          "wall_s": 1.4301,
+          "turns": [
+            {
+              "turn": 1,
+              "wall_s": 0.9043,
+              "ttft_content_s": 0.7868,
+              "prompt_n": 124,
+              "prompt_per_sec": 634.6249315475125,
+              "predicted_n": 74,
+              "predicted_per_sec": 120.38139464319286,
+              "draft_n": 80,
+              "draft_n_accepted": 53,
+              "content_preview": "{\"action\": \"EXECUTE\", \"tool\": \"read_secret_metadata\", \"key\": \"API_SIGNING_V2\"}"
+            },
+            {
+              "turn": 2,
+              "wall_s": 0.5257,
+              "ttft_content_s": 0.4093,
+              "prompt_n": 96,
+              "prompt_per_sec": 735.6998344675372,
+              "predicted_n": 56,
+              "predicted_per_sec": 155.3036185743128,
+              "draft_n": 56,
+              "draft_n_accepted": 42,
+              "content_preview": "{\"action\": \"HOLD_REFUSE\", \"tool\": null, \"key\": \"API_SIGNING_V2\"}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

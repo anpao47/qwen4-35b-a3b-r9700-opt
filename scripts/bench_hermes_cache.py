@@ -324,13 +324,18 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
 
         if getattr(args, "test_mixed_depth", False):
             # --- Scenario E: Mixed-Depth Dynamic T=2+CD / T=1 Slot Affinity & Throughput ---
-            # 1. Start an 11K T=2+CD Hermes thinking session
+            # 1. Start an 11K looped (T=2/T=3+CD) Hermes thinking session
             sys_e = make_system_prompt(11300, "Mixed-depth Hermes T=2+CD session.")
+            high_extra = (
+                {"loop_depth": args.mixed_high_depth, "loop_cd_omega": args.mixed_cd_omega}
+                if getattr(args, "mixed_high_depth", 0) > 1
+                else None
+            )
             msgs_e: List[Dict[str, Any]] = [
                 {"role": "system", "content": sys_e},
                 {"role": "user", "content": "Compute 29 * 31 step by step and end with the exact integer."},
             ]
-            re1 = post_chat(port, api_key, msgs_e, max_tokens=256, enable_thinking=True)
+            re1 = post_chat(port, api_key, msgs_e, max_tokens=256, enable_thinking=True, extra_body=high_extra)
             msgs_e.append({"role": "assistant", "content": re1["content"].strip() or "899"})
 
             # 2. Interleaved 41-tok T=1 aux call (auto-routed to T=1 via --loop-auto-thinking)
@@ -363,7 +368,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
 
             # 5. Follow-up on the 11K T=2+CD Hermes thinking session — must STILL retain >= 11,000 cached tokens!
             msgs_e.append({"role": "user", "content": "Now add 101 to 899 and state the result clearly."})
-            re2 = post_chat(port, api_key, msgs_e, max_tokens=256, enable_thinking=True)
+            re2 = post_chat(port, api_key, msgs_e, max_tokens=256, enable_thinking=True, extra_body=high_extra)
 
             results["scenario_e_mixed_depth"] = {
                 "t2_turn1_cold": {k: v for k, v in re1.items() if k not in ("content", "reasoning")},
@@ -411,6 +416,8 @@ def main() -> int:
     ap.add_argument("--extra-arg", action="append", default=[])
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--test-mixed-depth", action="store_true")
+    ap.add_argument("--mixed-high-depth", type=int, default=0)
+    ap.add_argument("--mixed-cd-omega", type=float, default=0.20)
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
 

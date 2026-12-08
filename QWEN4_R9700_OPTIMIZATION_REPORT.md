@@ -1185,3 +1185,78 @@ python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py swi
 # Phase 17 Long-Context 2x128K + GPU-Resident Vision Tier (GSQ-RCO IQ3_S mtp1207, 2x128K, D=4, 10.2 GiB free VRAM):
 python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt17_iq3s_2x128k
 ```
+
+
+---
+
+## 18. Phase 18 (`qwen4-opt18-rc1`, Patches `0062`–`0063`): Context-Adaptive Long-Context MTP Draft Cap (`+17.5%..+24.0%`), Zero-Restart Hybrid `T=1`/`v2.2 T=3`, Agentic Repo TTS + `Bo4+Repair+CodeT` (`29/40 = 72.5%`), & 6-PR Upstream Pack (`aa16847d7`)
+
+**Release**: `qwen4-opt18-rc1` (`llama.cpp` commit `ed7210eb5`, 63-patch series `0001..0063` on `78ab1ed22`, Vulkan SDK `1.4.363`, `-DGGML_CCACHE=OFF`, portable AVX2, `int dot: 1 | bf16: 1 | matrix cores: KHR_coopmat`, manifest [`runs/phase18_opt18/MANIFEST.json`](runs/phase18_opt18/MANIFEST.json)).
+
+### 18.1 Track 1 (`18A`): Context-Adaptive Long-Context `D` Cap (`0062`) & Zero-Restart Hybrid `T=1`/`v2.2 T=3` (`0063`)
+- **Patch `0062` (`patches/0062-qwen4-opt18a-context-adaptive-mtp-draft-n-max.patch`)**: Adds `--spec-draft-longctx-pos N` (default `24576`, `0 = off`) and `--spec-draft-longctx-n D` (default `2`, clamped to `1..n_max`) in `common/common.h`, `common/arg.cpp`, and `common/speculative.cpp`. Once a slot's active sequence position `max(prompt.size(), dp.pos0) >= longctx_pos`, linear MTP drafting caps per-slot verify width from `D=4` (`n=5`) to `D=2` (`n=3`) while leaving the strict `min >= 12` prompt-lookup fast-path untouched (`0 MiB` extra VRAM).
+  - **Paired `UD-Q4_K_XL mtp1207` (`2×64K`, `D=4`) ablation (`runs/phase18_opt18/18a1/`)**:
+    - `longctx=off (pos=0)`: `32K` `109.48 tok/s` (`19.66 ms/step`), `49K` `119.72 tok/s` (`18.66 ms/step`), `dual_32k` `18.651 s`, `sustained_json` `232.93 tok/s`.
+    - `longctx pos=24576, n=3`: `32K` `126.30 tok/s` (`+15.4%`), `49K` `124.18 tok/s` (`+3.7%`), `dual_32k` `18.741 s`.
+    - **`longctx pos=24576, n=2` (Promoted Default)**: `32K` **`134.07 tok/s` (`+22.46%`, `15.00 ms/step`)**, `49K` **`140.68 tok/s` (`+17.51%`, `14.58 ms/step`)**, `dual_32k` **`18.327 s`**, `sustained_json` **`234.18 tok/s`** (`+0.54%`), `qualify10` `10/10 + 3/3` (`212.56 tok/s`), `qualify12` `12/12` (`23.225 s`), `code_edit_spec --multiturn` **`6/6` SHA-256 bit-exact** (`280.94` off / `516.60` on / `615.92 tok/s` MT).
+  - **Ultra-Long-Context `GSQ-RCO IQ3_S mtp1207` (`2×128K`, `107,392`-tok haystack, `runs/phase18_opt18/18a1/iq3s_108k_ablation.json`)**: `longctx=off` `112.53 tok/s` → **`longctx pos=24576, n=2` `139.48 tok/s` (`+23.95%`, `14.34 ms/step`, `3,831.8 tok/s` prefill, `10,948 MiB` free VRAM)**.
+- **Patch `0063` (`patches/0063-qwen4-opt18a-server-loop-default-depth.patch`, `qwen4_opt18_hybrid_t1_v22`)**: Because `--loop-depth 1` serves as a model-load bypass in `qwen4exp.cpp`, Patch `0063` adds `--loop-default-depth N` (`0 = adapter default`, `1 = default T=1 with adapter loaded`). On `UD-Q4_K_XL mtp1207` + `loop_qwen4_35b_v22_t3.gguf --loop-default-depth 1 --loop-cd-omega 0.20` (`runs/phase18_opt18/18a2/`):
+  - Default `T=1` throughput shows **zero regression**: `qualify10` `10/10` **`212.32 tok/s`** (`-0.11%` vs pure `T=1`), `phase6_suite` `32K 133.08`, `49K 142.19`, `sustained_json 234.60 tok/s`.
+  - Per-request `"loop_depth": 3, "loop_cd_omega": 0.20` escalates seamlessly with zero restart: `hermes_cache --test-mixed-depth --mixed-high-depth 3` passed **`5/5`** (`98.94%` 11K retention, **`0` cross-depth leaks** `xdepth_cache_n=0`, `t1_json 288.44 tok/s`, `t3 133.91 / 132.65 tok/s`).
+  - Gate 1 D3cold **PASS** (`4,254.9 MiB` free VRAM, `0.8 MiB` active swap delta, `runtime_status=suspended`, `mmproj_unloaded=true`, `1.967 s` wake). Registered as opt-in `qwen4_opt18_hybrid_t1_v22` while keeping pure `qwen4_opt18_t1_mtp1207` (`5,808.7 MiB` free VRAM) as the primary live default.
+
+### 18.2 Track 2 (`18B`): Agentic Verifier-Guided TTS, Multi-File Repo Sandbox & `Bo4+Repair+CodeT` Ceiling
+- **Adaptive `1× Fast → K× Parallel` Escalation (`scripts/hermes_tts_solve.py`, `runs/phase18_opt18/18b1/adaptive_1x_to_2x_repair_lcb40.json`)**:
+  - Paired ablation on `LCB v6` Med+Hard (`n=40`, `2×64K`, `T=1`, `D=4`, `budget=12288`, `repair_budget=8192`) sharing Stage 0 (`18/40 = 45.0%`, `48.29 s`, `19/40` escalated):
+    - **`1× → 2× Repair`**: `25/40` (`62.5%`, Med `17/20 = 85%`, Hard `8/20 = 40%`) at `81.26 s` mean wall (`48.68 s` Med, `6.39 Wh/prob`).
+    - **`1× → (1× Fresh + 1× Repair)` (`hybrid`, promoted default)**: **`28/40` (`70.0%`, `+7.5 pp` over `2× repair`)** — Med `18/20 (90.0%)` at `50.14 s`, **Hard `10/20 (50.0%`, new `2×64K` record)** — matching always-`Bo2+Repair`'s `70.0%` at `89.30 s` (`-7.5%` wall, `7.01 Wh/prob`, `5,613.5 MiB` min free VRAM). Pairing an independent fresh sample with a stderr-guided repair breaks algorithmic fixation on Hard failures while preserving targeted bug-fix efficiency.
+- **4-Slot `Bo4 + Repair + CodeT` Ceiling (`UD-Q4 4×32K`, `k=4`, `D=2`, `runs/phase18_opt18/18b2/bo4_repair_codet_udq4_4x32k_lcb40.json`)**:
+  - New all-time local R9700 record on `LCB v6` Med+Hard (`n=40`): **`29/40` (`72.5%` `repair_codet` & `repair_median`)** — **Hard `11/20 = 55.0%` (`100%` of Hard oracle)**, Med `18/20 = 90.0%`, **`oracle_all = 30/40 = 75.0%`** (`132.33 s` mean wall, `10.04 Wh/prob`, `5,612.7 MiB` min free VRAM, `87.0°C` peak hotspot, `82.0°C` peak VRAM).
+  - At `k=4`, both `CodeT` cross-voting and median-length selection beat shortest-length selection (`25/40 = 62.5%`) by **`+10.0 pp`** (`29/40` vs `25/40`), capturing `96.7%` of the oracle ceiling.
+- **Workspace-Aware Multi-File `--repo-dir` Sandbox & Hermes `v3.0.0` (`runs/phase18_opt18/18b3/live_multifile_repo_verify.json`)**:
+  - Upgraded `scripts/hermes_tts_solve.py` with isolated temporary `git worktree` sandboxes (`--repo-dir`, `--patch-mode auto|file-blocks|unified-diff`, `--out-patch`, `--escalate-t3`) and upgraded `$HOME/.hermes/skills/software-development/disiri-tts-solve/SKILL.md` to `v3.0.0`.
+  - Live end-to-end verification against `http://127.0.0.1:8080/v1` passed clean rollback on forced failure (`git status == ""`, `1` worktree) and solved a 2-file interacting bug (`pricing.py` + `invoice.py`) in `6.31 s` (`210.1 tok/s`, `1,852 B` diff, `unittest rc=0`).
+
+### 18.3 Track 3 (`18C`): Upstream `ggml-org/llama.cpp` 6-PR Submission Pack (`aa16847d7`)
+- Read-only fetched latest upstream `master` (`aa16847d7c49c1094d076dc8e1cdd2413b485a98`) into an isolated scratch worktree (cleaned up after verification; zero external pushes).
+- Verified all 4 existing patchsets (`01..04`) plus 2 newly extracted zero-coupling patchsets (`05-vulkan-rdna4-zero-spill-midbatch-q8-1.patch` and `06-spec-mtp-strict-prompt-lookup-and-adaptive-longctx.patch`):
+  - Individual `git apply --check`: **`6/6` PASS**; combined `git apply` + Release Vulkan build: **PASS**; `test-backend-ops -b Vulkan1 -o MUL_MAT`: **`2,928 / 2,928` PASS (`rc=0`, `42 s`)** (`runs/phase18_opt18/18c/upstream_pr_verification.json`).
+  - Published complete ready-to-open GitHub PR descriptions & R9700 benchmark tables in [`patches/upstream_candidates/PR_DESCRIPTIONS.md`](patches/upstream_candidates/PR_DESCRIPTIONS.md).
+
+### 18.4 Track 4 (`18D`): Full 4-Gate Certification & Live Production Cutover
+- **Gate 1 (`6/6` Uninterrupted Idle D3cold PASS, `runs/phase18_opt18/gate1_d3cold/`)**:
+  - `qwen4_opt18_t1_mtp1207`: **`5,808.7 MiB`** free VRAM, `88.4 MiB` GTT, **`0.0 MiB`** swap, `suspended`, `mmproj_unloaded=true`, `1.795 s` wake.
+  - `qwen4_opt18_hybrid_t1_v22`: **`4,254.9 MiB`** free VRAM, `158.4 MiB` GTT, `0.8 MiB` swap, `suspended`, `mmproj_unloaded=true`, `1.967 s` wake.
+  - `qwen4_opt18_v22_t3_2x64k`: **`4,254.9 MiB`** free VRAM, `158.4 MiB` GTT, `0.2 MiB` swap, `suspended`, `mmproj_unloaded=true`, `2.014 s` wake.
+  - `qwen4_opt18_udq4_4x32k`: **`5,858.2 MiB`** free VRAM, `88.4 MiB` GTT, `0.1 MiB` swap, `suspended`, `mmproj_unloaded=true`, `1.898 s` wake.
+  - `qwen4_opt18_iq3s_4x64k`: **`11,614.0 MiB`** free VRAM, `88.4 MiB` GTT, **`0.0 MiB`** swap, `suspended`, `mmproj_unloaded=true`, `1.389 s` wake.
+  - `qwen4_opt18_iq3s_2x128k` (GPU Vision): **`10,226.6 MiB`** free VRAM, `88.4 MiB` GTT, **`0.0 MiB`** swap, `suspended`, `1.303 s` wake.
+- **Gate 2 (`100%` Parity & 4-Slot Concurrent Stress, `runs/phase18_opt18/gate2_parity/`)**:
+  - Full `test-backend-ops -b Vulkan1`: **`25,721 / 25,721` PASS (`rc=0`)**; `verify_loop_math.py` (`v2.2` `t2`/`t3`): **PASS**.
+  - 4-slot concurrent `temp=0.6`: `UD-Q4 4×32K` **`302.89 agg / 358.89 sum tok/s`** (`0` err, `5,810.7 MiB` free VRAM); `IQ3_S 4×64K` **`305.60 agg (peak 343.21) / 354.70 sum tok/s`** (`0` err, `11,561.5 MiB` free VRAM).
+- **Gate 3 (`100%` Holdout, Recovered Long-Context & Hermes Cache, `runs/phase18_opt18/gate3_rc1/`)**:
+  - `qualify10`: **`10/10` + `3/3` smokes (`212.62 tok/s` mean, `0.0 MiB` swap)**; `qualify12`: **`12/12` (`24.23 s`, `0.0 MiB` swap)**.
+  - `phase6_suite`: **`32K 133.45 tok/s` (`+22.1%`)**, **`49K 140.79 tok/s` (`+18.5%`)**, `dual_32k 18.29 s`, **`sustained_json 234.88 tok/s`**.
+  - `5/5` consecutive `dual_32k`: **`18.329–18.550 s`** (`0.0 MiB` swap); `hermes_cache`: `T=1` `A..D` PASS + `hybrid_v22` mixed-depth `A..E` **`5/5` (`0` leaks, `98.94%` 11K retention)**; `code_edit_spec --multiturn`: **`6/6` SHA-256 bit-exact (`280.97` off / `519.95` on `+85.06%` / `617.11 tok/s` MT `+120.29%`)**.
+- **Gate 4 (60-Minute Guarded Soak, `runs/phase18_opt18/gate4_soak_60m/`)**:
+  - **`1,922 / 1,922` PASS (`480` cycles, `0` errors/trips, `197.45 → 197.52 tok/s` [`+0.04%` drift], `5,638.5 MiB` min free VRAM, `93.1 MiB` flat GTT, `0.0 MiB` swap delta, `87.0°C` peak hotspot, `78.0°C` peak VRAM, `261.33 Wh`, `idle_recovered: true`)**.
+- **Cutover & Profile Switching (`runs/phase18_opt18/live_cutover_verification.json`)**:
+  ```bash
+  # Primary Live Default (UD-Q4_K_XL mtp1207, 2x64K, T=1, D=4 + adaptive long-ctx 24K->D=2, lazy 60s CPU Vision):
+  python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt18_t1_mtp1207
+
+  # Zero-Restart Hybrid Tier (default T=1, per-request "loop_depth": 3 v2.2 T=3+CD escalation, 0 leaks):
+  python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt18_hybrid_t1_v22
+
+  # Dedicated Opt-In Structured Planning / Bug-Repair Tier (v2.2 T=3+CD omega=0.20, --loop-auto-thinking):
+  python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt18_v22_t3_2x64k
+
+  # 4-Slot UD-Q4 Sprint Tier (4x32K, D=2, Bo4+Repair+CodeT 29/40 = 72.5%):
+  python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt18_udq4_4x32k
+
+  # 4-Slot High-Capacity IQ3_S Tier (4x64K, D=2, 11.6 GiB free VRAM):
+  python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt18_iq3s_4x64k
+
+  # Ultra-Long-Context 108K (139.5 tok/s) + GPU-Resident Vision Tier (IQ3_S, 2x128K, D=4 + 24K->D=2):
+  python3 $HOME/Projects/DISIRI_MODEL_OPTIMIZATION/harness/disiri_model_ctl.py switch qwen4_opt18_iq3s_2x128k
+  ```

@@ -1,0 +1,90 @@
+From 2aa0064120b5d1b1d5d0d86d0adf271f37d67262 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Mon, 7 Dec 2026 21:41:42 -0500
+Subject: [PATCH] qwen4-opt18a: context-adaptive long-context MTP draft length
+ cap (--spec-draft-longctx-pos/n)
+
+---
+ common/arg.cpp         | 20 ++++++++++++++++++++
+ common/common.h        |  2 ++
+ common/speculative.cpp | 13 ++++++++++++-
+ 3 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 55bd9fdc4..f9bb2d4eb 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4297,6 +4297,26 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.speculative.draft.mtp_lookup_max = value;
+         }
+     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_MTP_LOOKUP_MAX"));
++    add_opt(common_arg(
++        {"--spec-draft-longctx-pos"}, "N",
++        string_format("context position threshold at which draft-mtp caps draft length to --spec-draft-longctx-n (0 = disabled, default: %d)", params.speculative.draft.longctx_pos),
++        [](common_params & params, int value) {
++            if (value < 0) {
++                throw std::invalid_argument("invalid value");
++            }
++            params.speculative.draft.longctx_pos = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_LONGCTX_POS"));
++    add_opt(common_arg(
++        {"--spec-draft-longctx-n"}, "N",
++        string_format("capped draft-mtp draft length at or above --spec-draft-longctx-pos (clamped to 1..n_max, default: %d)", params.speculative.draft.longctx_n),
++        [](common_params & params, int value) {
++            if (value < 1) {
++                throw std::invalid_argument("invalid value (must be >= 1)");
++            }
++            params.speculative.draft.longctx_n = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_LONGCTX_N"));
+     add_opt(common_arg(
+         {"--spec-draft-n-min"}, "N",
+         string_format("minimum number of draft tokens to use for speculative decoding (default: %d)", params.speculative.draft.n_min),
+diff --git a/common/common.h b/common/common.h
+index a6694ab80..57dc35098 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -347,6 +347,8 @@ struct common_params_speculative_draft {
+     int32_t n_min = 0; // minimum number of draft tokens to use for speculative decoding
+     int32_t mtp_lookup_min = 12; // min exact trailing token match for prompt-lookup fast-path before draft-mtp (0 = off)
+     int32_t mtp_lookup_max = 14; // max draft tokens emitted per prompt-lookup hit before draft-mtp (3..15)
++    int32_t longctx_pos    = 24576; // context position threshold to cap MTP draft length (0 = disabled)
++    int32_t longctx_n      = 2;     // capped MTP draft length when pos >= longctx_pos (clamped to 1..n_max)
+ 
+     float p_split = 0.1f; // speculative decoding split probability
+     float p_min   = 0.0f; // minimum speculative decoding probability (greedy)
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 452b4b737..99e00f920 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -2118,6 +2118,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+         SPC_TRC("%s", "adding speculative implementation 'draft-mtp'\n");
+         SPC_TRC("- n_max=%d, n_min=%d, p_min=%.2f, n_embd=%d, backend_sampling=%d\n", this->params.n_max, this->params.n_min, this->params.p_min, n_embd, (int) this->params.backend_sampling);
++        SPC_TRC("- mtp_lookup_min=%d, mtp_lookup_max=%d, longctx_pos=%d, longctx_n=%d\n",
++                this->params.mtp_lookup_min, this->params.mtp_lookup_max,
++                this->params.longctx_pos, this->params.longctx_n);
+         SPC_TRC("- gpu_layers=%d, cache_k=%s, cache_v=%s, ctx_tgt=%s, ctx_dft=%s, devices=[%s]\n",
+                 this->params.n_gpu_layers,
+                 ggml_type_name(this->params.cache_type_k),
+@@ -2508,7 +2511,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
+                 }
+ 
+-                const int n_draft_limit = (dp.n_max > 0) ? std::min(params.n_max, dp.n_max) : params.n_max;
++                int n_draft_limit = (dp.n_max > 0) ? std::min(params.n_max, dp.n_max) : params.n_max;
++                if (params.longctx_pos > 0 && params.longctx_n > 0) {
++                    const int32_t cur_pos = (dp.prompt != nullptr)
++                        ? std::max<int32_t>((int32_t) dp.prompt->size(), (int32_t) dp.pos0)
++                        : (int32_t) dp.pos0;
++                    if (cur_pos >= params.longctx_pos) {
++                        n_draft_limit = std::min(n_draft_limit, std::max<int32_t>(1, params.longctx_n));
++                    }
++                }
+                 if (n_draft_limit <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+-- 
+2.43.0
+

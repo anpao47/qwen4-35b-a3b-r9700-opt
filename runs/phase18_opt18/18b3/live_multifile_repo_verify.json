@@ -1,0 +1,45 @@
+{
+  "pass": true,
+  "endpoint": "http://127.0.0.1:8080/v1",
+  "profile": "qwen4_opt18_t1_mtp1207",
+  "rollback_on_failure_clean": true,
+  "rollback_applied_mode": "file-blocks",
+  "rollback_git_status": "",
+  "rollback_worktree_count": 1,
+  "solve_wall_s": 6.313,
+  "verified_pass": true,
+  "patch_applied": true,
+  "patch_apply_detail": "applied_2_files",
+  "chosen_stage": "stage0_t1_fast",
+  "repair_triggered": false,
+  "modified_files": [
+    "invoice.py",
+    "pricing.py"
+  ],
+  "post_apply_unittest_rc": 0,
+  "post_apply_worktree_count": 1,
+  "exported_patch_bytes": 1852,
+  "git_diff_preview": "diff --git a/invoice.py b/invoice.py\nindex 9aaa106..6e9bf0b 100644\n--- a/invoice.py\n+++ b/invoice.py\n@@ -1,9 +1,18 @@\n \"\"\"Invoice totalizer combining pricing discounts and tax.\"\"\"\n from typing import Iterable, Tuple\n+\n from pricing import apply_discount\n \n+BPS_BASE = 10000\n+\n+\n def compute_invoice_total(items: Iterable[Tuple[int, int]], tier: str, tax_bps: int) -> int:\n+    \"\"\"Total = discounted subtotal + tax computed on the discounted amount.\n+\n+    The discount is applied first, then tax is computed on the discounted\n+    subtotal using integer half-up rounding.\n+    \"\"\"\n     subtotal = sum(qty * price for qty, price in items)\n-    tax = (subtotal * tax_bps) // 10000\n     discounted = apply_discount(subtotal, tier)\n+    tax = (discounted * tax_bps + 5000) // BPS_BASE\n     return discounted + tax\ndiff --git a/pricing.py b/pricing.py\nindex f11fb37..5778969 100644\n--- a/pricing.py\n+++ b/pricing.py\n@@ -1,5 +1,24 @@\n \"\"\"Tiered discount calculator.\"\"\"\n+\n+# Discount rates expressed in basis points (1 bp = 0.01%) to keep math exact.\n+TIER_DISCOUNT_BPS = {\n+    \"standard\": 0,        # 0.00\n+    \"pro\": 1000,          # 0.10\n+    \"enterprise\": 2000,   # 0.20\n+}\n+\n+BPS_BASE = 10000\n+\n+\n def",
+  "stages": [
+    {
+      "stage": "stage0_t1_fast",
+      "candidates": [
+        {
+          "idx": 0,
+          "stage": "stage0_t1_fast",
+          "passed": true,
+          "detail": "ok",
+          "predicted_n": 1262,
+          "tok_s": 210.12,
+          "wall_s": 6.238,
+          "finish_reason": "stop",
+          "applied_mode": "file-blocks",
+          "modified_files": [
+            "invoice.py",
+            "pricing.py"
+          ]
+        }
+      ]
+    }
+  ]
+}

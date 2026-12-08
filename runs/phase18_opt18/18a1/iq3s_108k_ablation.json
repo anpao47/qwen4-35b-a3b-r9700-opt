@@ -1,0 +1,47 @@
+{
+  "gain_pct": 23.95,
+  "arms": {
+    "iq3s_108k_longctx_off": {
+      "wall_s": 30.101,
+      "ttft_any_s": 28.092,
+      "ttft_content_s": 28.092,
+      "reasoning_chars": 0,
+      "prompt_n": 107392,
+      "prompt_ms": 28074.36,
+      "prompt_per_sec": 3825.27,
+      "predicted_n": 227,
+      "predicted_ms": 2008.28,
+      "predicted_per_sec": 112.53,
+      "draft_n": 412,
+      "draft_n_accepted": 123,
+      "draft_accept_pct": 29.85,
+      "n_steps": 104,
+      "tok_per_step": 2.183,
+      "step_wall_ms": 19.31,
+      "passed": true,
+      "free_vram_mib": 10936.2,
+      "content_preview": "The orbital telemetry authorization code for sector 19 is **OMEGA-4821-DELTA**.\n\nDeterministic checksum auditing is foundational to maintaining integrity in distributed telemetry archives because it provides a mathematic"
+    },
+    "iq3s_108k_longctx_24k_n2": {
+      "wall_s": 29.665,
+      "ttft_any_s": 28.044,
+      "ttft_content_s": 28.044,
+      "reasoning_chars": 0,
+      "prompt_n": 107392,
+      "prompt_ms": 28026.24,
+      "prompt_per_sec": 3831.84,
+      "predicted_n": 227,
+      "predicted_ms": 1620.29,
+      "predicted_per_sec": 139.48,
+      "draft_n": 226,
+      "draft_n_accepted": 114,
+      "draft_accept_pct": 50.44,
+      "n_steps": 113,
+      "tok_per_step": 2.009,
+      "step_wall_ms": 14.339,
+      "passed": true,
+      "free_vram_mib": 10948.2,
+      "content_preview": "The orbital telemetry authorization code for sector 19 is **OMEGA-4821-DELTA**.\n\nDeterministic checksum auditing is foundational to maintaining integrity in distributed telemetry archives because it provides a mathematic"
+    }
+  }
+}

@@ -1,0 +1,75 @@
+From ed7210eb59a2453afc2f97b2d262727ced800bb8 Mon Sep 17 00:00:00 2001
+From: DISIRI Optimizer <opt@disiri.local>
+Date: Mon, 7 Dec 2026 22:04:05 -0500
+Subject: [PATCH] qwen4-opt18a: add --loop-default-depth for zero-restart T=1
+ default with loaded v2.2 T=3 adapter
+
+---
+ common/arg.cpp                  | 10 ++++++++++
+ common/common.h                 |  1 +
+ tools/server/server-context.cpp |  9 +++++++--
+ 3 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index f9bb2d4eb..644e8fdd3 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -3069,6 +3069,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.loop_depth = value;
+         }
+     ).set_env("LLAMA_LOOP_DEPTH"));
++    add_opt(common_arg(
++        {"--loop-default-depth"}, "N",
++        "server default per-request loop_depth while keeping --loop-adapter loaded (0 = adapter default, 1 = default T=1 with per-request escalation)",
++        [](common_params & params, int value) {
++            if (value < 0) {
++                throw std::invalid_argument("invalid --loop-default-depth value");
++            }
++            params.loop_default_depth = value;
++        }
++    ).set_env("LLAMA_LOOP_DEFAULT_DEPTH"));
+     add_opt(common_arg(
+         {"--loop-cd-omega"}, "N",
+         "LoopCD-Hidden extrapolation weight omega (<0 = adapter default, 0 = off, e.g. 0.15 or 0.20)",
+diff --git a/common/common.h b/common/common.h
+index 57dc35098..489233620 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -625,6 +625,7 @@ struct common_params {
+     bool load_mtp          = false; // load MTP/NextN layers
+     std::string loop_adapter_path     = "";    // optional recurrent-depth loop adapter GGUF
+     int32_t     loop_depth            = 0;     // 0 = adapter default, 1 = bypass, >=2 = T passes
++    int32_t     loop_default_depth    = 0;     // server default per-request loop_depth (0 = model default, 1 = default T=1 with adapter loaded)
+     float       loop_cd_omega         = -1.0f; // <0 = adapter default, >=0 = LoopCD-Hidden omega
+     bool        loop_cd_thinking_only = false; // apply LoopCD-Hidden only inside <think>...</think>
+     bool        loop_auto_thinking    = false; // auto-route enable_thinking=false chat requests to T=1
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 9c2e9a2d3..e053a25d4 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1736,8 +1736,10 @@ private:
+             const auto t_end   = common_tokenize(vocab, "</think>", false, true);
+             if (t_start.size() == 1) tok_think_start = t_start[0];
+             if (t_end.size()   == 1) tok_think_end   = t_end[0];
+-            SRV_INF("loop adapter active: default_depth=%d default_cd_omega=%.3f cd_mode=%s auto_thinking=%d think_toks=(%d,%d)\n",
+-                    model_loop_depth, model_loop_cd_omega,
++            SRV_INF("loop adapter active: max_depth=%d default_depth=%d default_cd_omega=%.3f cd_mode=%s auto_thinking=%d think_toks=(%d,%d)\n",
++                    model_loop_depth,
++                    params_base.loop_default_depth > 0 ? std::clamp(params_base.loop_default_depth, 1, model_loop_depth) : model_loop_depth,
++                    model_loop_cd_omega,
+                     params_base.loop_cd_thinking_only ? "thinking" : "always",
+                     params_base.loop_auto_thinking ? 1 : 0,
+                     tok_think_start, tok_think_end);
+@@ -2352,6 +2354,9 @@ private:
+         if (task.params.loop_depth > 0) {
+             return std::clamp(task.params.loop_depth, 1, model_loop_depth);
+         }
++        if (params_base.loop_default_depth > 0) {
++            return std::clamp(params_base.loop_default_depth, 1, model_loop_depth);
++        }
+         if (params_base.loop_auto_thinking && task.params.loop_enable_thinking == 0) {
+             return 1;
+         }
+-- 
+2.43.0
+

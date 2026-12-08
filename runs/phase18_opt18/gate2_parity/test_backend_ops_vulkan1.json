@@ -1,0 +1,22 @@
+{
+  "release": "qwen4-opt18-rc1",
+  "llama_cpp_commit": "2aa006412",
+  "backend": "Vulkan1",
+  "rc": 0,
+  "wall_s": 265,
+  "reported_passed": 25721,
+  "reported_total": 25721,
+  "fail_lines": 0,
+  "tail": [
+    "  LIGHTNING_INDEXER(hsk=128,nh=64,kv=65,nb=32,ns=4,nm=1,type_K=q5_1): \u001b[1;32mOK\u001b[0m",
+    "  LIGHTNING_INDEXER(hsk=128,nh=64,kv=65,nb=32,ns=4,nm=1,type_K=q5_0): \u001b[1;32mOK\u001b[0m",
+    "  LIGHTNING_INDEXER(hsk=128,nh=64,kv=65,nb=32,ns=4,nm=1,type_K=q4_1): \u001b[1;32mOK\u001b[0m",
+    "  LIGHTNING_INDEXER(hsk=128,nh=64,kv=65,nb=32,ns=4,nm=1,type_K=q4_0): \u001b[1;32mOK\u001b[0m",
+    "  25721/25721 tests passed",
+    "  Backend Vulkan1: \u001b[1;32mOK\u001b[0m",
+    "Backend 3/3: CPU",
+    "  Skipping",
+    "3/3 backends passed",
+    "\u001b[1;32mOK\u001b[0m"
+  ]
+}

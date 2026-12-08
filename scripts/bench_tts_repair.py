@@ -37,6 +37,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -572,6 +573,8 @@ def main() -> int:
     ap.add_argument("--repair-max-tokens", type=int, default=12288)
     ap.add_argument("--no-repair", action="store_true")
     ap.add_argument("--no-codet", action="store_true")
+    ap.add_argument("--adaptive", action="store_true", help="Phase 18B-1 adaptive 1x Fast -> Kx Parallel Repair on Stage-0 fail")
+    ap.add_argument("--adaptive-mix", choices=["repair", "hybrid", "both"], default="repair", help="Stage-1 mix under --adaptive")
     ap.add_argument("--spec-draft-n-max", type=int, default=2)
     ap.add_argument("--port", type=int, default=18145)
     ap.add_argument("--out-json", required=True)
@@ -656,6 +659,44 @@ def main() -> int:
 
     budget_msg = "\nI need to wrap up my reasoning now and output the final complete solution.\n"
     t_all = time.monotonic()
+
+    # Background GPU telemetry sampler (energy Wh, min free VRAM, peak temps)
+    telem_stop = threading.Event()
+    telem_state: Dict[str, Any] = {
+        "energy_j": 0.0,
+        "min_free_vram_mib": float("inf"),
+        "peak_hotspot_c": 0.0,
+        "peak_vram_c": 0.0,
+        "samples": 0,
+    }
+    def _telem_loop() -> None:
+        last_t = time.monotonic()
+        last_w: Optional[float] = None
+        while not telem_stop.is_set():
+            try:
+                s = guard.sample_gpu(device_dir, sensors)
+                now = time.monotonic()
+                pw = s.get("power_w")
+                if pw is not None and last_w is not None:
+                    telem_state["energy_j"] += 0.5 * (float(pw) + float(last_w)) * max(0.0, now - last_t)
+                if pw is not None:
+                    last_w = float(pw)
+                last_t = now
+                free_mib = (s["vram_total"] - s["vram_used"]) / (1024 * 1024)
+                if free_mib < telem_state["min_free_vram_mib"]:
+                    telem_state["min_free_vram_mib"] = free_mib
+                if s.get("hotspot_c") is not None:
+                    telem_state["peak_hotspot_c"] = max(telem_state["peak_hotspot_c"], float(s["hotspot_c"]))
+                if s.get("vram_c") is not None:
+                    telem_state["peak_vram_c"] = max(telem_state["peak_vram_c"], float(s["vram_c"]))
+                telem_state["samples"] += 1
+            except Exception:
+                pass
+            telem_stop.wait(1.0)
+
+    telem_thr = threading.Thread(target=_telem_loop, daemon=True)
+    telem_thr.start()
+
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     records: List[Dict[str, Any]] = []
     try:
@@ -674,9 +715,11 @@ def main() -> int:
                 records.append(done_by_id[task["id"]])
                 continue
 
-            # --- Stage 1: Parallel Best-of-K ---
+            # --- Stage 1: Single fast pass (--adaptive) OR Parallel Best-of-K ---
+            s1_seeds_run = [task["s1_seeds"][0]] if args.adaptive else task["s1_seeds"]
+            e_s1_0 = telem_state["energy_j"]
             t_s1 = time.monotonic()
-            with concurrent.futures.ThreadPoolExecutor(max_workers=args.k) as ex:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(s1_seeds_run)) as ex:
                 futs = [
                     ex.submit(
                         paired.query_model,
@@ -689,10 +732,11 @@ def main() -> int:
                         args.reasoning_budget,
                         budget_msg if args.reasoning_budget >= 0 else "",
                     )
-                    for s in task["s1_seeds"]
+                    for s in s1_seeds_run
                 ]
                 s1_resps = [f.result() for f in futs]
             s1_wall_s = time.monotonic() - t_s1
+            s1_energy_j = max(0.0, telem_state["energy_j"] - e_s1_0)
 
             s1_cands: List[Dict[str, Any]] = []
             s1_codes: List[str] = []
@@ -759,43 +803,70 @@ def main() -> int:
                         "first_failure": s1_cands[repair_seed_idx]["first_failure"],
                     },
                 )
-                t_s2 = time.monotonic()
-                with concurrent.futures.ThreadPoolExecutor(max_workers=args.k) as ex:
-                    futs = [
-                        ex.submit(
-                            paired.query_model,
-                            args.port,
-                            repair_prompt,
-                            args.arm,
-                            s,
-                            args.repair_max_tokens,
-                            omega,
-                            args.repair_budget,
-                            budget_msg if args.repair_budget >= 0 else "",
-                        )
-                        for s in task["s2_seeds"]
-                    ]
-                    s2_resps = [f.result() for f in futs]
-                s2_wall_s = time.monotonic() - t_s2
 
-                for r in s2_resps:
-                    code = paired.extract_python_code(r["content"])
-                    s2_codes.append(code)
-                    pub_diag = grade_public_detailed(task["lcb_item"], code)
-                    full_ok, full_msg = paired.grade_lcb_problem(task["lcb_item"], code)
-                    s2_cands.append({
-                        "stage": 2,
-                        "pub_pass": pub_diag["pub_pass"],
-                        "pub_passed_cnt": pub_diag["passed_cnt"],
-                        "pub_total_cnt": pub_diag["total_cnt"],
-                        "first_failure": pub_diag["first_failure"],
-                        "full_pass": full_ok,
-                        "detail": full_msg,
-                        "predicted_n": r["predicted_n"],
-                        "tok_s": r["tok_s"],
-                        "wall_s": r["wall_s"],
-                        "finish_reason": r["finish_reason"],
-                    })
+                def _run_s2_batch(mix_kind: str) -> Tuple[List[Dict[str, Any]], List[str], float]:
+                    jobs = []
+                    for ji, s in enumerate(task["s2_seeds"]):
+                        if mix_kind == "hybrid" and ji == 0:
+                            jobs.append((task["prompt"], task["s1_seeds"][1], args.max_tokens, args.reasoning_budget))
+                        else:
+                            jobs.append((repair_prompt, s, args.repair_max_tokens, args.repair_budget))
+                    t0_b = time.monotonic()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=args.k) as ex:
+                        futs = [
+                            ex.submit(
+                                paired.query_model,
+                                args.port,
+                                jp,
+                                args.arm,
+                                js,
+                                jm,
+                                omega,
+                                jb,
+                                budget_msg if jb >= 0 else "",
+                            )
+                            for jp, js, jm, jb in jobs
+                        ]
+                        resps_b = [f.result() for f in futs]
+                    wall_b = time.monotonic() - t0_b
+                    cands_b: List[Dict[str, Any]] = []
+                    codes_b: List[str] = []
+                    for r in resps_b:
+                        code = paired.extract_python_code(r["content"])
+                        codes_b.append(code)
+                        pub_diag = grade_public_detailed(task["lcb_item"], code)
+                        full_ok, full_msg = paired.grade_lcb_problem(task["lcb_item"], code)
+                        cands_b.append({
+                            "stage": 2,
+                            "pub_pass": pub_diag["pub_pass"],
+                            "pub_passed_cnt": pub_diag["passed_cnt"],
+                            "pub_total_cnt": pub_diag["total_cnt"],
+                            "first_failure": pub_diag["first_failure"],
+                            "full_pass": full_ok,
+                            "detail": full_msg,
+                            "predicted_n": r["predicted_n"],
+                            "tok_s": r["tok_s"],
+                            "wall_s": r["wall_s"],
+                            "finish_reason": r["finish_reason"],
+                        })
+                    return cands_b, codes_b, wall_b
+
+                primary_mix = "hybrid" if (args.adaptive and args.adaptive_mix == "hybrid") else "repair"
+                e_s2_0 = telem_state["energy_j"]
+                s2_cands, s2_codes, s2_wall_s = _run_s2_batch(primary_mix)
+                s2_energy_j = max(0.0, telem_state["energy_j"] - e_s2_0)
+                s2_alt_cands: List[Dict[str, Any]] = []
+                s2_alt_wall_s = 0.0
+                s2_alt_energy_j = 0.0
+                if args.adaptive and args.adaptive_mix == "both":
+                    e_alt_0 = telem_state["energy_j"]
+                    s2_alt_cands, _, s2_alt_wall_s = _run_s2_batch("hybrid")
+                    s2_alt_energy_j = max(0.0, telem_state["energy_j"] - e_alt_0)
+            else:
+                s2_energy_j = 0.0
+                s2_alt_cands = []
+                s2_alt_wall_s = 0.0
+                s2_alt_energy_j = 0.0
 
             all_cands = s1_cands + s2_cands
             all_codes = s1_codes + s2_codes
@@ -847,19 +918,30 @@ def main() -> int:
                     out["first_failure"] = ff
                 return out
 
+            alt_all = s1_cands + s2_alt_cands
+            alt_shortest_idx = pick_shortest(alt_all) if s2_alt_cands else 0
             rec = {
                 "id": task["id"],
                 "difficulty": task["difficulty"],
                 "k": args.k,
+                "adaptive": args.adaptive,
                 "s1_wall_s": round(s1_wall_s, 3),
                 "s2_wall_s": round(s2_wall_s, 3),
+                "s2_alt_hybrid_wall_s": round(s2_alt_wall_s, 3),
+                "s1_energy_wh": round(s1_energy_j / 3600.0, 4),
+                "s2_energy_wh": round(s2_energy_j / 3600.0, 4),
+                "s2_alt_hybrid_energy_wh": round(s2_alt_energy_j / 3600.0, 4),
+                "primary_energy_wh": round((s1_energy_j + s2_energy_j) / 3600.0, 4),
+                "alt_hybrid_energy_wh": round((s1_energy_j + s2_alt_energy_j) / 3600.0, 4),
                 "codet_wall_s": round(codet_wall_s, 3),
                 "total_wall_s": round(total_wall_s, 3),
+                "alt_hybrid_total_wall_s": round(s1_wall_s + s2_alt_wall_s, 3),
                 "repair_triggered": repair_triggered,
                 "repair_seed_idx": repair_seed_idx,
                 "codet_diag": codet_diag,
                 "s1_cands": [_compact(c) for c in s1_cands],
                 "s2_cands": [_compact(c) for c in s2_cands],
+                "s2_alt_hybrid_cands": [_compact(c) for c in s2_alt_cands],
                 "single_pass": s1_cands[0]["full_pass"],
                 "stage1_shortest_pass": s1_cands[s1_shortest_idx]["full_pass"],
                 "stage1_median_pass": s1_cands[s1_median_idx]["full_pass"],
@@ -867,6 +949,8 @@ def main() -> int:
                 "repair_shortest_pass": all_cands[repair_shortest_idx]["full_pass"],
                 "repair_median_pass": all_cands[repair_median_idx]["full_pass"],
                 "repair_codet_pass": all_cands[all_codet_idx]["full_pass"],
+                "alt_hybrid_shortest_pass": alt_all[alt_shortest_idx]["full_pass"] if s2_alt_cands else s1_cands[0]["full_pass"],
+                "alt_hybrid_oracle": any(c["full_pass"] for c in alt_all),
                 "oracle_stage1": any(c["full_pass"] for c in s1_cands),
                 "oracle_all": any(c["full_pass"] for c in all_cands),
                 "choices": {
@@ -897,6 +981,8 @@ def main() -> int:
                     flush=True,
                 )
     finally:
+        telem_stop.set()
+        telem_thr.join(timeout=5)
         p.terminate()
         try:
             p.wait(timeout=15)
@@ -926,6 +1012,11 @@ def main() -> int:
         mean_single = sum(x["s1_cands"][0]["wall_s"] for x in arr) / max(n, 1)
         mean_s1 = sum(x["s1_wall_s"] for x in arr) / max(n, 1)
         mean_tot = sum(x["total_wall_s"] for x in arr) / max(n, 1)
+        alt_hyb = cnt("alt_hybrid_shortest_pass") if any("alt_hybrid_shortest_pass" in x for x in arr) else 0
+        alt_hyb_oracle = cnt("alt_hybrid_oracle") if any("alt_hybrid_oracle" in x for x in arr) else 0
+        mean_alt_hyb = sum(x.get("alt_hybrid_total_wall_s", x["total_wall_s"]) for x in arr) / max(n, 1)
+        mean_primary_wh = sum(x.get("primary_energy_wh", 0.0) for x in arr) / max(n, 1)
+        mean_alt_wh = sum(x.get("alt_hybrid_energy_wh", 0.0) for x in arr) / max(n, 1)
         return {
             "total": n,
             "k": args.k,
@@ -936,6 +1027,11 @@ def main() -> int:
             "repair_shortest_pass": rs, "repair_shortest_pct": pct(rs),
             "repair_median_pass": rm, "repair_median_pct": pct(rm),
             "repair_codet_pass": rc, "repair_codet_pct": pct(rc),
+            "alt_hybrid_shortest_pass": alt_hyb, "alt_hybrid_shortest_pct": pct(alt_hyb),
+            "alt_hybrid_oracle": alt_hyb_oracle, "alt_hybrid_oracle_pct": pct(alt_hyb_oracle),
+            "mean_alt_hybrid_wall_s": round(mean_alt_hyb, 2),
+            "mean_primary_wh_per_problem": round(mean_primary_wh, 4),
+            "mean_alt_hybrid_wh_per_problem": round(mean_alt_wh, 4),
             "repair_codet_gain_vs_single_pp": round(pct(rc) - pct(s1), 2),
             "repair_codet_gain_vs_s1_shortest_pp": round(pct(rc) - pct(b1), 2),
             "oracle_stage1": o1, "oracle_stage1_pct": pct(o1),
@@ -950,9 +1046,13 @@ def main() -> int:
             "wall_ratio_vs_single": round(mean_tot / max(mean_single, 1e-6), 3),
         }
 
+    gpu_wh = round(telem_state["energy_j"] / 3600.0, 3)
+    min_free_vram = round(telem_state["min_free_vram_mib"], 1) if telem_state["samples"] else None
     summary = {
         "arm": args.arm,
         "k": args.k,
+        "adaptive": args.adaptive,
+        "adaptive_mix": args.adaptive_mix if args.adaptive else None,
         "ctx_size": args.ctx_size,
         "reasoning_budget": args.reasoning_budget,
         "repair_budget": args.repair_budget,
@@ -960,6 +1060,11 @@ def main() -> int:
         "enable_repair": not args.no_repair,
         "enable_codet": not args.no_codet,
         "total_wall_s": round(time.monotonic() - t_all, 1),
+        "gpu_energy_wh": gpu_wh,
+        "gpu_wh_per_problem": round(gpu_wh / max(len(records), 1), 3),
+        "min_free_vram_mib": min_free_vram,
+        "peak_hotspot_c": round(telem_state["peak_hotspot_c"], 1),
+        "peak_vram_c": round(telem_state["peak_vram_c"], 1),
         "overall": summarize(records),
         "by_difficulty": {
             d: summarize([x for x in records if x["difficulty"] == d])
@@ -967,6 +1072,11 @@ def main() -> int:
         },
     }
     out_path.write_text(json.dumps({"summary": summary, "records": records}, indent=2))
+    if ckpt_path.exists():
+        try:
+            ckpt_path.unlink()
+        except OSError:
+            pass
     print(f"\n=== PHASE 16A-1 VERIFIER-GUIDED TTS SUMMARY (k={args.k}) ===")
     print(json.dumps(summary, indent=2))
     return 0

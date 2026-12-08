@@ -1,0 +1,50 @@
+{
+  "profile": "qwen4_opt18_t1_mtp1207",
+  "release": "qwen4-opt18-rc1",
+  "llama_cpp_commit": "ed7210eb5",
+  "service_active": true,
+  "health_status": 200,
+  "props_alias": "Qwen4-35B-A3B-UD-Q4_K_XL-MTP1207-Opt18",
+  "props_modalities": {
+    "vision": true,
+    "video": false,
+    "audio": false
+  },
+  "hermes_config_updated": true,
+  "t1_smoke": {
+    "pass": true,
+    "reply": "621",
+    "wall_s": 0.16,
+    "tok_s": 76.83
+  },
+  "reasoning_budget_override": {
+    "pass": true,
+    "budget": 2048,
+    "wall_s": 3.407,
+    "predicted_n": 710,
+    "tok_s": 214.89
+  },
+  "concurrent_2slot_temp06": {
+    "pass": true,
+    "wall_s": 1.782,
+    "slot_tok_s": [
+      90.6,
+      94.1
+    ]
+  },
+  "vision_smoke": {
+    "pass": true,
+    "reply": "green",
+    "wall_s": 0.339
+  },
+  "live_hermes_multifile_tts": {
+    "pass": true,
+    "chosen_stage": "stage0_t1_fast",
+    "wall_s": 2.123,
+    "modified_files": [
+      "math_ops.py",
+      "service.py"
+    ],
+    "post_apply_unittest_rc": 0
+  }
+}

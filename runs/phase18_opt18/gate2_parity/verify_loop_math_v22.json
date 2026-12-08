@@ -1,0 +1,22 @@
+{
+  "v22_t2": {
+    "rc": 0,
+    "pass": true,
+    "tail": [
+      "  \"loop.delta_rms_match\": true,",
+      "  \"loop.cd_omega_default\": 0.0",
+      "}",
+      "PASS: GGUF sidecar bit-exact match verified (norm_a, transpose, matvec dot)!"
+    ]
+  },
+  "v22_t3": {
+    "rc": 0,
+    "pass": true,
+    "tail": [
+      "  \"loop.delta_rms_match\": true,",
+      "  \"loop.cd_omega_default\": 0.0",
+      "}",
+      "PASS: GGUF sidecar bit-exact match verified (norm_a, transpose, matvec dot)!"
+    ]
+  }
+}

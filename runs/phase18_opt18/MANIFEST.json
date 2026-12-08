@@ -1,0 +1,107 @@
+{
+  "release": "qwen4-opt18-rc1",
+  "llama_cpp_commit": "ed7210eb5",
+  "llama_cpp_base_commit": "78ab1ed22",
+  "llama_cpp_patch_series": "0001..0063 (0001..0061 intact + 0062 context-adaptive long-ctx MTP draft cap + 0063 --loop-default-depth zero-restart hybrid)",
+  "upstream_pr_pack": {
+    "upstream_master_sha": "aa16847d7c49c1094d076dc8e1cdd2413b485a98",
+    "patch_count": 6,
+    "mul_mat_vulkan1_parity": "2928/2928 (rc=0)",
+    "directory": "patches/upstream_candidates/"
+  },
+  "binaries_sha256": {
+    "libggml-vulkan.so": "1346795000f8f896b129fee80aba583eb2e4788199872d358ecb3d21ba81a09e",
+    "libggml-vulkan.so.1": "1346795000f8f896b129fee80aba583eb2e4788199872d358ecb3d21ba81a09e",
+    "libggml-vulkan.so.1.2.0": "1346795000f8f896b129fee80aba583eb2e4788199872d358ecb3d21ba81a09e",
+    "libllama-bench-impl.so": "267b29e371d357f1b53a2a56c87fa36267c0d7e154c9d94dbcb3f5841ce2beac",
+    "libggml.so": "28f78ed8642c34789298fb6071da2a0da7dca9c96f4ecbd7e736e76d849db5a0",
+    "libggml.so.1": "28f78ed8642c34789298fb6071da2a0da7dca9c96f4ecbd7e736e76d849db5a0",
+    "libggml.so.1.2.0": "28f78ed8642c34789298fb6071da2a0da7dca9c96f4ecbd7e736e76d849db5a0",
+    "libggml-cpu.so": "4a4f2f089b4f53afa959f75a9fa291fc90e96f682fed1a78d384ed53801b172a",
+    "libggml-cpu.so.1": "4a4f2f089b4f53afa959f75a9fa291fc90e96f682fed1a78d384ed53801b172a",
+    "libggml-cpu.so.1.2.0": "4a4f2f089b4f53afa959f75a9fa291fc90e96f682fed1a78d384ed53801b172a",
+    "libllama.so": "5a10003652a5a8d7a6766057dbb2fc5d0a64f65e8f56b063cafceda98307935a",
+    "libllama.so.1": "5a10003652a5a8d7a6766057dbb2fc5d0a64f65e8f56b063cafceda98307935a",
+    "libllama.so.1.1.1": "5a10003652a5a8d7a6766057dbb2fc5d0a64f65e8f56b063cafceda98307935a",
+    "llama-server": "5c1febd00a5151da7332cf6489300163b9c39fb2bb73e870379885fe0ec75fc8",
+    "libllama-server-impl.so": "5ec2e0ffcde41590a0f7f90d93303dcb0f0b64256043c3fda3b1462eb2e8ee7e",
+    "test-backend-ops": "6bc8f3d7e95e88d414db2f918286c6941b7a4f78b471d27d5a6b55235e6762d5",
+    "libllama-common.so": "a43c866764b5b23b7b8622f946eeccd257e1d20d34872854f11e0546a7b6d024",
+    "libllama-common.so.1": "a43c866764b5b23b7b8622f946eeccd257e1d20d34872854f11e0546a7b6d024",
+    "libllama-common.so.1.1.1": "a43c866764b5b23b7b8622f946eeccd257e1d20d34872854f11e0546a7b6d024",
+    "llama-bench": "bebeb37374680f1e58c5c23b252991d90f664a6b2de7487487786362dc547484",
+    "libggml-base.so": "dcc874880d6b135749b1a728e1ecceec7d9feb76971979b16b714b503bcc6a3b",
+    "libggml-base.so.1": "dcc874880d6b135749b1a728e1ecceec7d9feb76971979b16b714b503bcc6a3b",
+    "libggml-base.so.1.2.0": "dcc874880d6b135749b1a728e1ecceec7d9feb76971979b16b714b503bcc6a3b",
+    "libmtmd.so": "fd6f41f70e2cfbcb9fa42e3dd3169ed0de046b87ce2379ecb53bb19c0b37d302",
+    "libmtmd.so.1": "fd6f41f70e2cfbcb9fa42e3dd3169ed0de046b87ce2379ecb53bb19c0b37d302",
+    "libmtmd.so.1.1.1": "fd6f41f70e2cfbcb9fa42e3dd3169ed0de046b87ce2379ecb53bb19c0b37d302"
+  },
+  "weights_sha256": {
+    "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf (mtp1207)": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
+    "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf (mtp1207)": "4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6",
+    "Qwen4-35B-A3B-engram-Q8_0.gguf_file": "0d6fdae2bf06db3dc0275cc307f147b2b4f74d0c1406f22713a6ee45ce4e31ec",
+    "loop_qwen4_35b_v22_t3.gguf": "a767122668e2d405ebfcc7c59776e90bcc51f8cf60775c1481171cb3b01a370f",
+    "loop_qwen4_35b_v22_t2.gguf": "0bf6bdb2ee9a52d81b10e462ecd7218f89bf97a3a597bb8df8baeaac59eb9d05",
+    "mmproj-BF16.gguf": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+    "draft_vocab_qwen4_dvm3_32k_64k_128k.bin": "f613dd3291540113e179798602c00559c96a5fa748eb9f01fccc229b44ba6f8a"
+  },
+  "profiles": {
+    "qwen4_opt18_t1_mtp1207": {
+      "role": "primary_live_default",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "2x64K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 4,
+      "spec_draft_longctx_pos": 24576,
+      "spec_draft_longctx_n": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt18_hybrid_t1_v22": {
+      "role": "opt_in_zero_restart_hybrid",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "2x64K",
+      "loop": "v2.2 T=3 loaded, --loop-default-depth 1, per-request T=3+CD omega=0.20",
+      "spec_draft_n_max": 4,
+      "spec_draft_longctx_pos": 24576,
+      "spec_draft_longctx_n": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt18_v22_t3_2x64k": {
+      "role": "opt_in_structured_planning_bugfix",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "2x64K",
+      "loop": "v2.2 T=3 + CD 0.20 (auto-thinking)",
+      "spec_draft_n_max": 4,
+      "spec_draft_longctx_pos": 24576,
+      "spec_draft_longctx_n": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt18_udq4_4x32k": {
+      "role": "high_concurrency_udq4_bo4_sprint",
+      "model": "UD-Q4_K_XL mtp1207",
+      "slots": "4x32K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt18_iq3s_4x64k": {
+      "role": "high_capacity_4slot",
+      "model": "GSQ-RCO IQ3_S mtp1207",
+      "slots": "4x64K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 2,
+      "vision": "lazy 60s CPU"
+    },
+    "qwen4_opt18_iq3s_2x128k": {
+      "role": "long_context_108k_gpu_vision",
+      "model": "GSQ-RCO IQ3_S mtp1207",
+      "slots": "2x128K",
+      "loop": "T=1 Stock",
+      "spec_draft_n_max": 4,
+      "spec_draft_longctx_pos": 24576,
+      "spec_draft_longctx_n": 2,
+      "vision": "GPU-resident"
+    }
+  }
+}
